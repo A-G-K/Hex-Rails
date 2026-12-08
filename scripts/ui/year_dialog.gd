@@ -18,7 +18,7 @@ func setup(rep: Dictionary, lost: bool, main) -> void:
 	p.custom_minimum_size.x = 560
 	center.add_child(p)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", UiKit.gap(8))
 	p.add_child(vb)
 	var title := UiKit.label("Bankrupt!" if lost else "Year %d survived!" % rep["year"], 32,
 		Color(1, 0.45, 0.4) if lost else Color(0.55, 1, 0.55))
@@ -30,7 +30,7 @@ func setup(rep: Dictionary, lost: bool, main) -> void:
 	vb.add_child(HSeparator.new())
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 30)
+	grid.add_theme_constant_override("h_separation", UiKit.gap(30))
 	vb.add_child(grid)
 	var totals: Dictionary = rep["totals"]
 	var rows := [

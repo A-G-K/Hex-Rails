@@ -62,7 +62,7 @@ scripts/
   world/             world_map, world_gen, town, town_label
   rail/              track_network (+ track_bob.gdshader), track_tile, track_sign, station, train, train_views, cargo, logistics
   economy/           economy
-  ui/                hud, ui_kit, tool_icon, speed_bar, train_panel, station_panel, finance_panel, finance_chart, year_dialog
+  ui/                hud, ui_kit, tool_icon, speed_bar, train_panel, cargo_list, pick_banner, route_cargo_dialog, tool_cursor, station_panel, finance_panel, finance_chart, year_dialog
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
   fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
 tests/               SceneTree tests + test_util.gd helpers + bot.gd scripted player + snapshot.sh
@@ -140,11 +140,15 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
    - Every font size goes through `UiKit.size(n)` (design size + `TEXT_BOOST` 6), in the UI and on the map.
      `UiKit.label/title/section/hint` already do it; `add_theme_font_size_override` and `draw_string` calls
      must wrap their number. Check new text in screenshots: bigger text needs room.
+   - Every hand-set gap, separation or margin goes through `UiKit.gap(n)` (adds `UiKit.PAD`, 4 px); the Hud's
+     `UiKit.theme()` already pads buttons, boxes and tooltips. Tooltip text goes through `UiKit.tip()`.
+   - Calls to action use `UiKit.big_button`. Pick up is always `UiKit.PICKUP_COLOR` (green), drop off
+     `UiKit.DROPOFF_COLOR` (orange).
    - Never `load()` a texture inside `_draw()` or a draw callback and keep it only in a local: draw calls
      hold no reference, so the texture is freed and renders as a flat white box. Keep it in a member or const.
    - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd`:** `FinancesButton`, `CloseFinances`,
-   `AddRoute`, `CancelPick`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`, `<pickup|dropoff>_<stop>_<res>`,
+   `AddRoute`, `CancelPick`, `CancelPickBanner`, `SetupNext`, `SetupBack`, `SetupSkip`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`, `<pickup|dropoff>_<stop>_<res>`,
    `DialogButton`, the toolbar buttons `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the
    speed buttons `Speed0`, `Speed1`, `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate `.import` files.

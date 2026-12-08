@@ -50,8 +50,8 @@
 		"capacity": 30,
 		"load_seconds": 2.0,
 		"carriages": 2,
-		"passing_distance": 44,
-		"passing_speed_factor": 0.4
+		"passing_distance": 80,
+		"passing_speed_factor": 0.2
 	},
 
 	"trade": {

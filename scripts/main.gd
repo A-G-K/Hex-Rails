@@ -86,7 +86,6 @@ func _ready() -> void:
 	hud.main = self
 	add_child(hud)
 	_focus_start_town()
-	hud.toast("Welcome! Lay track [1] between towns, add stations [2] and a train [3].", 6.0)
 
 
 func _layer() -> Node2D:
@@ -302,8 +301,7 @@ func place_train(c: Vector2i) -> Train:
 	sfx.play("place")
 	controller.set_tool(BuildController.Tool.SELECT)
 	select_train(t)
-	controller.begin_stop_pick(t, 2)
-	hud.toast("Train placed! Click a station for stop A, then one for stop B.", 5.0)
+	controller.begin_stop_pick(t, 2)  # the Hud's PickBanner asks for stops A and B
 	return t
 
 

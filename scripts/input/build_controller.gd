@@ -1,8 +1,10 @@
 class_name BuildController
 extends Node2D
 ## Map input: the active tool, clicking/sweeping to build, picking route stops for a
-## train, and the hover overlay (highlight, cost text, selected train's stops) with a
-## hologram preview of the build (BuildGhost child).
+## train, and the hover overlay (highlight, cost or refund text, selected train's stops)
+## with a hologram preview of the build (BuildGhost child).
+## Right-click: puts a tool away; with no tool, closes an open panel, or else turns on
+## Bulldoze. It never cancels stop picking (nor does Esc): only the Cancel buttons do.
 
 ## SELECT means no build tool is active: clicks select trains, stations and towns.
 ## It has no toolbar button; clicking the active tool's button (or key) returns to it.
@@ -15,6 +17,8 @@ var hover := NO_CELL
 var dragging := false
 var pick_train: Train      # train whose route stops are being picked, or null
 var picks_left := 0
+var picks_total := 0       # how many stops this pick asked for (PickBanner's "1 of 2")
+var _pick_first := 0       # index of the first stop added by this pick
 
 var _drag_last := NO_CELL
 var _drag_cost := 0
@@ -47,7 +51,9 @@ func toggle_tool(t: int) -> void:
 func begin_stop_pick(train: Train, count: int) -> void:
 	pick_train = train
 	picks_left = count
-	main.hud.toast("Click a station for stop %s (Cancel or right-click to stop)." % TrainPanel._letter(train.stops.size()), 4.0)
+	picks_total = count
+	_pick_first = train.stops.size()
+	main.hud.close_cargo_setup()
 	main.hud.refresh_info()
 	queue_redraw()
 
@@ -96,10 +102,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				dragging = false
 				flush_drag_cost()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			if pick_train:
-				cancel_pick()
-			else:
-				set_tool(Tool.SELECT)
+			on_right_click()
 	elif event is InputEventMouseMotion and dragging:
 		_on_drag(Hex.from_pixel(get_global_mouse_position()))
 	elif event is InputEventKey and event.pressed and not event.echo:
@@ -113,10 +116,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE: main.toggle_pause()
 			KEY_ESCAPE:
 				if pick_train:
-					cancel_pick()
+					_pick_cancel_hint()
 				else:
 					set_tool(Tool.SELECT)
 					main.deselect()
+
+
+## Right-click: never cancels stop picking; puts a tool away; with no tool it closes
+## the open panel, or (nothing selected) turns on Bulldoze.
+func on_right_click() -> void:
+	dragging = false
+	flush_drag_cost()
+	if pick_train:
+		_pick_cancel_hint()
+	elif tool != Tool.SELECT:
+		set_tool(Tool.SELECT)
+	elif main.hud.info_visible():
+		main.deselect()
+	else:
+		set_tool(Tool.BULLDOZE)
+
+
+func _pick_cancel_hint() -> void:
+	main.hud.toast("Click a station, or press Cancel to stop choosing stations.")
+	main.sfx.play("error")
 
 
 func _on_press(c: Vector2i) -> void:
@@ -146,22 +169,17 @@ func _on_press(c: Vector2i) -> void:
 
 func _pick_station(c: Vector2i) -> void:
 	if not main.stations.has(c):
-		main.hud.toast("Click on a station (right-click to stop adding).")
+		main.hud.toast("Click on a station (outlined in yellow), or press Cancel.")
 		main.sfx.play("error")
 		return
 	if not main.add_stop(pick_train, main.stations[c]):
 		return
 	picks_left -= 1
-	if picks_left > 0:
-		main.hud.toast("Now click a station for stop %s." % TrainPanel._letter(pick_train.stops.size()), 4.0)
-	else:
+	if picks_left <= 0:
+		# Route stops chosen: walk the player through each new stop's cargo.
 		var t := pick_train
 		pick_train = null
-		if t.picks_up_nothing():
-			main.hud.toast("Route set! Now choose what to pick up and drop off at each stop.", 4.0)
-			if main.hud.info_content is TrainPanel and main.hud.info_content.train == t:
-				main.hud.info_content.editing = 0
-				main.hud.info_content.rebuild_stops()
+		main.hud.show_cargo_setup(t, range(_pick_first, t.stops.size()))
 	main.hud.refresh_info()
 	queue_redraw()
 
@@ -216,6 +234,8 @@ func _draw() -> void:
 		return
 	var valid := _hover_valid()
 	var col := Color(0.3, 1.0, 0.4) if valid else Color(1.0, 0.3, 0.3)
+	if tool == Tool.BULLDOZE:
+		col = Color(1.0, 0.25, 0.2) if valid else Color(1, 1, 1, 0.35)  # red: this will be removed
 	# Lighter fill while a hologram is shown, so the preview stays readable.
 	draw_colored_polygon(Hex.corners(center, 0.94), Color(col, 0.08 if ghost.visible else 0.22))
 	draw_polyline(_closed(Hex.corners(center, 0.94)), col, 3.0)
@@ -242,10 +262,26 @@ func _draw() -> void:
 		Tool.SIGN:
 			if valid:
 				text = "Flip sign" if main.network.signs.has(hover) else "One-way sign $%d" % Config.integer("costs.sign")
+		Tool.BULLDOZE:
+			text = bulldoze_text(hover)
 	if text != "":
 		var pos := center + Vector2(-60, -52)
 		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), 6, Color.BLACK)
 		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), Color.WHITE)
+
+
+## What bulldozing c would do, in the order Main.bulldoze removes things.
+func bulldoze_text(c: Vector2i) -> String:
+	if main.stations.has(c):
+		return "Remove station +%s" % GameData.format_money(main._refund_of("costs.station"))
+	if main.network.signs.has(c):
+		return "Remove sign +%s" % GameData.format_money(main._refund_of("costs.sign"))
+	if main.network.has(c):
+		for t in main.trains:
+			if t.cell == c or t.next_cell == c:
+				return "A train is on this track"
+		return "Remove track +%s" % GameData.format_money(main._refund_of("costs.track"))
+	return ""
 
 
 func _closed(pts: PackedVector2Array) -> PackedVector2Array:

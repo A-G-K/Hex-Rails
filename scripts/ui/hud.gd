@@ -1,7 +1,9 @@
 class_name Hud
 extends CanvasLayer
 ## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
-## icon toolbar with help text (bottom), info panel host (right), toasts and dialogs.
+## icon toolbar with help text (bottom), info panel host (right), toasts and dialogs,
+## the stop-picking banner (PickBanner), the cargo setup dialog after picking stops
+## (RouteCargoDialog, left) and the bulldoze frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
 ## Panels themselves live in TrainPanel, StationPanel, FinancePanel and YearDialog.
 
@@ -11,6 +13,9 @@ var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
 var info_content: Control  # the TrainPanel / StationPanel currently shown
+var pick_banner: PickBanner
+var cargo_setup: RouteCargoDialog  # open cargo setup dialog, or null
+var tool_cursor: ToolCursor
 
 var _money_label: Label
 var _year_label: Label
@@ -33,6 +38,7 @@ const HINT_FONT := 18
 const HINT_WIDTH := 800.0
 const TOAST_WIDTH := 640.0
 const TOAST_TOP := 170.0  # just under the year panel
+const SETUP_TOP := 130.0  # the cargo setup dialog's top, under the money panel
 
 
 ## Node name of a toolbar button, e.g. "Tool_Track" (tests click buttons by name).
@@ -68,21 +74,28 @@ func tool_hint(t: int) -> String:
 		BuildController.Tool.SIGN:
 			return "Sign ($%d): click a track tile to make it one-way - trains may only leave the tile the way the arrow points. Click the sign again to flip it through every track direction." % Config.integer("costs.sign")
 		_:
-			return "Bulldoze: removes a station, then a sign, then track (%d%% refund)." % int(Config.num("refund_rate") * 100)
+			return "Bulldoze: removes a station, then a sign, then track (%d%% refund). Right-click to stop." % int(Config.num("refund_rate") * 100)
 
 
 func _ready() -> void:
 	layer = 2
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Shared padding for every panel, dialog and tooltip under the Hud (UiKit.theme).
+	root.theme = UiKit.theme()
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	tool_cursor = ToolCursor.new(main)
+	root.add_child(tool_cursor)  # first, so every panel draws over its frame
 	_build_money()
 	_build_year()
 	_build_toolbar()
 	_build_speed_bar()
 	_build_info()
 	_build_toast()
+	pick_banner = PickBanner.new(main)
+	pick_banner.name = "PickBanner"
+	root.add_child(pick_banner)
 	finance_panel = FinancePanel.new()
 	finance_panel.economy = main.economy
 	finance_panel.visible = false
@@ -96,7 +109,7 @@ func _build_money() -> void:
 	var p := UiKit.panel()
 	p.position = Vector2(12, 12)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
+	hb.add_theme_constant_override("separation", UiKit.gap(8))
 	p.add_child(hb)
 	var coin := TextureRect.new()
 	coin.texture = load("res://assets/icons/dollar.png")
@@ -116,7 +129,7 @@ func _build_money() -> void:
 func _build_year() -> void:
 	var p := UiKit.panel()
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 2)
+	vb.add_theme_constant_override("separation", UiKit.gap(2))
 	p.add_child(vb)
 	var yhb := HBoxContainer.new()
 	yhb.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -154,14 +167,14 @@ func _build_toolbar() -> void:
 	bvb.add_child(_hint_label)
 	var bhb := HBoxContainer.new()
 	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bhb.add_theme_constant_override("separation", 10)
+	bhb.add_theme_constant_override("separation", UiKit.gap(10))
 	bvb.add_child(bhb)
 	# No ButtonGroup: a click only asks the controller to toggle its tool, and set_tool()
 	# then sets every button from controller.tool, so at most one is ever lit.
 	for i in toolbar_tools():
 		var b := Button.new()
 		b.name = tool_button_name(i)
-		b.tooltip_text = "%s [%d] (click again to put it away)" % [TOOL_NAMES[i], tool_key(i)]
+		b.tooltip_text = UiKit.tip("%s [%d] (click again to put it away)" % [TOOL_NAMES[i], tool_key(i)])
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = TOOL_BUTTON_SIZE
@@ -177,7 +190,7 @@ func _build_toolbar() -> void:
 		bhb.add_child(b)
 		_tool_buttons[i] = b
 	# Controls help, inside the bar so the wide toolbar can't cover it.
-	var help := UiKit.label("WASD / arrows / middle-drag: move   Wheel: zoom   Right-click / Esc: put tool away   Space: pause   F: finances", 14, UiKit.TEXT_2)
+	var help := UiKit.label("WASD / arrows / middle-drag: move   Wheel: zoom   Right-click: bulldoze / put tool away   Esc: put tool away   Space: pause   F: finances", 14, UiKit.TEXT_2)
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size.x = HINT_WIDTH
 	help.name = "ControlsHelp"
@@ -256,6 +269,7 @@ func set_tool(t: int) -> void:
 	for i in _tool_buttons:
 		_tool_buttons[i].set_pressed_no_signal(i == t)
 	_hint_label.text = tool_hint(t)
+	tool_cursor.show_for(t)
 	if _info.visible:
 		relayout_info()  # the hint's line count changes the toolbar's height
 
@@ -279,7 +293,11 @@ func toast(text: String, duration: float = 3.0) -> void:
 	_toast.offset_right = 0
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_toast.size = Vector2.ZERO
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, TOAST_TOP)
+	# Below the stop-picking banner while it is up.
+	var top := TOAST_TOP
+	if pick_banner and pick_banner.visible:
+		top = pick_banner.get_global_rect().end.y + UiKit.gap(8)
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, int(top))
 	_toast.modulate.a = 1.0
 	if _toast_tween:
 		_toast_tween.kill()
@@ -336,11 +354,75 @@ func relayout_info() -> void:
 
 
 func refresh_info() -> void:
+	refresh_pick_banner()
+	if cargo_setup and not cargo_setup.refresh():
+		close_cargo_setup()
 	if _info.visible and info_content and info_content.has_method("refresh"):
 		if not info_content.refresh():
 			main.deselect()
 	if finance_panel.visible:
 		finance_panel.refresh()
+
+
+# ---------------------------------------------------------------- stop picking
+
+## Show/hide and re-word the banner for BuildController's current pick.
+func refresh_pick_banner() -> void:
+	var was := pick_banner.visible
+	pick_banner.refresh()
+	if pick_banner.visible:
+		# Centred in the space left of the info panel (the train panel is open while picking).
+		pick_banner.size = Vector2.ZERO
+		pick_banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		var vp := root.get_viewport_rect().size
+		var right := _info.get_global_rect().position.x - 12.0 if _info.visible else vp.x
+		var w := pick_banner.get_combined_minimum_size().x
+		pick_banner.position = Vector2(maxf(12.0, (right - w) * 0.5), TOAST_TOP)
+	if was != pick_banner.visible and _toast.modulate.a > 0.01:
+		toast(_toast.text)  # move the toast clear of the banner
+
+
+## Open the cargo setup dialog for train t's stops (indices). Replaces any open one;
+## does nothing if every one of those stops passes through.
+func show_cargo_setup(t: Train, stop_indices: Array) -> void:
+	close_cargo_setup()
+	var d := RouteCargoDialog.new(main, t, stop_indices)
+	if not d.has_steps():
+		d.free()
+		return
+	cargo_setup = d
+	root.add_child(d)
+	# Close the train panel's own cargo lists so each toggle exists only once on screen.
+	if info_content is TrainPanel and info_content.train == t and info_content.editing >= 0:
+		info_content.editing = -1
+		info_content.rebuild_stops()
+
+
+func close_cargo_setup() -> void:
+	if cargo_setup:
+		root.remove_child(cargo_setup)
+		cargo_setup.queue_free()
+		cargo_setup = null
+
+
+func relayout_cargo_setup() -> void:
+	_place_cargo_setup.call_deferred()
+
+
+## Left edge under the money panel, ending above the toolbar (which reaches under it).
+func _place_cargo_setup() -> void:
+	if not cargo_setup:
+		return
+	var room := _toolbar.get_global_rect().position.y - 12.0 - SETUP_TOP
+	cargo_setup.fit(room)
+	cargo_setup.size = Vector2.ZERO
+	cargo_setup.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	cargo_setup.position.y = SETUP_TOP
+	# A second pass once the list has its final height.
+	await get_tree().process_frame
+	if cargo_setup:
+		cargo_setup.fit(room)
+		cargo_setup.size = Vector2.ZERO
 
 
 # ---------------------------------------------------------------- dialogs

@@ -15,11 +15,11 @@ func _init(t: Town) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, 0.78)
 	sb.set_corner_radius_all(8)
-	sb.set_content_margin_all(6)
+	sb.set_content_margin_all(UiKit.gap(6))
 	add_theme_stylebox_override("panel", sb)
 	_box = VBoxContainer.new()
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_box.add_theme_constant_override("separation", 2)
+	_box.add_theme_constant_override("separation", UiKit.gap(2))
 	add_child(_box)
 	town.changed.connect(rebuild)
 	rebuild()
@@ -45,7 +45,7 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 	var hb := HBoxContainer.new()
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", 3)
+	hb.add_theme_constant_override("separation", UiKit.gap(3))
 	var l := Label.new()
 	l.text = caption
 	l.add_theme_color_override("font_color", col)

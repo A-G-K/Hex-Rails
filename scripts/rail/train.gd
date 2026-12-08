@@ -51,6 +51,7 @@ var _trail := PackedVector2Array()  # recent positions, newest first
 var _heading := Vector2.ZERO
 var _badge: Node2D           # small icons above the train showing its cargo
 var _badge_key := ""
+var _badge_tex := {}          # res -> icon texture (see _badge_texture)
 
 const SPRITES := [
 	"res://assets/trains/train-locomotive-b.png",
@@ -212,6 +213,63 @@ func toggle_stop_resource(i: int, kind: String, r: int) -> void:
 		stop[kind].erase(r)
 	else:
 		stop[kind][r] = true
+
+
+## Goods stop i can load: its town's products, goods stored at its station, goods any
+## other stop (of any train) drops off at that station, plus whatever is already on
+## its pick-up list. Sorted by resource index. Empty for a pass-through stop.
+func pickup_options(i: int) -> Array:
+	var stop: Dictionary = stops[i]
+	var out := {}
+	if stop["mode"] == StopMode.PASS:
+		return []
+	var st: Station = stop["station"]
+	if st.town:
+		for r in st.town.production:
+			out[r] = true
+	for lot in st.storage:
+		out[lot["res"]] = true
+	var all_trains: Array = world.trains if world else [self]
+	for other in all_trains:
+		for j in other.stops.size():
+			if other.stops[j]["station"] == st and not (other == self and j == i):
+				for r in other.stop_resources(j, DROPOFF):
+					out[r] = true
+	for r in stop[PICKUP]:
+		out[r] = true
+	return _sorted_keys(out)
+
+
+## Goods this train can unload at stop i: what it picks up at its other stops, what is
+## on board now, plus whatever is already on the stop's drop-off list.
+func dropoff_options(i: int) -> Array:
+	var stop: Dictionary = stops[i]
+	var out := {}
+	if stop["mode"] == StopMode.PASS:
+		return []
+	for j in stops.size():
+		if j != i:
+			for r in stop_resources(j, PICKUP):
+				out[r] = true
+	for lot in cargo:
+		out[lot["res"]] = true
+	for r in stop[DROPOFF]:
+		out[r] = true
+	return _sorted_keys(out)
+
+
+## Every good the cargo list shows for stop i (pick-up options + drop-off options).
+func cargo_options(i: int) -> Array:
+	var out := {}
+	for r in pickup_options(i) + dropoff_options(i):
+		out[r] = true
+	return _sorted_keys(out)
+
+
+static func _sorted_keys(d: Dictionary) -> Array:
+	var k := d.keys()
+	k.sort()
+	return k
 
 
 func current_station() -> Station:
@@ -492,32 +550,62 @@ func _trail_point(dist: float) -> Vector2:
 
 # ---------------------------------------------------------------- cargo badge
 
-## Up to three icons of what's on board (largest loads first), shown above the train.
-func badge_resources() -> Array:
+## Up to three [resource, units] pairs of what's on board (largest loads first), shown
+## above the train as icons with counts.
+func badge_entries() -> Array:
 	var by_res := Cargo.summary(cargo)
 	var order := by_res.keys()
 	order.sort_custom(func(a, b): return by_res[a] > by_res[b])
-	return order.slice(0, 3)
+	var out := []
+	for r in order.slice(0, 3):
+		out.append([r, by_res[r]])
+	return out
+
+
+## The resources in badge_entries(), in order.
+func badge_resources() -> Array:
+	return badge_entries().map(func(e): return e[0])
 
 
 func _refresh_badge() -> void:
-	var key := str(badge_resources())
+	var key := str(badge_entries())
 	if key != _badge_key:
 		_badge_key = key
 		_badge.queue_redraw()
 
 
 func _draw_badge() -> void:
-	var res_list := badge_resources()
-	if res_list.is_empty():
+	var entries := badge_entries()
+	if entries.is_empty():
 		return
 	const SIZE := 20.0
-	var w := res_list.size() * (SIZE + 2.0) + 6.0
-	_badge.draw_rect(Rect2(-w * 0.5, -SIZE * 0.5 - 4.0, w, SIZE + 8.0), Color(0.05, 0.07, 0.1, 0.8))
-	for i in res_list.size():
-		var r: int = res_list[i]
-		var tex: Texture2D = load(GameData.res(r)["icon"])
+	var font := ThemeDB.fallback_font
+	var fs := UiKit.size(12)
+	var widths := []
+	var w := 6.0
+	for e in entries:
+		var tw := font.get_string_size(str(e[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		widths.append(tw)
+		w += SIZE + 3.0 + tw + 6.0
+	var h := maxf(SIZE, fs) + 8.0
+	_badge.draw_rect(Rect2(-w * 0.5, -h * 0.5, w, h), Color(0.05, 0.07, 0.1, 0.8))
+	var x := -w * 0.5 + 4.0
+	for k in entries.size():
+		var r: int = entries[k][0]
+		var tex := _badge_texture(r)
 		var sc := SIZE / maxf(tex.get_width(), tex.get_height())
 		var sz := tex.get_size() * sc
-		var x := -w * 0.5 + 4.0 + i * (SIZE + 2.0) + (SIZE - sz.x) * 0.5
-		_badge.draw_texture_rect(tex, Rect2(Vector2(x, -sz.y * 0.5), sz), false, GameData.res(r)["tint"])
+		_badge.draw_texture_rect(tex, Rect2(Vector2(x + (SIZE - sz.x) * 0.5, -sz.y * 0.5), sz), false, GameData.res(r)["tint"])
+		x += SIZE + 3.0
+		var base := Vector2(x, fs * 0.36)
+		_badge.draw_string_outline(font, base, str(entries[k][1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color.BLACK)
+		_badge.draw_string(font, base, str(entries[k][1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		x += widths[k] + 6.0
+
+
+## Icon textures are kept in a member: a draw call holds no reference, so a texture
+## loaded inside _draw_badge and kept only in a local would be freed (white box).
+func _badge_texture(r: int) -> Texture2D:
+	if not _badge_tex.has(r):
+		_badge_tex[r] = load(GameData.res(r)["icon"])
+	return _badge_tex[r]

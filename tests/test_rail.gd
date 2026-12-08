@@ -188,6 +188,11 @@ func _route_checks() -> void:
 	U.check(t.stop_resources(0, Train.PICKUP).is_empty() and t.stop_resources(2, Train.DROPOFF).is_empty() and t.picks_up_nothing(),
 		"new stops start with empty pick-up and drop-off lists")
 	U.check(t.stop_resources(1, Train.PICKUP).is_empty(), "a pass-through stop has no cargo lists")
+	# The cargo list only offers goods that make sense (Train.pickup_options / dropoff_options).
+	U.check(a.production.keys().all(func(x): return x in t.pickup_options(0)) and r in t.cargo_options(0),
+		"stop A offers every good its town makes for pick up")
+	U.check(t.dropoff_options(2).is_empty(), "with nothing picked up anywhere, stop B offers nothing to drop off")
+	U.check(t.pickup_options(1).is_empty() and t.cargo_options(1).is_empty(), "a pass-through stop offers no cargo")
 	a.stock[r] = 60.0
 	b.demand[r] = 25.0
 	b.demand_cap[r] = 200.0
@@ -196,6 +201,8 @@ func _route_checks() -> void:
 	# Pick up r at A but drop it nowhere: still nothing (no later stop takes it).
 	main.toggle_stop_resource(t, 0, Train.PICKUP, r)
 	U.check(t.stop_resources(0, Train.PICKUP) == [r], "player chose to pick up %s at A" % GameData.res_name(r))
+	U.check(t.dropoff_options(2) == [r], "once A picks up %s, B offers exactly that to drop off" % GameData.res_name(r))
+	U.check(r not in t.dropoff_options(0), "A doesn't offer to drop off what only A itself picks up")
 	t.stop_index = 0
 	t.state = Train.State.MOVING
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 5)
@@ -217,6 +224,15 @@ func _route_checks() -> void:
 	U.check(loaded == 20 and t.cargo_count() == 20, "loads only the chosen %s, exactly what B wants (%d)" % [GameData.res_name(r), loaded])
 	U.check(sa.is_bobbing(), "station bobs when goods are picked up")
 	U.check(t.badge_resources() == [r], "the train's cargo badge shows %s" % GameData.res_name(r))
+	U.check(t.badge_entries() == [[r, 20]], "the badge counts the load: %s" % str(t.badge_entries()))
+	# Goods another train drops off at a station are offered for pick up there.
+	var t2: Train = main.place_train(path[2])
+	main.controller.cancel_pick()
+	main.add_stop(t2, sb)
+	main.add_stop(t2, sa)
+	U.check(r in t2.pickup_options(0) and not (r in t2.dropoff_options(0)),
+		"a second train can pick up at B what the first one drops off there")
+	main.sell_train(t2)
 	# Passes the waypoint without stopping, then sells at B for the distance bonus.
 	var stopped_at_w := [false]
 	var min_speed_at_w := [INF]

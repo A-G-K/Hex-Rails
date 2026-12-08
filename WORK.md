@@ -427,3 +427,150 @@ One round of six requests (item 0 was applying the last test run's fixes, commit
   and toasts can overlap map labels. The short info panel is handled by the next change (auto-scroll to the
   open cargo editor).
 - `scripts/rail/track_bob.gdshader.uid` was committed with the 3D trains change.
+
+## 2026-12-08: no welcome text, more padding everywhere, a concise train panel with big buttons
+
+- **Welcome toast removed** (`main.gd`): "Welcome! Lay track [1]…" no longer shows at start. The toolbar hint
+  covers it.
+- **Padding (`UiKit.PAD` = 4):**
+  - `UiKit.theme()` is set on the Hud root, so every panel, dialog and tooltip inherits it. It starts from
+    Godot's default theme:
+
+    | Element | Change |
+    |---|---|
+    | Button styles | content margins +4 |
+    | VBox/HBox `separation` | 4 → 8 |
+    | Grid and flow h/v separations | +4 |
+    | Tooltip panel | left/right 8 → 14 (+6), top/bottom 2 → 6 (+4). The user asked for tooltips "slightly wider" than +4 |
+
+  - A probe confirmed the tooltip popup uses these margins.
+  - `UiKit.tip()` wraps tooltip text at 40 characters (Godot doesn't wrap tooltips). It's used by the toolbar,
+    resource toggles and the train panel's tooltips.
+  - Every hand-set gap now goes through `UiKit.gap(n)` (n + 4), old → new:
+
+    | Where | Value |
+    |---|---|
+    | `UiKit.panel` margin | 10 → 14 |
+    | Hud money row / top-bar lines / toolbar buttons | 8 / 2 / 10 → 12 / 6 / 14 |
+    | Speed bar margin / gaps | 10 / 6 → 14 / 10 |
+    | Finances window margin / rows / legend | 14 / 8 / 18 → 18 / 12 / 22 |
+    | Year dialog rows / columns | 8 / 30 → 12 / 34 |
+    | Station panel rows | 6 → 10 |
+    | Bubbles | 6 / 12 → 10 / 16 |
+    | Town labels: margin / lines / icon gap | 6 / 2 / 3 → 10 / 6 / 7 |
+    | Station name box margin / contents gap | 3 / 2 → 7 / 6 |
+
+  - Finance chart:
+
+    | Value | Old → new |
+    |---|---|
+    | `PAD_L` / `PAD_R` / `PAD_B` | 100 / 120 / 38 → 104 / 124 / 42 |
+    | Year label y | +26 → +30 |
+    | End labels x | +20 → +24 |
+    | Hover box padding (`TIP_PAD`) | 10 → 16 each side |
+    | Hover box line height | `size(14)` + 5 → + 9 |
+    | Hover box width | fixed 270 → longest line + 32 |
+
+- **Train panel (`train_panel.gd`, rewritten) and `UiKit`:**
+  - More concise:
+    - "On board (n / cap)" plus a separate "empty" line became one line, "Cargo n/cap: …".
+    - The warning is now "Carries nothing yet. Choose cargo at a stop."
+    - "Route stops (visited in order, then loops)" is now "Route".
+    - Two summary lines per stop became one: green ↑ icons, orange ↓ icons, "–" when empty.
+    - "drives through without stopping" is now "passes through".
+    - The five-sentence help paragraph moved into the Stop/Pass and Cargo tooltips.
+    - The editor headings are now "↑ Pick up here" and "↓ Drop off here" (the station name was redundant).
+    - Sell and Close share one row.
+  - Width 340 → 440. Each stop is a card with a 4 px left edge in its colour.
+  - Big buttons (`UiKit.big_button` / `set_button_color`, white `size(18)` text):
+
+    | Button | Change |
+    |---|---|
+    | Cargo | amber, 52 px tall, fills its row, lit (brighter, white border) while open |
+    | + Add route | full width, 56 px, green |
+    | Cancel adding | full width, 56 px, red |
+    | Stop/Pass | 52 px tall to match |
+
+  - Pick up is always green (`PICKUP_COLOR`) and drop off orange (`DROPOFF_COLOR`): the summary arrows, the
+    editor's tinted boxes, and the pressed toggles (before, both lists were blue). `resource_toggle` takes
+    `on_color`. Toggles 42 → 52 px, 6 columns (was 7).
+  - Opening a stop's lists scrolls the panel to them, and starting to pick a stop scrolls to Cancel adding.
+    This partly addresses the short panel from the last test report.
+  - Control names are unchanged (`AddRoute`, `CancelPick`, `Cargo<i>`, `Mode<i>`, `Delete<i>`, `Sell`,
+    `pickup_/dropoff_<stop>_<res>`).
+- **Checked by probe:** screenshots of the start (no toast), the train panel (closed, open, picking), the
+  station panel, finances with the hover box, a toolbar tooltip and the year dialog.
+- **Known limit:** at 1600×900 the info panel still ends above the toolbar (about 480 px tall). With a stop's
+  lists open, other stops and Add route need scrolling. Possible follow-up: move the toolbar left so the panel
+  can reach down to the speed bar.
+- **Tests (`test_input`):**
+  - no welcome message
+  - the Hud uses the theme; tooltip, button and row padding against Godot's defaults; `tip()` wrapping
+  - Cargo is big, amber and lit while open; pick-up and drop-off toggles are green and orange with different
+    pressed colours
+  - the open lists are scrolled into view; Add route is big and green; Cancel adding is big and in view
+  - the finance hover box is at least the text width plus 32 px
+  - new screenshot `toolbar_tooltip`
+- **Docs:** IMPLEMENTATION.md (UiKit, TrainPanel and finance rows, padding note, tests), CLAUDE.md (rule 3).
+
+## 2026-12-08: stronger slowdown when trains pass each other
+
+Asked for "right away" (no plan step). Trains that overlap now slow down much more, and from further apart.
+
+- `data/config.json`:
+
+  | Key | Change | Why |
+  |---|---|---|
+  | `train.passing_speed_factor` | 0.4 → 0.2 | passing speed is now 20% of top speed (34 instead of 68 px/s) |
+  | `train.passing_distance` | 44 → 80 | the slowdown starts when carriages overlap, not only when the locomotives touch |
+
+- The braking lead-in in `Train._move` already scales with both keys, so no code changed.
+- Tests: `test_rail::_passing_checks` reads both keys from config, so it checks the new cap. Balance not re-run yet (`playtest.gd`).
+
+## 2026-12-08: right-click bulldoze, stop-picking banner, cargo setup dialog, vertical cargo list, load counts, +4 px padding
+
+Five requests in one change.
+
+1. **Right-click → Bulldoze; Bulldoze is now obvious** (`input/build_controller.gd`, new `ui/tool_cursor.gd`, `ui/hud.gd`)
+   - `BuildController.on_right_click()`: puts a tool away; with no tool, closes the open info panel; with nothing selected, turns Bulldoze on. So right-clicking twice turns it on and then off.
+   - `ToolCursor` (first child of the Hud root, so panels draw over it): while Bulldoze is active, a 6 px red frame runs round the screen with a "BULLDOZE · right-click to stop" tag bottom-left, and the bulldoze `ToolIcon` (52 px) follows the pointer at +(16, 14). The icon hides over UI (`gui_get_hovered_control`).
+   - The hover overlay for Bulldoze is now red (white when there's nothing to remove), and shows `bulldoze_text(c)`: "Remove station/sign/track +$refund" (same order as `Main.bulldoze`), or "A train is on this track".
+   - Bulldoze hint and controls help mention right-click.
+2. **Picking a train's stops** (new `ui/pick_banner.gd`, new `ui/route_cargo_dialog.gd`, `build_controller.gd`, `hud.gd`, `main.gd`)
+   - `PickBanner` stays up while picking: "Click a station for stop A" / "Train #n · 1 of 2 · stations outlined in yellow", with a big red Cancel (`CancelPickBanner`). It is centred in the space left of the info panel (a centred banner ran under the train panel) at y 170, and toasts move below it while it shows.
+   - Right-click and Esc no longer cancel picking; they toast "Click a station, or press Cancel…". `cancel_pick` is only called by the Cancel buttons, `set_tool`, `deselect` and selling.
+   - Removed the toasts that asked for stop A/B (`place_train`, `begin_stop_pick`, `_pick_station`) and the "Route set!" toast that opened stop A's lists in the panel.
+   - When picking ends, `hud.show_cargo_setup(train, new stop indices)` opens `RouteCargoDialog` on the left (top 130, capped above the toolbar). It doesn't pause the game. It steps through the new STOP stops (PASS stops skipped; no dialog if none) with Back / Skip / Next → Done. After the last step it adds one revisit of an earlier stop whose drop-off options grew, so on A→B, if B picks something up, A gets a "drop off here" step. Done toasts "Route ready!" or warns that the train runs empty. Add route opens it for the one new stop. Opening it closes the panel's own cargo list, so a `pickup_<i>_<r>` button exists once on screen.
+3. **Vertical cargo list of only relevant goods** (new `ui/cargo_list.gd`, `rail/train.gd`, `ui/train_panel.gd`, `ui/ui_kit.gd`)
+   - Rule in `Train` (rail layer):
+     - `pickup_options(i)`: the town's products, station storage, and goods any other stop of any train drops off at that station
+     - `dropoff_options(i)`: goods picked up at the train's other stops, plus cargo on board
+     - `cargo_options(i)`: the union of both
+     - Ticked goods always stay listed; PASS stops offer nothing.
+   - `CargoList`: one row per good (34 px icon, name, info line), then `UiKit.colored_toggle` buttons "↑ Pick up" (green) and "↓ Drop off" (orange), greyed out when that option doesn't apply. It replaces the TrainPanel's two 6-column icon grids (`TOGGLE_SIZE`, `TOGGLE_COLUMNS`, `KIND_TITLES` and `_toggles` removed).
+   - `TrainPanel.WIDTH` 440 → 520, to fit a row's name and both buttons.
+4. **Load counts**
+   - Each CargoList row ends with "aboard ×n" (live).
+   - The train's badge draws a count after each icon (`Train.badge_entries()`, size(12) text with an outline); `badge_resources()` now maps from it.
+   - Fixed `_draw_badge` loading icon textures into a local inside the draw callback (CLAUDE.md rule 3); they're now cached in `_badge_tex`.
+5. **+4 px padding on all UI text**
+
+   | Value | Change |
+   |---|---|
+   | `UiKit.PAD` (theme buttons/separations and every `UiKit.gap()`) | 4 → 8 |
+   | `UiKit.TOOLTIP_PAD` | (6, 4) → (10, 8) |
+   | `FinanceChart` `PAD_L` / `PAD_R` / `PAD_T` / `PAD_B` | 104 / 124 / 12 / 42 → 108 / 128 / 16 / 46 |
+   | `FinanceChart` `TIP_PAD` | 16 → 20 |
+
+
+- **Tests:**
+  - `test_rail`: cargo options (town supply, nothing to drop until picked up elsewhere, PASS stops empty, another train's drop-offs offered for pick up) and `badge_entries` counts.
+  - `test_input`:
+    - the tooltip check now uses `UiKit.TOOLTIP_PAD` and asserts `PAD == 8`
+    - `look_at_cells` keeps cells below y 300, clear of the banner
+    - right-click bulldoze on/off, the cursor icon following the mouse and hiding over UI, and the bulldoze hover text
+    - the banner during picking: survives right-click and Esc; its Cancel button works
+    - the setup dialog: rows vertical and limited to `cargo_options`, buttons side by side, A's drop-off disabled until something is picked up elsewhere, "aboard ×0", Next/Done, Route ready toast, Skip after Add route
+    - the panel's Cargo list
+    - badge counts
+    - new screenshots: `bulldoze_mode_cursor`, `cargo_setup_stop_A`, `cargo_setup_stop_B`

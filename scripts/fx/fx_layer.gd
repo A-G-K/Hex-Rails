@@ -11,9 +11,9 @@ func bubble(where: Vector2, text: String, col: Color, size: int = 26) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.07, 0.1, 0.85)
 	sb.set_corner_radius_all(14)
-	sb.set_content_margin_all(6)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
+	sb.set_content_margin_all(UiKit.gap(6))
+	sb.content_margin_left = UiKit.gap(12)
+	sb.content_margin_right = UiKit.gap(12)
 	sb.border_color = col
 	sb.set_border_width_all(2)
 	l.add_theme_stylebox_override("normal", sb)

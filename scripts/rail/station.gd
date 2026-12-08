@@ -45,11 +45,11 @@ func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, 0.8)
 	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(3)
+	sb.set_content_margin_all(UiKit.gap(3))
 	_contents.add_theme_stylebox_override("panel", sb)
 	_contents_row = HBoxContainer.new()
 	_contents_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_contents_row.add_theme_constant_override("separation", 2)
+	_contents_row.add_theme_constant_override("separation", UiKit.gap(2))
 	_contents.add_child(_contents_row)
 	add_child(_contents)
 	refresh_label()

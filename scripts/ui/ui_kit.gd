@@ -8,10 +8,112 @@ const SECTION := Color(0.65, 0.75, 0.9)
 ## design sizes; always pass them through size() (label/title/section/hint do it).
 const TEXT_BOOST := 6
 const HINT_WIDTH := 380.0
+## Extra space added to every gap and margin in the UI (see gap() and theme()).
+const PAD := 8
+## Extra tooltip padding on top of Godot's default: x left/right, y top/bottom.
+const TOOLTIP_PAD := Vector2(10, 8)
+## Tooltip text is wrapped at about this many characters (see tip()).
+const TOOLTIP_CHARS := 40
+## Colours for picking cargo up and dropping it off, used everywhere a list shows.
+const PICKUP_COLOR := Color(0.3, 0.8, 0.4)
+const DROPOFF_COLOR := Color(1.0, 0.62, 0.25)
+## Accent colours for the big buttons.
+const ADD_COLOR := Color(0.18, 0.6, 0.32)
+const CARGO_COLOR := Color(0.85, 0.6, 0.12)
+const CANCEL_COLOR := Color(0.75, 0.25, 0.22)
+const BIG_BUTTON_H := 52.0
+
+static var _theme: Theme
+
+
+## A gap or margin of design size n, with the UI's extra padding.
+static func gap(n: float) -> int:
+	return int(n) + PAD
+
+
+## The theme for all screen UI (Hud applies it to its root, so every panel, dialog and
+## tooltip inherits it): buttons get PAD more space around their text, boxes, grids and
+## flows PAD more space between items, tooltips TOOLTIP_PAD more padding.
+static func theme() -> Theme:
+	if _theme:
+		return _theme
+	var t := Theme.new()
+	var base := ThemeDB.get_default_theme()
+	for style in ["normal", "hover", "pressed", "disabled", "hover_pressed", "focus"]:
+		var sb: StyleBox = base.get_stylebox(style, "Button")
+		if sb:
+			t.set_stylebox(style, "Button", grown(sb, Vector2(PAD, PAD)))
+	for type in ["BoxContainer", "VBoxContainer", "HBoxContainer"]:
+		t.set_constant("separation", type, gap(base.get_constant("separation", type)))
+	for type in ["GridContainer", "HFlowContainer", "VFlowContainer"]:
+		for k in ["h_separation", "v_separation"]:
+			t.set_constant(k, type, gap(base.get_constant(k, type)))
+	t.set_stylebox("panel", "TooltipPanel", grown(base.get_stylebox("panel", "TooltipPanel"), TOOLTIP_PAD))
+	_theme = t
+	return t
+
+
+## A copy of sb with its content margins grown by by.x left/right and by.y top/bottom.
+static func grown(sb: StyleBox, by: Vector2) -> StyleBox:
+	var d: StyleBox = sb.duplicate()
+	for side in [SIDE_LEFT, SIDE_RIGHT]:
+		d.set_content_margin(side, maxf(sb.get_content_margin(side), 0.0) + by.x)
+	for side in [SIDE_TOP, SIDE_BOTTOM]:
+		d.set_content_margin(side, maxf(sb.get_content_margin(side), 0.0) + by.y)
+	return d
+
+
+## Tooltip text wrapped at about TOOLTIP_CHARS characters a line (Godot doesn't wrap them).
+static func tip(text: String) -> String:
+	var out := PackedStringArray()
+	for para in text.split("\n"):
+		var line := ""
+		for w in para.split(" ", false):
+			if line != "" and line.length() + 1 + w.length() > TOOLTIP_CHARS:
+				out.append(line)
+				line = w
+			else:
+				line = w if line == "" else line + " " + w
+		out.append(line)
+	return "\n".join(out)
+
+
+## A big, coloured call-to-action button (Add route, Cargo, Cancel adding).
+static func big_button(text: String, col: Color, on_press: Callable, height := BIG_BUTTON_H) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size.y = height
+	b.add_theme_font_size_override("font_size", size(18))
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
+	b.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.5))
+	b.add_theme_constant_override("outline_size", 4)
+	set_button_color(b, col, false)
+	b.pressed.connect(on_press)
+	return b
+
+
+## Colour a big button; lit = drawn brighter with a light border (e.g. its list is open).
+static func set_button_color(b: Button, col: Color, lit: bool) -> void:
+	var states := {"normal": col if not lit else col.lightened(0.18), "hover": col.lightened(0.12 if not lit else 0.25),
+		"pressed": col.darkened(0.15), "hover_pressed": col.darkened(0.1), "disabled": col.darkened(0.5)}
+	for k in states:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = states[k]
+		sb.set_corner_radius_all(8)
+		sb.set_content_margin_all(gap(8))
+		sb.content_margin_left = gap(14)
+		sb.content_margin_right = gap(14)
+		sb.border_color = Color(1, 1, 1, 0.85) if lit else col.lightened(0.3)
+		sb.set_border_width_all(3 if lit else 1)
+		b.add_theme_stylebox_override(k, sb)
+	b.set_meta("accent", col)
+	b.set_meta("lit", lit)
 
 
 ## Godot's own default size (buttons, tooltips, any text without a size): 16 boosted.
-## Main applies it at start-up via apply_default_font_size().
+## Main applies it at start-up via apply_default_font_size(); the Hud applies theme().
 static func apply_default_font_size() -> void:
 	ThemeDB.fallback_font_size = size(16)
 
@@ -26,7 +128,7 @@ static func panel(alpha: float = 0.88) -> PanelContainer:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, alpha)
 	sb.set_corner_radius_all(10)
-	sb.set_content_margin_all(10)
+	sb.set_content_margin_all(gap(10))
 	sb.border_color = Color(1, 1, 1, 0.12)
 	sb.set_border_width_all(1)
 	p.add_theme_stylebox_override("panel", sb)
@@ -65,8 +167,9 @@ static func button(text: String, on_press: Callable, min_w: float = 0.0) -> Butt
 	return b
 
 
-## Toggle button showing a resource icon (tinted like everywhere else).
-static func resource_toggle(r: int, pressed: bool, on_toggle: Callable) -> Button:
+## Toggle button showing a resource icon (tinted like everywhere else). on_color is its
+## background while on (PICKUP_COLOR / DROPOFF_COLOR in the train panel).
+static func resource_toggle(r: int, pressed: bool, on_toggle: Callable, on_color := Color(0.2, 0.45, 0.75)) -> Button:
 	var b := Button.new()
 	b.toggle_mode = true
 	b.button_pressed = pressed
@@ -75,18 +178,53 @@ static func resource_toggle(r: int, pressed: bool, on_toggle: Callable) -> Butto
 	b.expand_icon = true
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.custom_minimum_size = Vector2(46, 46)
-	b.tooltip_text = "%s (tier %d, $%d/unit)" % [GameData.res_name(r), GameData.tier(r), int(GameData.price(r))]
+	b.tooltip_text = tip("%s (tier %d, $%d/unit)" % [GameData.res_name(r), GameData.tier(r), int(GameData.price(r))])
 	var tint: Color = GameData.res(r)["tint"]
 	for key in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
 		b.add_theme_color_override(key, tint)
 	b.add_theme_color_override("icon_disabled_color", Color(tint, 0.3))
 	var on := StyleBoxFlat.new()
-	on.bg_color = Color(0.2, 0.45, 0.75, 0.9)
+	on.bg_color = Color(on_color.darkened(0.15), 0.95)
 	on.set_corner_radius_all(6)
-	on.border_color = Color(0.5, 0.8, 1.0)
+	on.border_color = on_color.lightened(0.45)
 	on.set_border_width_all(2)
 	b.add_theme_stylebox_override("pressed", on)
 	b.add_theme_stylebox_override("hover_pressed", on)
+	b.set_meta("on_color", on_color)
+	b.toggled.connect(func(_on: bool): on_toggle.call())
+	return b
+
+
+## A text toggle button whose "on" state is filled with col (the cargo list's
+## ↑ Pick up / ↓ Drop off buttons). Off it is outlined in col so the colour still reads.
+static func colored_toggle(text: String, col: Color, pressed: bool, on_toggle: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.toggle_mode = true
+	b.button_pressed = pressed
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", size(14))
+	var states := {
+		"normal": [Color(col, 0.12), Color(col, 0.6), 1],
+		"hover": [Color(col, 0.25), Color(col, 0.9), 1],
+		"pressed": [col.darkened(0.15), col.lightened(0.45), 2],
+		"hover_pressed": [col.darkened(0.05), col.lightened(0.55), 2],
+		"disabled": [Color(0.3, 0.3, 0.3, 0.25), Color(0.5, 0.5, 0.5, 0.3), 1],
+	}
+	for k in states:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = states[k][0]
+		sb.border_color = states[k][1]
+		sb.set_border_width_all(states[k][2])
+		sb.set_corner_radius_all(6)
+		sb.set_content_margin_all(gap(4))
+		sb.content_margin_left = gap(8)
+		sb.content_margin_right = gap(8)
+		b.add_theme_stylebox_override(k, sb)
+	for k in ["font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
+	b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.3))
+	b.set_meta("on_color", col)
 	b.toggled.connect(func(_on: bool): on_toggle.call())
 	return b
 

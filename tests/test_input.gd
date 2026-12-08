@@ -158,7 +158,7 @@ func look_at_cells(cells: Array, max_zoom := 0.8) -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	# Fit the cells in the band between the top bars and the toolbar (whose height
 	# depends on the text size), so clicks on them never land on the HUD.
-	var top := 190.0
+	var top := 300.0  # under the year panel and the stop-picking banner
 	var bottom := vp.y - 260.0
 	var tb := tool_button(BuildController.Tool.TRACK)
 	if tb:
@@ -173,8 +173,28 @@ func look_at_cells(cells: Array, max_zoom := 0.8) -> void:
 func _initialize() -> void:
 	main = U.start_game(self)
 	await frames(5)
+	U.check(main.hud.toast_text() == "", "no welcome message at the start: '%s'" % main.hud.toast_text())
+	# Padding: the Hud's theme adds UiKit.PAD to buttons and gaps, and more to tooltips.
+	var base_theme := ThemeDB.get_default_theme()
+	var th: Theme = main.hud.root.theme
+	U.check(th == UiKit.theme(), "the Hud uses the shared UiKit theme")
+	var tip_sb := th.get_stylebox("panel", "TooltipPanel")
+	var tip_base := base_theme.get_stylebox("panel", "TooltipPanel")
+	U.check(UiKit.PAD == 8 and tip_sb.get_content_margin(SIDE_LEFT) >= tip_base.get_content_margin(SIDE_LEFT) + UiKit.TOOLTIP_PAD.x
+		and tip_sb.get_content_margin(SIDE_TOP) >= tip_base.get_content_margin(SIDE_TOP) + UiKit.TOOLTIP_PAD.y,
+		"tooltips are padded: %d/%d px (Godot default %d/%d)" % [tip_sb.get_content_margin(SIDE_LEFT), tip_sb.get_content_margin(SIDE_TOP),
+		tip_base.get_content_margin(SIDE_LEFT), tip_base.get_content_margin(SIDE_TOP)])
+	U.check(th.get_stylebox("normal", "Button").get_content_margin(SIDE_LEFT) >= base_theme.get_stylebox("normal", "Button").get_content_margin(SIDE_LEFT) + UiKit.PAD
+		and th.get_constant("separation", "VBoxContainer") >= base_theme.get_constant("separation", "VBoxContainer") + UiKit.PAD,
+		"buttons and rows get %d px more room" % UiKit.PAD)
+	U.check(Array(UiKit.tip("a b c d e f g h i j k l m n o p q r s t u v w x y z aa bb cc dd").split("\n")).all(func(l): return l.length() <= UiKit.TOOLTIP_CHARS),
+		"long tooltips wrap at %d characters" % UiKit.TOOLTIP_CHARS)
 	main.economy.money = 60000
 	main.economy.year_time = -1.0e6
+	await mouse_move(tool_button(BuildController.Tool.TRACK).get_global_rect().get_center())
+	await frames(60)
+	await shot("toolbar_tooltip")
+	await mouse_move(Vector2(5, 5))
 
 	var route: Dictionary = U.find_trade_route(main, 14, 6)
 	var path: Array = route["path"]
@@ -239,6 +259,25 @@ func _initialize() -> void:
 	await click(root.get_viewport().get_visible_rect().size * 0.5, MOUSE_BUTTON_RIGHT)
 	U.check(main.controller.tool == BT.SELECT, "right-click puts the tool away")
 	await check_lit("after right-click")
+	# With nothing selected, right-click turns on Bulldoze: red frame + icon at the pointer.
+	U.check(not main.hud.info_visible(), "nothing is selected before the bulldoze right-click")
+	var map_pt := to_screen(Hex.center(path[1]))
+	await click(map_pt, MOUSE_BUTTON_RIGHT)
+	U.check(main.controller.tool == BT.BULLDOZE, "right-click with nothing selected turns on Bulldoze")
+	await check_lit("after right-click to bulldoze")
+	await mouse_move(map_pt + Vector2(30, 10))
+	await frames(2)
+	var tc: ToolCursor = main.hud.tool_cursor
+	U.check(tc.is_active() and tc.icon.visible and tc.icon.get_global_rect().position.distance_to(map_pt + Vector2(30, 10) + ToolCursor.ICON_OFFSET) < 2.0,
+		"the bulldoze icon follows the mouse pointer (%s)" % tc.icon.get_global_rect())
+	var cur_cols: int = await distinct_colors(Rect2i(tc.icon.get_global_rect()))
+	U.check(cur_cols > 6, "the bulldoze cursor icon draws its picture (%d colours)" % cur_cols)
+	await shot("bulldoze_mode_cursor")
+	await mouse_move(tool_button(BT.TRACK).get_global_rect().get_center())
+	await frames(2)
+	U.check(not tc.icon.visible, "the cursor icon hides over the UI")
+	await click(map_pt, MOUSE_BUTTON_RIGHT)
+	U.check(main.controller.tool == BT.SELECT and not tc.is_active(), "right-click again puts Bulldoze away")
 	await use_tool(BT.TRACK)
 	await mouse_move(to_screen(Hex.center(path[0])))
 	await frames(2)
@@ -300,6 +339,7 @@ func _initialize() -> void:
 	await mouse_move(to_screen(Hex.center(sa.cell)))
 	await frames(2)
 	U.check(ghost.kind == BuildGhost.Kind.REMOVE_STATION, "Bulldoze shows a red hologram of the station it would remove")
+	U.check(main.controller.bulldoze_text(sa.cell).begins_with("Remove station +$"), "hover text says what bulldoze removes: " + main.controller.bulldoze_text(sa.cell))
 	await shot("bulldoze_ghost")
 	await use_tool(BT.TRAIN)
 	await mouse_move(to_screen(Hex.center(path[path.size() / 2])))
@@ -316,38 +356,96 @@ func _initialize() -> void:
 	await check_lit("after placing a train")
 	var t: Train = main.trains[0] if main.trains.size() > 0 else null
 	U.check(t != null and main.controller.pick_train == t, "placing a train starts picking its stops")
-	U.check("stop A" in main.hud.toast_text(), "the game tells the player to set stop A: " + main.hud.toast_text())
+	var banner: PickBanner = main.hud.pick_banner
+	await frames(3)
+	U.check(banner.visible and "stop A" in banner.title_text() and "1 of 2" in banner._sub.text,
+		"a banner at the top asks for stop A (1 of 2): " + banner.title_text())
+	U.check(vp_rect.encloses(banner.get_global_rect()) and not banner.get_global_rect().intersects(main.hud._info.get_global_rect()),
+		"the banner is on screen and clear of the train panel (%s)" % banner.get_global_rect())
+	var cancel_banner: Button = find_control(main.hud, func(n): return n.name == "CancelPickBanner")
+	U.check(cancel_banner != null and cancel_banner.get_meta("accent") == UiKit.CANCEL_COLOR, "the banner has a red Cancel button")
 	await shot("train_placed_pick_A")
+	await click(to_screen(Hex.center(path[1])), MOUSE_BUTTON_RIGHT)
+	U.check(main.controller.pick_train == t and main.controller.tool == BT.SELECT, "right-click doesn't cancel picking (nor turn on Bulldoze)")
+	await key(KEY_ESCAPE)
+	U.check(main.controller.pick_train == t and banner.visible, "Esc doesn't cancel picking either")
 	await click_cell(sa.cell)
-	U.check("stop B" in main.hud.toast_text(), "then asks for stop B: " + main.hud.toast_text())
+	U.check("stop B" in banner.title_text() and "2 of 2" in banner._sub.text, "then the banner asks for stop B: " + banner.title_text())
 	await click_cell(sb.cell)
 	U.check(t.stops.size() == 2 and t.stops[0]["station"] == sa and t.stops[1]["station"] == sb, "clicking two stations set stops A and B")
-	U.check(main.controller.pick_train == null, "picking ends after B")
-	U.check("choose what to pick up" in main.hud.toast_text(), "then asks the player to choose cargo: " + main.hud.toast_text())
-	await frames(3)
+	U.check(main.controller.pick_train == null and not banner.visible, "picking ends after B and the banner goes")
+	await frames(4)
+	var dlg: RouteCargoDialog = main.hud.cargo_setup
+	U.check(dlg != null and dlg.current_stop() == 0, "the cargo setup dialog opens on stop A")
 	var panel: TrainPanel = main.hud.info_content
-	U.check(panel.editing == 0, "stop A's cargo lists open automatically")
 	U.check(t.picks_up_nothing() and panel._empty_warning.is_visible_in_tree(), "nothing is picked up yet, and the panel warns about it")
-	await check_info_clear("with stop A's cargo lists open")
-	await shot("pick_cargo_prompt")
+	if dlg == null:
+		U.finish(self)
+		return
+	var dr: Rect2 = dlg.get_global_rect()
+	U.check(vp_rect.encloses(dr) and not dr.intersects(main.hud._info.get_global_rect()) and not dr.intersects(main.hud._toolbar.get_global_rect()),
+		"the setup dialog is on screen, clear of the train panel and the toolbar (%s)" % dr)
+	var pick_t: Button = find_control(dlg, func(n): return n.name == "pickup_0_%d" % r)
+	var drop_t: Button = find_control(dlg, func(n): return n.name == "dropoff_0_%d" % r)
+	U.check(pick_t != null and drop_t != null and pick_t.get_meta("on_color") == UiKit.PICKUP_COLOR and drop_t.get_meta("on_color") == UiKit.DROPOFF_COLOR
+		and (pick_t.get_theme_stylebox("pressed") as StyleBoxFlat).bg_color != (drop_t.get_theme_stylebox("pressed") as StyleBoxFlat).bg_color,
+		"each good has a green Pick up and an orange Drop off button")
+	U.check(pick_t != null and drop_t != null and absf(pick_t.get_global_rect().get_center().y - drop_t.get_global_rect().get_center().y) < 2.0
+		and not pick_t.disabled and drop_t.disabled, "the two buttons sit side by side; A can pick %s up but can't drop it off yet" % GameData.res_name(r))
+	var n_rows := 0
+	var last_y := -1.0
+	var stacked := true
+	for ch in dlg.list().get_children():
+		if ch is PanelContainer:
+			n_rows += 1
+			stacked = stacked and ch.get_global_rect().position.y > last_y
+			last_y = ch.get_global_rect().position.y
+	U.check(n_rows == t.cargo_options(0).size() and n_rows < GameData.res_count() and stacked,
+		"the list is vertical and shows only stop A's %d goods, not all %d" % [n_rows, GameData.res_count()])
+	U.check("aboard ×0" in dlg.list().aboard_text(r), "each row shows how much is aboard: " + dlg.list().aboard_text(r))
+	await shot("cargo_setup_stop_A")
 
-	# --- choose what to pick up and drop off, by clicking
-	U.check(await click_button("pickup_0_%d" % r), "clicked %s in A's pick-up list" % GameData.res_name(r))
+	# --- choose what to pick up and drop off, by clicking in the dialog
+	U.check(await click_button("pickup_0_%d" % r), "clicked Pick up for %s at A" % GameData.res_name(r))
 	await frames(3)
-	var other_r := (r + 1) % GameData.res_count()
-	await click_button("pickup_0_%d" % other_r)
-	await frames(3)
-	U.check(t.stop_resources(0, Train.PICKUP).size() == 2, "picked a second resource")
-	await click_button("pickup_0_%d" % other_r)
-	await frames(3)
+	var others: Array = t.pickup_options(0).filter(func(x): return x != r)
+	if not others.is_empty():
+		await click_button("pickup_0_%d" % others[0])
+		await frames(3)
+		U.check(t.stop_resources(0, Train.PICKUP).size() == 2, "picked a second resource")
+		await click_button("pickup_0_%d" % others[0])
+		await frames(3)
 	U.check(t.stop_resources(0, Train.PICKUP) == [r], "clicking again removes it: A picks up only %s" % GameData.res_name(r))
-	U.check(await click_button("Cargo1"), "opened stop B's cargo lists")
-	await frames(3)
-	U.check(await click_button("dropoff_1_%d" % r), "clicked %s in B's drop-off list" % GameData.res_name(r))
+	U.check(await click_button("SetupNext"), "clicked Next")
+	await frames(4)
+	U.check(main.hud.cargo_setup == dlg and dlg.current_stop() == 1, "the dialog moves on to stop B")
+	var drop_b: Button = find_control(dlg, func(n): return n.name == "dropoff_1_%d" % r)
+	U.check(drop_b != null and not drop_b.disabled, "B offers %s to drop off, because A picks it up" % GameData.res_name(r))
+	U.check(await click_button("dropoff_1_%d" % r), "clicked Drop off for %s at B" % GameData.res_name(r))
 	await frames(3)
 	U.check(t.stop_resources(1, Train.DROPOFF) == [r], "B drops off %s" % GameData.res_name(r))
+	await shot("cargo_setup_stop_B")
+	U.check(await click_button("SetupNext"), "clicked Done")
+	await frames(3)
+	U.check(main.hud.cargo_setup == null, "Done closes the dialog")
+	U.check("Route ready" in main.hud.toast_text(), "and says the route is ready: " + main.hud.toast_text())
 	U.check(not panel._empty_warning.is_visible_in_tree(), "warning goes away once something is picked up")
+
+	# --- the train panel's Cargo button opens the same vertical list
+	var cargo0: Button = find_control(main.hud, func(n): return n.name == "Cargo0")
+	U.check(await click_button("Cargo0"), "opened stop A's cargo in the train panel")
+	await frames(4)
+	cargo0 = find_control(main.hud, func(n): return n.name == "Cargo0")
+	U.check(cargo0 != null and cargo0.size.y >= UiKit.BIG_BUTTON_H and cargo0.get_meta("accent") == UiKit.CARGO_COLOR and cargo0.get_meta("lit"),
+		"Cargo is a big amber button, lit while its list is open")
+	var scroll_r: Rect2 = main.hud._info_scroll.get_global_rect()
+	U.check(panel._open_editor is CargoList and scroll_r.intersects(panel._open_editor.get_global_rect()), "the open cargo list is scrolled into view")
+	var panel_pick: Button = find_control(panel, func(n): return n.name == "pickup_0_%d" % r)
+	U.check(panel_pick != null and panel_pick.button_pressed, "the panel's list shows A picking up %s" % GameData.res_name(r))
+	await check_info_clear("with stop A's cargo list open")
 	await shot("train_panel")
+	await click_button("Cargo0")
+	await frames(3)
 
 	# --- Add route can be cancelled; then add a third stop; mode and delete buttons
 	var mid_cell: Vector2i = path[path.size() / 2 + 1]
@@ -357,9 +455,14 @@ func _initialize() -> void:
 	var sw: Station = main.stations.get(mid_cell)
 	main.select_train(t)
 	await frames(3)
+	var add_b: Button = find_control(main.hud, func(n): return n.name == "AddRoute")
+	U.check(add_b != null and add_b.size.y >= UiKit.BIG_BUTTON_H and add_b.get_meta("accent") == UiKit.ADD_COLOR, "Add route is a big green button")
 	U.check(await click_button("AddRoute"), "clicked Add route")
 	U.check(main.controller.pick_train == t, "Add route waits for a station click")
-	await frames(2)
+	await frames(4)
+	var cancel_b: Button = find_control(main.hud, func(n): return n.name == "CancelPick")
+	U.check(cancel_b != null and cancel_b.size.y >= UiKit.BIG_BUTTON_H and main.hud._info_scroll.get_global_rect().encloses(cancel_b.get_global_rect()),
+		"Cancel adding is a big button, scrolled into view")
 	await shot("adding_route")
 	U.check(await click_button("CancelPick"), "clicked Cancel adding")
 	await frames(2)
@@ -369,8 +472,20 @@ func _initialize() -> void:
 	main.select_train(t)
 	await frames(3)
 	await click_button("AddRoute")
+	await frames(2)
+	U.check(main.hud.pick_banner.visible and " of " not in main.hud.pick_banner._sub.text, "Add route shows the banner for one stop")
+	U.check(await click_button("CancelPickBanner"), "clicked the banner's Cancel")
+	await frames(2)
+	U.check(main.controller.pick_train == null and not main.hud.pick_banner.visible, "the banner's Cancel stops picking")
+	await click_button("AddRoute")
 	await click_cell(mid_cell)
 	U.check(t.stops.size() == 3 and t.stops[2]["station"] == sw, "third stop added by clicking a station")
+	await frames(3)
+	if t.stops[2]["mode"] == Train.StopMode.STOP:
+		U.check(main.hud.cargo_setup != null and main.hud.cargo_setup.current_stop() == 2, "the setup dialog opens for the new stop")
+		U.check(await click_button("SetupSkip"), "clicked Skip")
+		await frames(2)
+	U.check(main.hud.cargo_setup == null, "no setup dialog left open")
 	var mode_before: int = t.stops[2]["mode"]
 	await frames(3)
 	await click_button("Mode2")
@@ -399,6 +514,7 @@ func _initialize() -> void:
 		await shot("train_cargo_badge")
 		Engine.time_scale = 1.0
 	U.check(badge_seen[0], "the train shows a %s icon while carrying it" % GameData.res_name(r))
+	U.check(not got_badge or t.badge_entries()[0][1] > 0, "the badge shows how many are aboard: %s" % str(t.badge_entries()))
 	var ok: bool = await U.run_until(self, func():
 		bobbed[0] = bobbed[0] or sa.is_bobbing() or sb.is_bobbing()
 		return main.economy.totals["income"] > income0, 60 * 90)
@@ -426,6 +542,7 @@ func _initialize() -> void:
 		print("  (route has no up-right segment on this map)")
 	# A station's stored goods show on the map.
 	Cargo.add(sb.storage, r, 42, sa.cell)
+	var other_r := (r + 1) % GameData.res_count()
 	Cargo.add(sb.storage, other_r, 7, sa.cell)
 	sb.refresh_label()
 	U.check(sb.shown_contents().get(r, 0) >= 42 and sb.shown_contents().get(other_r, 0) == 7, "station shows its stored goods as icons with counts")
@@ -450,6 +567,8 @@ func _initialize() -> void:
 	var cr := chart.get_global_rect()
 	await mouse_move(cr.position + Vector2(cr.size.x * 0.9, cr.size.y * 0.5))
 	U.check(chart.hover_index >= 0, "hovering the chart selects a time bucket (%d)" % chart.hover_index)
+	await frames(2)
+	U.check(chart.hover_box.size.x >= chart.hover_text_width + 2 * 16 - 0.5, "the graph's hover box is padded (%.0f wide for %.0f px of text)" % [chart.hover_box.size.x, chart.hover_text_width])
 	await shot("finances")
 	await click_button("CloseFinances")
 	U.check(not main.hud.finance_panel.visible, "finance graph closed")

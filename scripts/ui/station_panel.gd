@@ -17,7 +17,7 @@ func _init(m, t: Town, st: Station) -> void:
 	main = m
 	town = t
 	station = st
-	add_theme_constant_override("separation", 6)
+	add_theme_constant_override("separation", UiKit.gap(6))
 	custom_minimum_size.x = 330
 	add_child(UiKit.title(st.display_name if st else t.name))
 	if st and t:

@@ -14,15 +14,20 @@ const TEXT_2 := Color("#c3c2b7")
 const GRID := Color(1, 1, 1, 0.08)
 const ZERO := Color(1, 1, 1, 0.35)
 const MAX_BUCKETS := 60
-const PAD_L := 100.0  # fits the money axis labels at UiKit.size(13)
-const PAD_R := 120.0  # fits the "Expenses" end label
-const PAD_T := 12.0
-const PAD_B := 38.0
+const PAD_L := 108.0  # fits the money axis labels at UiKit.size(13), plus UiKit.PAD
+const PAD_R := 128.0  # fits the "Expenses" end label, plus UiKit.PAD
+const PAD_T := 16.0
+const PAD_B := 46.0
+## Inner padding of the hover box (left/right; top/bottom is half).
+const TIP_PAD := 20.0
 
 var buckets: Array = []   # [{start, income, expense}]
 var bucket_seconds := 30.0
 var year_seconds := 240.0
 var hover_index := -1
+## The last hover box drawn and its widest text line (tests check the padding).
+var hover_box := Rect2()
+var hover_text_width := 0.0
 
 
 func _init() -> void:
@@ -112,7 +117,7 @@ func _draw() -> void:
 		if fmod(t, year_seconds) < 0.001:
 			var x := p.position.x + i * p.size.x / buckets.size()
 			draw_line(Vector2(x, p.end.y), Vector2(x, p.end.y + 5), TEXT_2, 1.0)
-			draw_string(font, Vector2(x + 3, p.end.y + 26), "Year %d" % (int(t / year_seconds) + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(13), TEXT_2)
+			draw_string(font, Vector2(x + 3, p.end.y + 30), "Year %d" % (int(t / year_seconds) + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(13), TEXT_2)
 	# Net bars: 2px gaps between bars, rounded data end away from the zero line.
 	var bw := p.size.x / buckets.size()
 	var zero_y := _y(0.0, p, r)
@@ -149,7 +154,7 @@ func _draw() -> void:
 		ends[1][1] += 11.0
 	for e in ends:
 		draw_line(Vector2(p.end.x + 6, e[1]), Vector2(p.end.x + 16, e[1]), e[2], 2.0)
-		draw_string(font, Vector2(p.end.x + 20, e[1] + 7), e[0], HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(13), TEXT)
+		draw_string(font, Vector2(p.end.x + 24, e[1] + 7), e[0], HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(13), TEXT)
 	_draw_hover(font, p, r)
 
 
@@ -173,9 +178,12 @@ func _draw_hover(font: Font, p: Rect2, r: Vector2) -> void:
 		"Expenses  " + GameData.format_money(b["expense"]),
 		("Net profit " if net >= 0 else "Net loss   ") + GameData.format_money(absi(net)),
 	]
-	var line_h := UiKit.size(14) + 5.0
-	var w := 270.0
-	var h := line_h * lines.size() + 12.0
+	var line_h := UiKit.size(14) + 9.0
+	var text_w := 0.0
+	for l in lines:
+		text_w = maxf(text_w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(14)).x)
+	var w := text_w + TIP_PAD * 2.0
+	var h := line_h * lines.size() + TIP_PAD
 	var bx := x + 12.0 if x + 12.0 + w < size.x else x - 12.0 - w
 	var box := Rect2(bx, p.position.y + 4, w, h)
 	var sb := StyleBoxFlat.new()
@@ -184,5 +192,7 @@ func _draw_hover(font: Font, p: Rect2, r: Vector2) -> void:
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(6)
 	draw_style_box(sb, box)
+	hover_box = box
+	hover_text_width = text_w
 	for i in lines.size():
-		draw_string(font, box.position + Vector2(10, line_h + i * line_h), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(14), TEXT if i > 0 else TEXT_2)
+		draw_string(font, box.position + Vector2(TIP_PAD, TIP_PAD * 0.5 + line_h * (i + 1) - 6.0), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(14), TEXT if i > 0 else TEXT_2)

@@ -1,10 +1,16 @@
 class_name TrainPanel
 extends VBoxContainer
-## Info panel for one train: status and cargo on board, the route stops (mode,
-## per-stop pick-up / drop-off lists, delete), Add route / Cancel adding, sell/close.
+## Info panel for one train: status and cargo on board, the route as one card per stop
+## (Stop/Pass, a big Cargo button opening the stop's CargoList: one row per good with
+## green ↑ Pick up and orange ↓ Drop off toggles, delete), a big Add route / Cancel
+## adding button, sell and close. Pick up is always green and drop off always orange
+## (UiKit.PICKUP_COLOR / DROPOFF_COLOR).
 
 const STOP_COLORS := [Color(0.3, 0.7, 1.0), Color(1.0, 0.6, 0.2), Color(0.5, 0.9, 0.5), Color(0.9, 0.6, 0.95)]
-const KIND_TITLES := {Train.PICKUP: "Pick up", Train.DROPOFF: "Drop off"}
+const KIND_ARROWS := {Train.PICKUP: "↑", Train.DROPOFF: "↓"}
+const WIDTH := 520.0
+const MODE_TIP := "Stop: load and unload here. Pass: drive through without stopping."
+const CARGO_TIP := "Choose what to pick up and drop off here. A town buys what it wants (the rest stays aboard); a station away from towns stores it for another train."
 
 var main
 var train: Train
@@ -15,54 +21,64 @@ var _cargo_title: Label
 var _cargo_box: HFlowContainer
 var _stops_box: VBoxContainer
 var _add_button: Button
-var _cancel_row: HBoxContainer
+var _cancel_row: VBoxContainer
 var _pick_hint: Label
 var _summaries := {}    # "kind:i" -> HFlowContainer (icons, rebuilt on refresh)
-var _toggles := {}      # "kind:i:r" -> Button
 var _rebuild_queued := false
 var _empty_warning: Label
+var _open_editor: Control
+var _was_picking := false
+
+
+static func kind_color(kind: String) -> Color:
+	return UiKit.PICKUP_COLOR if kind == Train.PICKUP else UiKit.DROPOFF_COLOR
 
 
 func _init(m, t: Train) -> void:
 	main = m
 	train = t
-	add_theme_constant_override("separation", 6)
-	custom_minimum_size.x = 340
+	add_theme_constant_override("separation", UiKit.gap(6))
+	custom_minimum_size.x = WIDTH
 	add_child(UiKit.title("Train #%d" % t.number))
-	_status = UiKit.label("")
+	_status = UiKit.label("", 16, UiKit.TEXT_2)
 	add_child(_status)
-	_empty_warning = UiKit.label("This train carries nothing until you pick resources up: open a stop's Cargo list.", 14, Color(1, 0.6, 0.5))
-	_empty_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_empty_warning.custom_minimum_size.x = 300
-	add_child(_empty_warning)
-	_cargo_title = UiKit.section("")
-	add_child(_cargo_title)
+	var cargo_row := HBoxContainer.new()
+	_cargo_title = UiKit.label("")
+	cargo_row.add_child(_cargo_title)
 	_cargo_box = HFlowContainer.new()
-	add_child(_cargo_box)
+	_cargo_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cargo_row.add_child(_cargo_box)
+	add_child(cargo_row)
+	_empty_warning = UiKit.label("Carries nothing yet. Choose cargo at a stop.", 14, Color(1, 0.6, 0.5))
+	_empty_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_empty_warning.custom_minimum_size.x = WIDTH - 40
+	add_child(_empty_warning)
 
-	add_child(UiKit.section("Route stops (visited in order, then loops)"))
+	add_child(UiKit.section("Route"))
 	_stops_box = VBoxContainer.new()
-	_stops_box.add_theme_constant_override("separation", 4)
+	_stops_box.add_theme_constant_override("separation", UiKit.gap(6))
 	add_child(_stops_box)
-	_add_button = UiKit.button("+ Add route", func(): main.controller.begin_stop_pick(train, 1))
+	_add_button = UiKit.big_button("+ Add route", UiKit.ADD_COLOR, func(): main.controller.begin_stop_pick(train, 1), 56)
 	_add_button.name = "AddRoute"
+	_add_button.tooltip_text = UiKit.tip("Add a stop: click a station on the map.")
 	add_child(_add_button)
-	_cancel_row = HBoxContainer.new()
+	_cancel_row = VBoxContainer.new()
 	_pick_hint = UiKit.label("", 15, Color(1, 0.9, 0.3))
-	_pick_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pick_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_cancel_row.add_child(_pick_hint)
-	var cancel := UiKit.button("Cancel adding", func(): main.controller.cancel_pick())
+	var cancel := UiKit.big_button("Cancel adding", UiKit.CANCEL_COLOR, func(): main.controller.cancel_pick(), 56)
 	cancel.name = "CancelPick"
 	_cancel_row.add_child(cancel)
 	add_child(_cancel_row)
-	add_child(UiKit.hint("Stop: load and unload here. Pass through: drive past. Cargo opens a stop's lists - click resources to pick them up or drop them off there. A town buys what it wants (unsold goods stay aboard); a station away from towns stores what you drop for another train."))
 
+	var bottom := HBoxContainer.new()
 	var sell := UiKit.button("Sell train (+%s)" % GameData.format_money(int(Config.integer("costs.train") * Config.num("refund_rate"))),
 		func(): main.sell_train(train))
 	sell.name = "Sell"
-	add_child(sell)
-	add_child(UiKit.button("Close", func(): main.deselect()))
+	sell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(sell)
+	bottom.add_child(UiKit.button("Close", func(): main.deselect()))
+	add_child(bottom)
 	rebuild_stops()
 	refresh()
 
@@ -84,86 +100,107 @@ func _do_rebuild() -> void:
 		return
 	UiKit.clear(_stops_box)
 	_summaries.clear()
-	_toggles.clear()
+	_open_editor = null
 	if editing >= train.stops.size():
 		editing = -1
 	if train.stops.is_empty():
-		_stops_box.add_child(UiKit.label("No stops yet - press Add route.", 14, UiKit.TEXT_2))
+		_stops_box.add_child(UiKit.label("No stops yet.", 14, UiKit.TEXT_2))
 	for i in train.stops.size():
-		_stops_box.add_child(_stop_row(i))
-		var stop: Dictionary = train.stops[i]
-		if stop["mode"] == Train.StopMode.PASS:
-			_stops_box.add_child(UiKit.label("      drives through without stopping", 13, UiKit.TEXT_2))
-			continue
-		for kind in [Train.PICKUP, Train.DROPOFF]:
-			_stops_box.add_child(_summary_row(i, kind))
-		if editing == i:
-			_stops_box.add_child(_editor(i))
+		_stops_box.add_child(_stop_card(i))
 	refresh()
 	main.hud.relayout_info()
+	if _open_editor:
+		_scroll_to(_open_editor)
 
 
-func _stop_row(i: int) -> HBoxContainer:
+## Scroll the info panel so c is in view (after layout settles): the open cargo lists,
+## or the Cancel adding button while picking a station.
+func _scroll_to(c: Control) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(c):
+		return
+	var p := get_parent()
+	while p and not p is ScrollContainer:
+		p = p.get_parent()
+	if p:
+		(p as ScrollContainer).ensure_control_visible(c)
+
+
+## One stop: a card with a stop-coloured left edge. Name and delete, then Stop/Pass and
+## the big Cargo button, then a one-line summary (green ↑ pick-ups, orange ↓ drop-offs),
+## then the open lists.
+func _stop_card(i: int) -> PanelContainer:
 	var stop: Dictionary = train.stops[i]
-	var row := HBoxContainer.new()
-	var tag := UiKit.label(_letter(i) + ("▸" if i == train.stop_index else " "), 20, STOP_COLORS[i % STOP_COLORS.size()])
+	var col: Color = STOP_COLORS[i % STOP_COLORS.size()]
+	var card := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1, 1, 1, 0.05)
+	sb.set_corner_radius_all(6)
+	sb.border_color = col
+	sb.border_width_left = 4
+	sb.set_content_margin_all(UiKit.gap(6))
+	sb.content_margin_left = UiKit.gap(10)
+	card.add_theme_stylebox_override("panel", sb)
+	var vb := VBoxContainer.new()
+	card.add_child(vb)
+
+	var head := HBoxContainer.new()
+	var tag := UiKit.label(_letter(i) + ("▸" if i == train.stop_index else ""), 20, col)
 	tag.custom_minimum_size.x = 34
-	row.add_child(tag)
-	var n := UiKit.label(stop["station"].display_name, 15)
+	head.add_child(tag)
+	var n := UiKit.label(stop["station"].display_name, 16)
 	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	n.clip_text = true
-	n.custom_minimum_size.x = 90
-	row.add_child(n)
-	var mode := UiKit.button(Train.MODE_NAMES[stop["mode"]], func(): main.cycle_stop_mode(train, i), 100)
-	mode.name = "Mode%d" % i
-	row.add_child(mode)
-	if stop["mode"] == Train.StopMode.STOP:
-		var cargo := UiKit.button("Cargo ▴" if editing == i else "Cargo ▾", func():
-			editing = -1 if editing == i else i
-			rebuild_stops(), 70)
-		cargo.name = "Cargo%d" % i
-		row.add_child(cargo)
-	var del := UiKit.button("✕", func(): main.remove_stop(train, i), 30)
+	head.add_child(n)
+	var del := UiKit.button("✕", func(): main.remove_stop(train, i), 34)
 	del.name = "Delete%d" % i
 	del.tooltip_text = "Delete this stop"
-	row.add_child(del)
-	return row
+	head.add_child(del)
+	vb.add_child(head)
+
+	var row := HBoxContainer.new()
+	var mode := UiKit.button(Train.MODE_NAMES[stop["mode"]], func(): main.cycle_stop_mode(train, i), 90)
+	mode.name = "Mode%d" % i
+	mode.custom_minimum_size.y = UiKit.BIG_BUTTON_H
+	mode.tooltip_text = UiKit.tip(MODE_TIP)
+	row.add_child(mode)
+	if stop["mode"] == Train.StopMode.STOP:
+		var open := editing == i
+		var cargo := UiKit.big_button("Cargo ▴" if open else "Cargo ▾", UiKit.CARGO_COLOR, func():
+			editing = -1 if editing == i else i
+			rebuild_stops())
+		UiKit.set_button_color(cargo, UiKit.CARGO_COLOR, open)
+		cargo.name = "Cargo%d" % i
+		cargo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cargo.tooltip_text = UiKit.tip(CARGO_TIP)
+		row.add_child(cargo)
+	else:
+		var pass_l := UiKit.label("passes through", 14, UiKit.TEXT_2)
+		pass_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(pass_l)
+	vb.add_child(row)
+
+	if stop["mode"] == Train.StopMode.STOP:
+		var sum := HBoxContainer.new()
+		for kind in [Train.PICKUP, Train.DROPOFF]:
+			sum.add_child(UiKit.label(KIND_ARROWS[kind], 18, kind_color(kind)))
+			var icons := HFlowContainer.new()
+			icons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sum.add_child(icons)
+			_summaries["%s:%d" % [kind, i]] = icons
+		vb.add_child(sum)
+		if editing == i:
+			_open_editor = _editor(i)
+			vb.add_child(_open_editor)
+	return card
 
 
-## "↑ Pick up  [icons]" summary under a stop; icons are refreshed live.
-func _summary_row(i: int, kind: String) -> HBoxContainer:
-	var hb := HBoxContainer.new()
-	var arrow := "      ↑ " if kind == Train.PICKUP else "      ↓ "
-	var cap := UiKit.label(arrow + KIND_TITLES[kind], 13,
-		Color(0.6, 1.0, 0.6) if kind == Train.PICKUP else Color(1.0, 0.8, 0.45))
-	cap.custom_minimum_size.x = 150
-	hb.add_child(cap)
-	var icons := HFlowContainer.new()
-	icons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(icons)
-	_summaries["%s:%d" % [kind, i]] = icons
-	return hb
-
-
-## Toggle grids for one stop's pick-up and drop-off lists.
-func _editor(i: int) -> PanelContainer:
-	var p := UiKit.panel(0.6)
-	var vb := VBoxContainer.new()
-	p.add_child(vb)
-	var st: Station = train.stops[i]["station"]
-	for kind in [Train.PICKUP, Train.DROPOFF]:
-		vb.add_child(UiKit.section("%s at %s" % [KIND_TITLES[kind], st.display_name]))
-		var grid := GridContainer.new()
-		grid.columns = 7
-		var current := train.stop_resources(i, kind)
-		for r in GameData.res_count():
-			var b := UiKit.resource_toggle(r, r in current, func(): main.toggle_stop_resource(train, i, kind, r))
-			b.custom_minimum_size = Vector2(42, 42)
-			b.name = "%s_%d_%d" % [kind, i, r]
-			_toggles["%s:%d:%d" % [kind, i, r]] = b
-			grid.add_child(b)
-		vb.add_child(grid)
-	return p
+## The open stop's cargo choices (a vertical CargoList).
+func _editor(i: int) -> CargoList:
+	var list := CargoList.new(main, train, i)
+	list.name = "cargo_list_%d" % i
+	return list
 
 
 func refresh() -> bool:
@@ -173,15 +210,18 @@ func refresh() -> bool:
 	var picking: bool = main.controller.pick_train == train
 	_add_button.visible = not picking
 	_cancel_row.visible = picking
+	if picking and not _was_picking:
+		_scroll_to(_cancel_row)
+	_was_picking = picking
 	_pick_hint.text = "Click a station for stop %s" % _letter(train.stops.size())
-	_cargo_title.text = "On board (%d / %d)" % [train.cargo_count(), train.capacity]
+	_cargo_title.text = "Cargo %d/%d:" % [train.cargo_count(), train.capacity]
 	UiKit.clear(_cargo_box)
 	var on_board := Cargo.summary(train.cargo)
 	if on_board.is_empty():
-		_cargo_box.add_child(UiKit.label("empty", 15, UiKit.TEXT_2))
+		_cargo_box.add_child(UiKit.label("empty", 16, UiKit.TEXT_2))
 	for r in on_board:
 		_cargo_box.add_child(GameData.make_icon(r, 26))
-		_cargo_box.add_child(UiKit.label("%d  " % on_board[r]))
+		_cargo_box.add_child(UiKit.label("%d" % on_board[r]))
 	_empty_warning.visible = not train.stops.is_empty() and train.picks_up_nothing()
 	# Live summaries and toggle states.
 	for key in _summaries:
@@ -193,12 +233,9 @@ func refresh() -> bool:
 		UiKit.clear(box)
 		var res_list := train.stop_resources(i, parts[0])
 		if res_list.is_empty():
-			box.add_child(UiKit.label("nothing", 13, UiKit.TEXT_2))
+			box.add_child(UiKit.label("–", 14, UiKit.TEXT_2))
 		for r in res_list:
-			box.add_child(GameData.make_icon(r, 20))
-	for key in _toggles:
-		var parts: PackedStringArray = key.split(":")
-		var i := int(parts[1])
-		if i < train.stops.size():
-			_toggles[key].set_pressed_no_signal(int(parts[2]) in train.stop_resources(i, parts[0]))
+			box.add_child(GameData.make_icon(r, 22))
+	if _open_editor and is_instance_valid(_open_editor):
+		_open_editor.refresh()
 	return true

@@ -17,19 +17,19 @@ func _init(m) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, 0.88)
 	sb.set_corner_radius_all(10)
-	sb.set_content_margin_all(10)
+	sb.set_content_margin_all(UiKit.gap(10))
 	sb.border_color = Color(1, 1, 1, 0.12)
 	sb.set_border_width_all(1)
 	add_theme_stylebox_override("panel", sb)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 6)
+	vb.add_theme_constant_override("separation", UiKit.gap(6))
 	add_child(vb)
 	_status = UiKit.label("", 16, UiKit.TEXT_2)
 	_status.name = "SpeedStatus"
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(_status)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 6)
+	hb.add_theme_constant_override("separation", UiKit.gap(6))
 	vb.add_child(hb)
 	var steps: Array = [0.0]
 	for st in Config.value("speed.steps"):
