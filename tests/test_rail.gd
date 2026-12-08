@@ -27,7 +27,18 @@ func _initialize() -> void:
 func _track_checks() -> void:
 	var line: Array = U.straight_land(main, 3)
 	for c in line:
+		var predicted: int = main.network.predict_mask(c)
 		main.place_track(c)
+		U.check(main.network.masks[c] == predicted, "predict_mask (build preview) matches the links the tile got")
+	U.check(main.network.predict_mask(line[1]) == main.network.masks[line[1]], "predict_mask of an existing tile is its mask")
+	# The sign preview direction is the one placing/flipping actually sets.
+	for i in 3:
+		var want: int = main.network.next_sign_dir(line[1])
+		main.place_sign(line[1])
+		U.check(main.network.signs.get(line[1], -1) == want, "next_sign_dir (sign preview) matches click %d" % (i + 1))
+	main.bulldoze(line[1])
+	U.check(not main.network.signs.has(line[1]) and main.network.has(line[1]), "bulldoze removed the test sign only")
+	U.check(main.network.next_sign_dir(Vector2i(-4, -4)) == -1, "no sign direction off track")
 	U.check(main.network.has_edge(line[0], line[1]) and main.network.has_edge(line[1], line[2]) \
 		and main.network.has_edge(line[1], line[0]), "clicked tiles auto-connect to neighbouring track both ways")
 	# Ocean track

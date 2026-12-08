@@ -1,7 +1,8 @@
 class_name Hud
 extends CanvasLayer
 ## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
-## toolbar with help text (bottom), info panel host (right), toasts and dialogs.
+## icon toolbar with help text (bottom), info panel host (right), toasts and dialogs.
+## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
 ## Panels themselves live in TrainPanel, StationPanel, FinancePanel and YearDialog.
 
 var main  # Main node
@@ -16,20 +17,42 @@ var _year_label: Label
 var _tax_label: Label
 var _rise_label: Label
 var _year_bar: ProgressBar
-var _tool_buttons: Array[Button] = []
+var _tool_buttons := {}  # BuildController.Tool -> Button (no button for SELECT)
 var _hint_label: Label
 var _toast: Label
 var _toast_tween: Tween
 var _info: PanelContainer
 var _info_scroll: ScrollContainer
 
-const TOOL_NAMES := ["1 Select", "2 Track", "3 Station", "4 Train", "5 Sign", "6 Bulldoze"]
+## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
+const TOOL_NAMES := ["Select", "Track", "Station", "Train", "Sign", "Bulldoze"]
+const TOOL_BUTTON_SIZE := Vector2(88, 88)
+const HINT_FONT := 18
+const HINT_WIDTH := 980.0
+
+
+## Node name of a toolbar button, e.g. "Tool_Track" (tests click buttons by name).
+static func tool_button_name(t: int) -> String:
+	return "Tool_" + TOOL_NAMES[t]
+
+
+## Number key for a tool: Track 1 … Bulldoze 5 (matches BuildController._unhandled_input).
+static func tool_key(t: int) -> int:
+	return t
+
+
+## The tools that have a toolbar button, left to right.
+static func toolbar_tools() -> Array[int]:
+	var out: Array[int] = []
+	for t in range(1, TOOL_NAMES.size()):
+		out.append(t)
+	return out
 
 
 func tool_hint(t: int) -> String:
 	match t:
 		BuildController.Tool.SELECT:
-			return "Select: click a train to edit its route and cargo, or a town/station to see its trade."
+			return "Click a train to edit its route and cargo, or a town/station to see its trade. Pick a tool below to build."
 		BuildController.Tool.TRACK:
 			return "Track: click tiles - track joins nearby track by itself. $%d/tile · forest +$%d · river bridge +$%d · ocean +$%d." % [
 				Config.integer("costs.track"), Config.integer("costs.forest_clear"),
@@ -45,6 +68,7 @@ func tool_hint(t: int) -> String:
 
 
 func _ready() -> void:
+	layer = 2
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -117,38 +141,45 @@ func _build_toolbar() -> void:
 	var bar := UiKit.panel()
 	var bvb := VBoxContainer.new()
 	bar.add_child(bvb)
-	_hint_label = UiKit.label("", 15, Color(0.85, 0.9, 1.0))
+	_hint_label = UiKit.label("", HINT_FONT, Color(0.85, 0.9, 1.0))
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_hint_label.custom_minimum_size.x = 860
+	_hint_label.custom_minimum_size.x = HINT_WIDTH
 	bvb.add_child(_hint_label)
 	var bhb := HBoxContainer.new()
 	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bhb.add_theme_constant_override("separation", 6)
+	bhb.add_theme_constant_override("separation", 10)
 	bvb.add_child(bhb)
-	var group := ButtonGroup.new()
-	for i in TOOL_NAMES.size():
+	# No ButtonGroup: a click only asks the controller to toggle its tool, and set_tool()
+	# then sets every button from controller.tool, so at most one is ever lit.
+	for i in toolbar_tools():
 		var b := Button.new()
-		b.text = TOOL_NAMES[i]
+		b.name = tool_button_name(i)
+		b.tooltip_text = "%s [%d] (click again to put it away)" % [TOOL_NAMES[i], tool_key(i)]
 		b.toggle_mode = true
-		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(136, 44)
-		b.add_theme_font_size_override("font_size", 18)
-		b.pressed.connect(func(): main.controller.set_tool(i))
+		b.custom_minimum_size = TOOL_BUTTON_SIZE
+		var on := StyleBoxFlat.new()
+		on.bg_color = Color(0.2, 0.45, 0.75, 0.9)
+		on.set_corner_radius_all(8)
+		on.border_color = Color(0.55, 0.85, 1.0)
+		on.set_border_width_all(2)
+		b.add_theme_stylebox_override("pressed", on)
+		b.add_theme_stylebox_override("hover_pressed", on)
+		b.add_child(ToolIcon.new(i, str(tool_key(i))))
+		b.pressed.connect(func(): main.controller.toggle_tool(i))
 		bhb.add_child(b)
-		_tool_buttons.append(b)
+		_tool_buttons[i] = b
+	# Controls help, inside the bar so the wide toolbar can't cover it.
+	var help := UiKit.label("WASD / arrows: move   Wheel: zoom   Right-click / Esc: put tool away   F: finances", 14, UiKit.TEXT_2)
+	help.name = "ControlsHelp"
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bvb.add_child(help)
 	root.add_child(bar)
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)
-	var help := UiKit.label("WASD / arrows: move   Wheel: zoom   Right-click / Esc: cancel   F: finances", 14)
-	help.add_theme_color_override("font_outline_color", Color.BLACK)
-	help.add_theme_constant_override("outline_size", 4)
-	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(help)
-	help.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 
 
 func _build_info() -> void:
@@ -189,9 +220,20 @@ func update_top() -> void:
 		GameData.format_money(eco.tax_rise()), GameData.format_money(GameData.tax_for_year(eco.year + 1)), up_pct]
 
 
+## Show tool t as active: the toolbar is redrawn entirely from t (none lit for SELECT).
 func set_tool(t: int) -> void:
-	_tool_buttons[t].set_pressed_no_signal(true)
+	for i in _tool_buttons:
+		_tool_buttons[i].set_pressed_no_signal(i == t)
 	_hint_label.text = tool_hint(t)
+
+
+## Tools whose buttons are currently shown pressed (tests: at most one).
+func lit_tools() -> Array[int]:
+	var out: Array[int] = []
+	for i in _tool_buttons:
+		if _tool_buttons[i].button_pressed:
+			out.append(i)
+	return out
 
 
 func hint_text() -> String:

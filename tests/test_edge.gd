@@ -34,6 +34,56 @@ func _initialize() -> void:
 	U.check(main.economy.money == m, "out-of-bounds actions are harmless")
 	main.bulldoze(off[0])
 
+	# --- build hologram: hidden where the tool can't act, shows what bulldoze removes first
+	var g: BuildGhost = main.controller.ghost
+	const BT := BuildController.Tool
+	g.update_for(BT.TRACK, off[0], true)
+	U.check(g.visible and g.kind == BuildGhost.Kind.TRACK, "track hologram on a free tile")
+	g.update_for(BT.TRACK, off[0], false)
+	U.check(not g.visible and g.kind == BuildGhost.Kind.NONE, "no hologram where the tool can't act")
+	g.update_for(BT.TRACK, Vector2i(-2, -2), true)
+	U.check(not g.visible, "no hologram off the map")
+	g.update_for(BT.TRACK, path[1], true)
+	U.check(not g.visible, "no track hologram over existing track")
+	g.update_for(BT.BULLDOZE, sa.cell, true)
+	U.check(g.kind == BuildGhost.Kind.REMOVE_STATION, "bulldoze hologram picks the station first")
+	main.place_sign(path[2])
+	g.update_for(BT.BULLDOZE, path[2], true)
+	U.check(g.kind == BuildGhost.Kind.REMOVE_SIGN and g.sign_dir == main.network.signs[path[2]], "then the sign")
+	main.bulldoze(path[2])
+	g.update_for(BT.BULLDOZE, path[2], true)
+	U.check(g.kind == BuildGhost.Kind.REMOVE_TRACK and g.dirs == main.network.connected_dirs(path[2]), "then the track")
+	g.update_for(BT.SELECT, path[2], true)
+	U.check(not g.visible, "Select shows no hologram")
+
+	# --- screen bob: every build pulses, capped, and it settles
+	for i in ScreenBob.MAX_PULSES + 3:
+		main.screen_bob.pulse(Hex.center(path[0]))
+	U.check(main.screen_bob.active_pulses() == ScreenBob.MAX_PULSES, "screen bob keeps at most %d pulses" % ScreenBob.MAX_PULSES)
+	await U.run_until(self, func(): return not main.screen_bob.is_active(), 120)
+	U.check(not main.screen_bob.is_active(), "screen bob settles and hides")
+	var n0: int = main.network.tile_count()
+	main.place_track(off[1])
+	U.check(main.network.tile_count() == n0 + 1 and main.screen_bob.active_pulses() == 1, "placing track starts one screen bob")
+	main.bulldoze(off[1])
+	U.check(main.screen_bob.active_pulses() == 2, "bulldozing bobs too")
+	U.check(main.screen_bob.pulse_directions() == ([ScreenBob.BUILD, ScreenBob.REMOVE] as Array[float]),
+		"building bobs down, bulldozing bobs the opposite way: %s" % [main.screen_bob.pulse_directions()])
+
+	# --- tools toggle: one at a time, the active tool's button/key puts it away
+	var ctl: BuildController = main.controller
+	U.check(Hud.toolbar_tools() == ([BT.TRACK, BT.STATION, BT.TRAIN, BT.SIGN, BT.BULLDOZE] as Array[int]), "toolbar has every tool but Select")
+	ctl.toggle_tool(BT.TRACK)
+	U.check(ctl.tool == BT.TRACK and main.hud.lit_tools() == ([BT.TRACK] as Array[int]), "toggle on: Track, only Track lit")
+	ctl.toggle_tool(BT.SIGN)
+	U.check(ctl.tool == BT.SIGN and main.hud.lit_tools() == ([BT.SIGN] as Array[int]), "toggling another tool switches, one lit")
+	ctl.toggle_tool(BT.SIGN)
+	U.check(ctl.tool == BT.SELECT and main.hud.lit_tools().is_empty(), "toggling the active tool puts it away, none lit")
+	for t in [BT.BULLDOZE, BT.TRAIN, BT.TRAIN, BT.STATION, BT.TRACK, BT.SELECT]:
+		ctl.set_tool(t)
+		U.check(main.hud.lit_tools().size() <= 1, "never more than one button lit (set_tool %d)" % t)
+	ctl.set_tool(BT.SELECT)
+
 	# --- not enough money
 	main.economy.money = 5
 	U.check(not main.place_track(off[1]) and not main.network.has(off[1]), "track refused when broke")

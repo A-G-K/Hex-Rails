@@ -1,0 +1,218 @@
+# Hex Rails: work log
+
+What has been built, and implementation details that IMPLEMENTATION.md doesn't cover.
+IMPLEMENTATION.md is the architecture spec; this file is the history and the fine print.
+
+## State of the game (baseline, before this log started)
+
+The game was complete and playable when this file was created (2026-12-08):
+
+- **World:** random 96×96 odd-r hex map (noise terrain, coastline, downhill rivers, 30 towns).
+  Towns produce and demand resources from `data/config.json`, grow through two levels on
+  deliveries, and unlock tier 2 and 3 goods.
+- **Rail:** click-or-sweep track that auto-connects to neighbours, river bridges and ocean
+  piers, one-way signs, stations (trading near towns, interchange or waypoint elsewhere),
+  trains with looped stop lists (STOP/PASS, per-stop pick-up and drop-off lists), interchange
+  cargo with origin-based distance bonus, passing slowdown.
+- **Economy:** money only moves through `Economy`; yearly tax rising ×1.45, upkeep rising ×1.05,
+  year-end dialog with game over when the bill can't be paid; finance graph.
+- **UI/input:** HUD, train/station/finance panels, tools on keys 1–6, WASD + wheel camera.
+- **Tests:** `test_game`, `test_rail`, `test_edge`, `test_all` (bot plays 3 years), `test_input`
+  (Xvfb), `playtest` (balance bots).
+
+### Details not in IMPLEMENTATION.md
+
+- `Main.try_spend(cost, where, bubble)`, `give_refund`, `_refund_of(cost_key)` wrap all
+  spending/refunds; track sweeping batches its cost bubble via
+  `BuildController.add_drag_cost` / `flush_drag_cost`.
+- `WorldMap.is_tile_free` is a Callable injected by Main (no track, no station) so towns don't
+  grow onto rails; `WorldMap.clear_forest` is called by `TrackNetwork.add_tile`.
+- `project.godot` still has feature tag `"4.4"` while the engine is 4.7.2; harmless.
+
+## 2026-12-08: icon toolbar, build holograms, screen bob, bigger stations
+
+### Icon toolbar
+- `ui/tool_icon.gd` (`ToolIcon`) draws each tool's picture in `_draw()` from the existing art:
+  `hand_cube.png` (Select), a straight piece of real track drawn by `TrackTile.draw_rails`
+  and tilted −0.5 rad (Track), `station.png`, `train-locomotive-a.png`, `arrow.png` in the
+  sign's ring (Sign), and `puff.png` with a red ✕ (Bulldoze; the asset set has no bulldozer).
+  The keybind number is drawn in the top-left corner in yellow with a black outline.
+- Toolbar buttons are 64×64, have no text, a tooltip "Name [key]" and are named
+  `Tool_<Name>` (`Hud.tool_button_name(t)`). `Hud.TOOL_NAMES` is now plain names.
+  The pressed style is the same blue as the resource toggles.
+
+### Build hologram
+- `TrackTile`'s drawing moved into `static draw_rails(canvas, at, dirs, base, hub)` so the
+  tile, the preview and the toolbar icon draw identical rails. `hub=false` skips the round
+  centre piece; the preview uses it for the half-rails it draws on neighbouring tiles.
+- `TrackNetwork.predict_mask(c)` and `next_sign_dir(c)` predict a build without changing
+  anything. `cycle_sign` now uses `next_sign_dir`, so the sign preview can't drift.
+- `input/build_ghost.gd` (`BuildGhost`) is a `CanvasGroup` child of BuildController with
+  one child Node2D that draws the preview. As a CanvasGroup, overlapping pieces render to
+  one texture first, so the alpha is even. `hologram.gdshader` is the group's material: it
+  un-premultiplies the group texture (the documented CanvasGroup custom-shader pattern),
+  recolours it toward `tint`, then applies a pulsing alpha and scrolling scanlines.
+  The tint switches to red for removal previews.
+- `BuildController._process` calls `ghost.update_for(...)` every frame. The ghost builds a
+  key from (kind, cell, dirs, sign dir) and only redraws when it changes. The ghost is hidden
+  for Select, while picking route stops, off the map, and where `_hover_valid()` is false
+  (where the existing red outline shows).
+- The train preview uses `Train.SPRITES[0]` and faces the way `Train.face` would for the
+  tile's first track direction.
+
+### Screen bob
+- `fx/screen_bob.gd` (`ScreenBob`) is a CanvasLayer on layer 1. The Hud was moved to layer 2,
+  so the shader sees the world but not the UI. Its full-screen ColorRect samples
+  `hint_screen_texture` and is hidden whenever no pulse is running, so it costs nothing when idle.
+- Pulses are stored in world space and converted to viewport pixels each frame with the canvas
+  transform, so they stay put while the camera moves. The shader gets `zoom` to scale radius
+  and strength. At most 8 pulses run at once (`MAX_PULSES`, a const in both files); sweeping
+  track drops the oldest.
+- `duration` is read from the shader's default with
+  `RenderingServer.shader_get_parameter_default` (0.45 s fallback, e.g. headless), so the
+  look lives only in the `.gdshader`. The visual tunables are uniforms, not config keys,
+  because they aren't gameplay numbers.
+- `PROCESS_MODE_ALWAYS`, so a pulse running at year end finishes instead of freezing on screen.
+- Triggered from `main.gd` after each successful `place_track`, `place_station`, `place_train`,
+  `place_sign` and each `bulldoze` branch (station, sign, track).
+
+### Stations
+- Sprite scale 0.72 → 0.92 (`Station.SPRITE_SCALE`), sprite offset y −30 → −36, name label
+  y 24 → 30, stored-goods row y 46 → 52. The `bob()` keyframes are now ratios of the scale.
+
+### Housekeeping
+- Fixed the `Train.world` comment (`nearest_train_distance()`, not `train_near()`).
+- IMPLEMENTATION.md's and test_input's Xvfb command now include `--fixed-fps 60`.
+
+### Tests added
+- `test_rail::_track_checks`: `predict_mask` matches the real mask for each new tile and
+  existing tiles; `next_sign_dir` matches three place/flip clicks; −1 off track.
+- `test_edge`: hologram kinds (track; hidden when invalid, off-map or on existing track;
+  bulldoze order station → sign → track; Select shows nothing). Screen bob: capped at 8,
+  settles, and placing track and bulldozing start pulses.
+- `test_input`: each toolbar button has an icon, no text, the right keybind number and a
+  tooltip, is on screen, and clicking it selects its tool. Track hologram on hover with the
+  link to existing track, none over existing track. Station, train and bulldoze holograms;
+  sign hologram direction matches the placed sign. Screen bob active after a click and
+  hidden ~40 frames later. Bigger station scale. New screenshots: `icon_toolbar`,
+  `track_ghost_joins`, `station_ghost`, `screen_bob_station`, `bulldoze_ghost`, `sign_ghost`.
+
+## 2026-12-08: fix: toolbar icons and holograms drew as white boxes
+
+- **Cause:** `ToolIcon._draw` and `BuildGhost._draw_shape` called `load()` for their textures
+  and kept them only in locals. A canvas draw call holds no reference to the texture, so it
+  was freed when the draw function returned, and the GPU drew a white rectangle (tinted by
+  the modulate colour). Code-drawn parts (track icon, keybind numbers, track hologram) were
+  unaffected. Fix: textures are loaded once into members (`ToolIcon._tex_main` in `_init`,
+  `BuildGhost._station_tex/_train_tex/_arrow_tex` in `_ready`). CLAUDE.md rule 3 now forbids
+  loading textures inside draw code.
+- **Hologram readability:** `hologram.gdshader` defaults went to alpha 0.85 (was 0.62),
+  pulse 0.1, scanlines 0.25, and a brighter tint ramp. BuildController draws its green or red
+  hover fill at alpha 0.08 instead of 0.22 while a hologram is shown, and redraws when the
+  hologram appears or disappears.
+- **Toolbar highlight (existing bug, made visible by the icon buttons):** `Hud.set_tool` used
+  `set_pressed_no_signal`, which bypasses the ButtonGroup, so switching tools by key left the old
+  button pressed as well. It now sets every button's state explicitly.
+- **Tests:** `test_input` checks that exactly one toolbar button is lit after a key switch,
+  that each icon has more than 8 distinct colours (a failed texture is one flat block), and
+  that the station hologram shows the sprite rather than a white box.
+
+## 2026-12-08: toggle tools (no Select button), bigger toolbar, reverse bob on bulldoze, bigger bob
+
+### One tool at a time, toggled on and off
+- **Reported:** more than one toolbar icon could look selected. With the previous fix in
+  place I couldn't reproduce it (clicks, keys, re-clicks, Esc, right-click and hover all
+  left exactly one lit). The likely cause was the key-switch bug fixed in the previous entry.
+  It's now ruled out by design: the toolbar has **no ButtonGroup**. A click only calls
+  `BuildController.toggle_tool(t)`, and `Hud.set_tool(t)` then sets every button's pressed
+  state from the controller's tool, so the controller is the single source of truth.
+  `Hud.lit_tools()` exposes what's lit, for tests.
+- **No Select button.** `BuildController.Tool.SELECT` (enum value 0) stays as the
+  "no tool" state, so `main.gd`, the bot and the tests that use it are unchanged. Clicking
+  the active tool's button or pressing its key returns to it, as do Esc, right-click and
+  placing a train (as before).
+- **Keys renumbered:** Track 1, Station 2, Train 3, Sign 4, Bulldoze 5 (was Select 1 … Bulldoze 6).
+  Key number = enum value (`Hud.tool_key`). Keys toggle too. The welcome toast now says
+  "Lay track [1] … stations [2] … a train [3]".
+- The no-tool hint now reads "Click a train … Pick a tool below to build."
+- `Hud.TOOL_NAMES` still has "Select" at index 0 so it stays indexed by the enum;
+  `Hud.toolbar_tools()` lists the tools that get buttons. `ToolIcon` lost its Select
+  case; `assets/icons/hand_cube.png` is now unused (kept).
+
+### Bigger bottom bar
+| Value | Old | New |
+|---|---|---|
+| Tool button (`Hud.TOOL_BUTTON_SIZE`) | 64×64 | 88×88 |
+| Button spacing | 6 | 10 |
+| Keybind number (`ToolIcon.KEY_FONT`) | 13 px at (5, 15) | 17 px at (7, 20), outline 4 → 5 |
+| Hint text (`Hud.HINT_FONT`) | 15 px | 18 px |
+| Hint width (`Hud.HINT_WIDTH`) | 860 | 980 |
+
+- The bigger bar covered the bottom-left controls help line, so that line moved **into the
+  bar** as a small grey row under the buttons (node `ControlsHelp`). Its text now says
+  "Right-click / Esc: put tool away".
+
+### Screen bob
+- **Removing bobs the opposite way:** `ScreenBob.pulse(world_pos, direction := BUILD)`;
+  `BUILD = 1.0`, `REMOVE = -1.0`. The shader has a new `pulse_dir[8]` uniform that multiplies
+  each pulse, so a removal first lifts the map and pulls it inward, then settles. All three
+  `bulldoze` branches (station, sign, track) pass `ScreenBob.REMOVE`. `pulse_directions()` is for tests.
+- **Bigger:** shader defaults `radius` 150 → 190, `strength` 9 → 13 (world px at zoom 1).
+  `duration`, `wobbles` and `dip_share` are unchanged.
+- Checked in screenshots: placing a station dips the track down, bulldozing it lifts it up.
+
+### Docs
+- CLAUDE.md: the WORK.md row and step 3 now require a WORK.md entry for every change, with old → new values.
+  The new-build-tool recipe notes keys call `toggle_tool` and the key number equals the enum value.
+- IMPLEMENTATION.md: Hud, ToolIcon, BuildController, ScreenBob, shader and main rows; test table.
+
+### Tests
+- `test_input`: rewritten toolbar section. Starts with nothing lit; keys 1/4 select;
+  the same key and Esc put the tool away; no `Tool_Select` button; 5 buttons at least 88×88,
+  each with an icon, key number and tooltip. The lit state is checked against the controller
+  after every change: key, click, same-icon click, click then key, key then click,
+  right-click and placing a train. The controls help sits inside the on-screen bar.
+  Bulldozing a sign records a `REMOVE` pulse (new screenshot `screen_bob_remove`). Key
+  presses elsewhere go through new helpers `use_tool(t)` (presses only if needed, since keys
+  toggle) and `no_tool()`.
+- `test_edge`: `toolbar_tools()` has no Select; `toggle_tool` on, switching, off; never more
+  than one lit; pulse directions are `[BUILD, REMOVE]` for track placed then bulldozed.
+
+## 2026-12-08: test runs in snapshots (`test-subagent/`), test subagent that may fix bugs
+
+- **Why:** the user wants to keep editing while tests run, and a record of what was tested to
+  compare against.
+- **`tests/snapshot.sh`** (new, executable) makes `test-subagent/<date>_<time>_<git hash>[-dirty]/`:
+  - `project/`: a `tar` copy of the project as it is, committed or not, excluding `.git/`,
+    `test-subagent/` and `*.swp`. `.godot/` is copied so the import is quick. The copy is made
+    into its own git repo with a commit tagged `snapshot`, so fixes come out as
+    `git add -A && git diff --cached snapshot`, including new files. Its own `.gitignore` keeps
+    `.godot/` out of that diff.
+  - `results/VERSION.txt`: the run name, time, source path, git hash, and `git status --short`
+    when there are uncommitted changes. `results/shots/` is created empty.
+  - Keeps the newest **5** run folders (matched by `20??-??-??_*`, sorted by name = age) and
+    deletes the rest. Same-second runs get a `_2` suffix. `rsync` isn't installed, hence `tar`.
+- **`test-subagent/.gdignore`**: without it Godot imports the copies into the real project and
+  every `class_name` exists twice. The script recreates it every run.
+- **`.gitignore`**: added `test-subagent/` and `*.swp`. A vim swap file, `.CLAUDE.md.swp`, was in the
+  project and is the likely cause of an earlier lost CLAUDE.md edit (an older buffer saved over it).
+- **CLAUDE.md:**
+  - Step 6 runs tests in a snapshot through a background subagent, then reports the changes
+    that need making and asks before applying.
+  - New sections "Testing in snapshots" (snapshot, test, report back, apply only with approval via
+    `git apply --3way`) and "Test subagent brief" (9 goals, given word for word: stay in the run
+    folder, record logs and shots, review screenshots, find the cause first, smallest fixes within
+    the Rules, never weaken tests and mark test fixes, re-verify, stop after ~3 attempts or at design
+    decisions, hand back `fixes.patch` and `REPORT.md`).
+  - Verify commands point at `<run>/project` and `<run>/results/`.
+  - Layout lists `test-subagent/` and `snapshot.sh`; the Parallel agents table has a Test subagent row
+    and the QA row runs in a snapshot.
+- **IMPLEMENTATION.md:** the Tests section explains snapshot runs.
+- **Checked (no game tests needed, workflow only):**
+  - A real snapshot passes the import check under its own `--path`.
+  - The real project still imports cleanly with `test-subagent/` present.
+  - `git status` doesn't list the folder.
+  - An edit plus a new file in the copy produce a 2-file patch that `git apply --check` accepts in
+    the working copy.
+  - With 6 older dummy runs plus 2 real ones, a new snapshot left exactly the 5 newest.
+  - All of those probe runs were deleted afterwards, so `test-subagent/` holds only `.gdignore`.

@@ -1,1 +1,7 @@
 .godot/
+
+# Test runs on frozen copies of the project (see CLAUDE.md "Testing in snapshots")
+test-subagent/
+
+# Editor swap files
+*.swp

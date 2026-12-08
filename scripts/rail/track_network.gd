@@ -40,10 +40,7 @@ func add_tile(c: Vector2i) -> void:
 	if masks.has(c):
 		return
 	map.clear_forest(c)
-	var base := TrackTile.Base.GROUND
-	match map.terrain_at(c):
-		GameData.Terrain.RIVER: base = TrackTile.Base.RIVER
-		GameData.Terrain.WATER: base = TrackTile.Base.WATER
+	var base := TrackTile.base_for(map.terrain_at(c))
 	var t := TrackTile.new()
 	t.setup(c, base)
 	_tile_layer.add_child(t)
@@ -141,14 +138,34 @@ func find_path(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 ## Place a sign, or turn an existing one to the tile's next track direction.
 ## Returns the new direction, or -1 if the tile has no track to point along.
 func cycle_sign(c: Vector2i) -> int:
+	var d := next_sign_dir(c)
+	if d < 0:
+		return -1
+	_set_sign(c, d)
+	return d
+
+
+## The direction cycle_sign would set on c: the first track direction for a new sign,
+## else the next one round. -1 when c has no connected track.
+func next_sign_dir(c: Vector2i) -> int:
 	var dirs := connected_dirs(c)
 	if dirs.is_empty():
 		return -1
-	var d := dirs[0]
 	if signs.has(c):
-		d = dirs[(dirs.find(signs[c]) + 1) % dirs.size()]
-	_set_sign(c, d)
-	return d
+		return dirs[(dirs.find(signs[c]) + 1) % dirs.size()]
+	return dirs[0]
+
+
+## The connection mask a new tile at c would get from add_tile (one bit per neighbouring
+## track tile). For an existing tile, its current mask.
+func predict_mask(c: Vector2i) -> int:
+	if masks.has(c):
+		return masks[c]
+	var m := 0
+	for d in 6:
+		if masks.has(Hex.neighbor(c, d)):
+			m |= 1 << d
+	return m
 
 
 func _set_sign(c: Vector2i, d: int) -> void:

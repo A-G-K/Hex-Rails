@@ -1,7 +1,7 @@
 extends SceneTree
 ## Drives the game with real input events (mouse, keyboard, GUI buttons) and saves
 ## screenshots. Needs a display:
-##   xvfb-run -a -s "-screen 0 1600x900x24" godot --path . --display-driver x11 --rendering-driver opengl3 -s tests/test_input.gd
+##   xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . --display-driver x11 --rendering-driver opengl3 -s tests/test_input.gd
 ## Set SHOT=<dir> to save screenshots.
 
 const U := preload("res://tests/test_util.gd")
@@ -22,6 +22,46 @@ func shot(label: String) -> void:
 	await frames(3)
 	shot_n += 1
 	root.get_viewport().get_texture().get_image().save_png("%s/input_%02d_%s.png" % [shot_dir, shot_n, label])
+
+
+## Number of distinct colours (16 levels per channel) in a screen rect of the current
+## frame. A texture that failed to draw shows as one flat block (1–3 colours).
+func distinct_colors(r: Rect2i) -> int:
+	await frames(2)
+	var img := root.get_viewport().get_texture().get_image()
+	r = r.intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	var seen := {}
+	for y in range(r.position.y, r.end.y, 2):
+		for x in range(r.position.x, r.end.x, 2):
+			var c := img.get_pixel(x, y)
+			seen[int(c.r * 15.0) * 256 + int(c.g * 15.0) * 16 + int(c.b * 15.0)] = true
+	return seen.size()
+
+
+const TOOL_KEYS: Array[Key] = [KEY_ESCAPE, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5]
+
+
+func tool_button(t: int) -> Button:
+	return find_control(main.hud, func(n): return n is Button and n.name == Hud.tool_button_name(t))
+
+
+## Make t the active tool with its number key (keys toggle, so only press if needed).
+func use_tool(t: int) -> void:
+	if main.controller.tool != t:
+		await key(TOOL_KEYS[t])
+
+
+## Back to select mode (no tool).
+func no_tool() -> void:
+	await key(KEY_ESCAPE)
+
+
+## The toolbar shows exactly the controller's tool: one lit button, or none in select mode.
+func check_lit(when: String) -> void:
+	await frames(1)
+	var lit: Array[int] = main.hud.lit_tools()
+	var want: Array[int] = [] if main.controller.tool == BuildController.Tool.SELECT else [main.controller.tool]
+	U.check(lit == want, "toolbar lights %s, matching the tool, %s" % [lit, when])
 
 
 func to_screen(world: Vector2) -> Vector2:
@@ -115,35 +155,136 @@ func _initialize() -> void:
 	var r: int = route["res"]
 	await look_at_cells(path)
 
-	# --- tools: keys and the toolbar; sign help text
-	await key(KEY_2)
-	U.check(main.controller.tool == BuildController.Tool.TRACK, "key 2 selects Track")
-	await key(KEY_5)
-	U.check(main.controller.tool == BuildController.Tool.SIGN, "key 5 selects Sign")
+	# --- tools: number keys toggle a tool on and off; no tool = select mode
+	var BT := BuildController.Tool
+	U.check(main.controller.tool == BT.SELECT and main.hud.lit_tools().is_empty(), "the game starts with no tool and no button lit")
+	await key(KEY_1)
+	U.check(main.controller.tool == BT.TRACK, "key 1 selects Track")
+	await check_lit("after key 1")
+	await key(KEY_4)
+	U.check(main.controller.tool == BT.SIGN, "key 4 selects Sign")
+	await check_lit("after key 4")
 	U.check("one-way" in main.hud.hint_text() and "flip" in main.hud.hint_text(), "bottom help text explains signs: " + main.hud.hint_text())
 	await shot("sign_help")
-	await click_button("6 Bulldoze")
-	U.check(main.controller.tool == BuildController.Tool.BULLDOZE, "toolbar button selects Bulldoze")
+	await key(KEY_4)
+	U.check(main.controller.tool == BT.SELECT, "pressing the active tool's key puts it away")
+	await check_lit("after key 4 again")
+	U.check("Pick a tool" in main.hud.hint_text(), "with no tool, the hint explains selecting: " + main.hud.hint_text())
+	await key(KEY_5)
+	await key(KEY_ESCAPE)
+	U.check(main.controller.tool == BT.SELECT, "Esc puts the tool away")
+	await check_lit("after Esc")
+
+	# --- icon toolbar: 5 big icon buttons (no Select), keybind number in the corner
+	var vp_rect := root.get_viewport().get_visible_rect()
+	U.check(find_control(main.hud, func(n): return n is Button and n.name == "Tool_Select") == null, "there is no Select button")
+	var n_buttons := 0
+	for i in Hud.toolbar_tools():
+		var tb := tool_button(i)
+		var icon: ToolIcon = null
+		if tb:
+			n_buttons += 1
+			for ch in tb.get_children():
+				if ch is ToolIcon:
+					icon = ch
+		U.check(tb != null and tb.text == "" and icon != null, "%s button shows an icon, no text" % Hud.TOOL_NAMES[i])
+		if tb == null or icon == null:
+			continue
+		U.check(icon.key_text == str(i) and icon.tool == i, "%s icon shows keybind %d" % [Hud.TOOL_NAMES[i], i])
+		U.check(tb.size.x >= Hud.TOOL_BUTTON_SIZE.x and tb.size.y >= Hud.TOOL_BUTTON_SIZE.y and icon.size.x >= 80,
+			"%s button is big (%s)" % [Hud.TOOL_NAMES[i], tb.size])
+		U.check(vp_rect.encloses(tb.get_global_rect()), "%s button is on screen (%s)" % [Hud.TOOL_NAMES[i], tb.get_global_rect()])
+		U.check(("[%d]" % i) in tb.tooltip_text, "%s tooltip names the key: %s" % [Hud.TOOL_NAMES[i], tb.tooltip_text])
+		await click_button(Hud.tool_button_name(i))
+		U.check(main.controller.tool == i, "clicking the %s icon selects it" % Hud.TOOL_NAMES[i])
+		await check_lit("after clicking %s" % Hud.TOOL_NAMES[i])
+	U.check(n_buttons == 5, "the toolbar has 5 tool buttons (%d)" % n_buttons)
+	await click_button(Hud.tool_button_name(BT.BULLDOZE))
+	U.check(main.controller.tool == BT.SELECT, "clicking the active tool's icon puts it away")
+	await check_lit("after clicking Bulldoze again")
+	await click_button(Hud.tool_button_name(BT.STATION))
+	await key(KEY_2)
+	U.check(main.controller.tool == BT.SELECT, "a click then the same tool's key toggles it off")
+	await check_lit("after click then key")
+	await key(KEY_1)
+	await click_button(Hud.tool_button_name(BT.TRAIN))
+	U.check(main.controller.tool == BT.TRAIN, "a key then another tool's icon switches tools")
+	await check_lit("after key then click")
+	await click(root.get_viewport().get_visible_rect().size * 0.5, MOUSE_BUTTON_RIGHT)
+	U.check(main.controller.tool == BT.SELECT, "right-click puts the tool away")
+	await check_lit("after right-click")
+	await use_tool(BT.TRACK)
+	await mouse_move(to_screen(Hex.center(path[0])))
+	await frames(2)
+	for i in Hud.toolbar_tools():
+		var inner := Rect2i(tool_button(i).get_global_rect().grow(-14))
+		var n_col: int = await distinct_colors(inner)
+		U.check(n_col > 8, "%s icon renders its picture, not a flat block (%d colours)" % [Hud.TOOL_NAMES[i], n_col])
+	var help_l := find_control(main.hud, func(n): return n.name == "ControlsHelp")
+	var bar_r: Rect2 = tool_button(BT.TRACK).get_parent().get_parent().get_parent().get_global_rect() if tool_button(BT.TRACK) else Rect2()
+	U.check(help_l != null and bar_r.encloses(help_l.get_global_rect()) and vp_rect.encloses(bar_r),
+		"controls help sits inside the toolbar, which is fully on screen (%s)" % bar_r)
+	await shot("icon_toolbar")
 
 	# --- click tiles to lay track; they auto-connect
-	await key(KEY_2)
+	await use_tool(BT.TRACK)
 	var spent0: int = main.economy.money
-	for c in path:
+	var ghost: BuildGhost = main.controller.ghost
+	await click_cell(path[0])
+	U.check(main.screen_bob.is_active(), "placing track starts a screen bob")
+	await frames(40)
+	U.check(not main.screen_bob.is_active(), "the screen bob settles and hides again")
+	await mouse_move(to_screen(Hex.center(path[1])))
+	await frames(2)
+	var link_dir := Hex.dir_between(path[1], path[0])
+	U.check(ghost.visible and ghost.kind == BuildGhost.Kind.TRACK and ghost.cell == path[1], "hovering a free tile shows a track hologram")
+	U.check(link_dir in ghost.dirs, "the hologram shows the link to the existing track")
+	await shot("track_ghost_joins")
+	await mouse_move(to_screen(Hex.center(path[0])))
+	await frames(2)
+	U.check(ghost.kind == BuildGhost.Kind.NONE, "no hologram over tiles that already have track")
+	for c in path.slice(1):
 		await click_cell(c)
 	var linked: bool = main.network.find_path(path[0], path[-1]).size() == path.size()
 	U.check(linked, "clicking each tile built a connected line (%d tiles, %s)" % [path.size(), GameData.format_money(spent0 - main.economy.money)])
 
-	# --- stations
-	await click_button("3 Station")
+	# --- stations (hologram first, then build)
+	await click_button(Hud.tool_button_name(BuildController.Tool.STATION))
+	await mouse_move(to_screen(Hex.center(path[0])))
+	await frames(2)
+	U.check(ghost.visible and ghost.kind == BuildGhost.Kind.STATION, "hovering track with Station shows a station hologram")
+	var zoom: float = main.camera.zoom.x
+	var st_px := to_screen(Hex.center(path[0]) + Station.SPRITE_OFFSET)
+	var st_half := Vector2(30, 18) * zoom
+	var ghost_cols: int = await distinct_colors(Rect2i(Rect2(st_px - st_half, st_half * 2.0)))
+	U.check(ghost_cols > 8, "station hologram shows the sprite, not a white box (%d colours)" % ghost_cols)
+	await shot("station_ghost")
 	await click_cell(path[0])
+	await frames(4)
+	await shot("screen_bob_station")
 	await click_cell(path[-1])
 	U.check(main.stations.size() == 2, "clicked two stations onto the track")
 	var sa: Station = main.stations[path[0]]
 	var sb: Station = main.stations[path[-1]]
+	U.check(is_equal_approx(sa._sprite.scale.x, Station.SPRITE_SCALE) and Station.SPRITE_SCALE > 0.72, "stations are drawn bigger (scale %.2f)" % Station.SPRITE_SCALE)
+	await use_tool(BT.BULLDOZE)
+	await mouse_move(to_screen(Hex.center(sa.cell)))
+	await frames(2)
+	U.check(ghost.kind == BuildGhost.Kind.REMOVE_STATION, "Bulldoze shows a red hologram of the station it would remove")
+	await shot("bulldoze_ghost")
+	await use_tool(BT.TRAIN)
+	await mouse_move(to_screen(Hex.center(path[path.size() / 2])))
+	await frames(2)
+	U.check(ghost.kind == BuildGhost.Kind.TRAIN, "Train tool shows a train hologram on track")
+	await no_tool()
+	await frames(2)
+	U.check(not ghost.visible, "no tool, no hologram")
 
 	# --- place a train: it immediately asks for stops A and B
-	await key(KEY_4)
+	await use_tool(BT.TRAIN)
 	await click_cell(path[path.size() / 2])
+	U.check(main.controller.tool == BT.SELECT, "placing a train puts the Train tool away")
+	await check_lit("after placing a train")
 	var t: Train = main.trains[0] if main.trains.size() > 0 else null
 	U.check(t != null and main.controller.pick_train == t, "placing a train starts picking its stops")
 	U.check("stop A" in main.hud.toast_text(), "the game tells the player to set stop A: " + main.hud.toast_text())
@@ -180,9 +321,9 @@ func _initialize() -> void:
 
 	# --- Add route can be cancelled; then add a third stop; mode and delete buttons
 	var mid_cell: Vector2i = path[path.size() / 2 + 1]
-	await key(KEY_3)
+	await use_tool(BT.STATION)
 	await click_cell(mid_cell)
-	await key(KEY_1)
+	await no_tool()
 	var sw: Station = main.stations.get(mid_cell)
 	main.select_train(t)
 	await frames(3)
@@ -287,17 +428,26 @@ func _initialize() -> void:
 	# --- one-way sign: place and flip by clicking
 	var junction: Vector2i = path[2]
 	await look_at_cells([junction], 1.2)
-	await key(KEY_5)
+	await use_tool(BT.SIGN)
+	await mouse_move(to_screen(Hex.center(junction)))
+	await frames(2)
+	var predicted_dir: int = main.network.next_sign_dir(junction)
+	U.check(ghost.kind == BuildGhost.Kind.SIGN and ghost.sign_dir == predicted_dir, "sign hologram points where the click will set it")
+	await shot("sign_ghost")
 	await click_cell(junction)
 	U.check(main.network.signs.has(junction), "clicking a track tile placed a sign")
 	var d1: int = main.network.signs[junction]
+	U.check(d1 == predicted_dir, "the sign matches its hologram")
 	await shot("sign_placed")
 	await click_cell(junction)
 	U.check(main.network.signs[junction] != d1, "clicking the sign flips its direction")
 	await shot("sign_flipped")
-	await key(KEY_6)
+	await use_tool(BT.BULLDOZE)
 	await click_cell(junction)
 	U.check(not main.network.signs.has(junction), "bulldoze removed the sign")
+	U.check(main.screen_bob.pulse_directions().has(ScreenBob.REMOVE), "bulldozing bobs the other way (lifts up)")
+	await frames(3)
+	await shot("screen_bob_remove")
 
 	# --- ocean track by clicking
 	var shore := Vector2i(-1, -1)
@@ -311,7 +461,7 @@ func _initialize() -> void:
 				sea = wet[0]
 				break
 	await look_at_cells([shore, sea], 1.0)
-	await key(KEY_2)
+	await use_tool(BT.TRACK)
 	await click_cell(shore)
 	await mouse_move(to_screen(Hex.center(sea)))
 	await shot("ocean_hover")
@@ -332,7 +482,7 @@ func _initialize() -> void:
 	await mouse_button(mid, true, MOUSE_BUTTON_WHEEL_DOWN)
 	U.check(main.camera.zoom.x < z0, "wheel zooms out")
 	await click(mid, MOUSE_BUTTON_RIGHT)
-	U.check(main.controller.tool == BuildController.Tool.SELECT, "right-click returns to Select")
+	U.check(main.controller.tool == BuildController.Tool.SELECT, "right-click puts the tool away")
 
 	# --- year end dialog and bankruptcy
 	main.economy.year_time = main.economy.year_seconds() - 0.001
@@ -340,7 +490,7 @@ func _initialize() -> void:
 	U.check(paused and main.hud.dialog != null, "year end pauses with the report")
 	await shot("year_dialog")
 	var n_tiles: int = main.network.tile_count()
-	await key(KEY_2)
+	await key(KEY_1)
 	await click(Vector2(100, 450))
 	U.check(main.network.tile_count() == n_tiles, "map ignores clicks while paused")
 	U.check(await click_button("DialogButton"), "clicked Continue")

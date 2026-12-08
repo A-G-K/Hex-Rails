@@ -18,7 +18,7 @@ const NO_CELL := Vector2i(-1, -1)
 const CARRIAGE_GAP := 34.0   # distance along the track between cars
 const TRAIL_STEP := 4.0
 
-var world  # Main: provides network, logistics, train_near()
+var world  # Main: provides network, logistics, nearest_train_distance()
 var number := 0
 var cell: Vector2i            # last tile reached
 var next_cell := NO_CELL
@@ -58,6 +58,8 @@ const SPRITES := [
 	"res://assets/trains/train-locomotive-c.png",
 	"res://assets/trains/train-diesel-a.png",
 ]
+const SPRITE_SCALE := 1.1
+const SPRITE_OFFSET := Vector2(0, -14)
 const CAR_EMPTY := "res://assets/trains/train-carriage-flatbed.png"
 const CAR_FULL := [
 	"res://assets/trains/train-carriage-container-red.png",
@@ -89,8 +91,8 @@ func _ready() -> void:
 	add_child(_body)
 	_sprite = Sprite2D.new()
 	_sprite.texture = load(SPRITES[(number - 1) % SPRITES.size()])
-	_sprite.scale = Vector2(1.1, 1.1)
-	_sprite.offset = Vector2(0, -14)
+	_sprite.scale = Vector2.ONE * SPRITE_SCALE
+	_sprite.offset = SPRITE_OFFSET
 	_body.add_child(_sprite)
 	_num_label = Label.new()
 	_num_label.text = str(number)

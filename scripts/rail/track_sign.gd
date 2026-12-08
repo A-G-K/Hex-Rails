@@ -4,6 +4,8 @@ extends Node2D
 
 const BG := Color(0.1, 0.1, 0.12, 0.85)
 const RING := Color(1.0, 0.85, 0.2)
+const TEXTURE := "res://assets/icons/arrow.png"
+const SCALE := 0.42
 
 var cell: Vector2i
 var dir := 0
@@ -15,8 +17,8 @@ func setup(c: Vector2i) -> void:
 	position = Hex.center(c)
 	z_index = 2
 	_arrow = Sprite2D.new()
-	_arrow.texture = load("res://assets/icons/arrow.png")
-	_arrow.scale = Vector2(0.42, 0.42)
+	_arrow.texture = load(TEXTURE)
+	_arrow.scale = Vector2(SCALE, SCALE)
 	_arrow.modulate = RING
 	add_child(_arrow)
 
@@ -30,7 +32,7 @@ func set_dir(d: int) -> void:
 	queue_redraw()
 	var tw := create_tween()
 	_arrow.scale = Vector2(0.55, 0.55)
-	tw.tween_property(_arrow, "scale", Vector2(0.42, 0.42), 0.15)
+	tw.tween_property(_arrow, "scale", Vector2(SCALE, SCALE), 0.15)
 
 
 func _draw() -> void:

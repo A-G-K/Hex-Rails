@@ -9,7 +9,7 @@ producers, and pay a rising tax every 4-minute "year".
 | File | Role | Edit? |
 |---|---|---|
 | `IMPLEMENTATION.md` | Design and architecture spec: scenes, scripts, flows, tests. Source of truth. Accurate as of 2026-12-08. | Yes, but **only in step 3** of the change process below, to keep it in sync with the code. |
-| `WORK.md` | Log of work done and details not covered by IMPLEMENTATION.md. | Yes, in step 3. **Doesn't exist yet**: create it from the existing code the first time step 3 runs. |
+| `WORK.md` | Log of work done and details not covered by IMPLEMENTATION.md. | Yes, in step 3: **record every change**, however small (features, bug fixes, visual tweaks, tuning values, test-only and doc-only changes), as a dated section. |
 | `CLAUDE.md` | This file. | Yes, when layout or workflow changes. |
 
 The global `~/.claude/CLAUDE.md` says "never modify IMPLEMENTATION.md". **In this project, the
@@ -32,18 +32,24 @@ Follow these steps for every change request, in this order.
    "go ahead", "continue" or "yes". Anything else, such as questions, comments or a changed request,
    means revise the plan and ask for confirmation again.
    - Split the task across subagents when it divides cleanly, for example by layer (see "Parallel agents").
-     Give each one the approved plan, its own files, and the "Rules" section. Don't split small tasks.
+     Give each one the approved plan, its own files, and the "Rules" section. For different features that don't overlap with each other for example, they can be divided into subagents. Don't split small tasks.
    - Implement in the right place (see "Rules"). Finish with the import check
      (`godot --headless --path . --quit`) so parse errors are caught. This is a parse check, not a test run.
 3. **Update the docs.** Update `IMPLEMENTATION.md` (Scripts table, node tree, flows, config description,
    test table) and `WORK.md` (what was done, plus notable details IMPLEMENTATION.md doesn't cover). Also update
    this file if layout or workflow changed.
+   **Every change gets a WORK.md entry, with no exceptions.** Record what changed and why, the files touched,
+   any values changed (old → new), anything IMPLEMENTATION.md doesn't cover, and the tests added. If a change
+   turns out to need no IMPLEMENTATION.md update, it still gets a WORK.md entry.
 4. **Add tests for the new features**, where it makes sense: logic in the matching headless suite, anything
    the player clicks or sees in `tests/test_input.gd`. Pure refactors or doc-only changes may need none;
    say so.
-5. **Ask before running tests.** Don't run the test suites on your own. Ask whether the user wants to run the
+5. **Ask if there are any modifications required, and if its okay then ask for a git commit**
+6. **Ask before running tests.** Don't run the test suites on your own. Ask whether the user wants to run the
    tests, both the existing ones and any new ones, **now or later**. List the suites you'd run (see
-   "Verify"). If they say now, run them and report the exact results.
+   "Verify"). If they say now, run them **in a snapshot through a background test subagent** (see "Testing in
+   snapshots"), so the user can keep editing. When it finishes, report the exact results and the changes that
+   need to be made, then ask before applying any of them.
 
 ## Layout
 
@@ -56,21 +62,23 @@ scripts/
   world/             world_map, world_gen, town, town_label
   rail/              track_network, track_tile, track_sign, station, train, cargo, logistics
   economy/           economy
-  ui/                hud, ui_kit, train_panel, station_panel, finance_panel, finance_chart, year_dialog
-  input/             build_controller, camera_rig
-  fx/                fx_layer
-tests/               SceneTree tests + test_util.gd helpers + bot.gd scripted player
+  ui/                hud, ui_kit, tool_icon, train_panel, station_panel, finance_panel, finance_chart, year_dialog
+  input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
+  fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
+tests/               SceneTree tests + test_util.gd helpers + bot.gd scripted player + snapshot.sh
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
+test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
 ```
 
-It's not a git repo, so there's no history to recover from. `.godot/` is the import cache; never edit it.
+It's a git repo: commit only when the user agrees (step 5 of the process). `.godot/` is the import cache; never edit it.
 The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
 
 ## Architecture essentials
 
 - **Build order** in `main.gd::_ready` (later = drawn on top): WorldMap → TrackNetwork → station,
-  label and train layers → BuildController → FxLayer → CameraRig → Sfx → Hud. `Economy`, `Logistics` and
-  `Town` are `RefCounted`.
+  label and train layers → BuildController (child BuildGhost) → FxLayer → CameraRig → Sfx →
+  ScreenBob (CanvasLayer 1) → Hud (CanvasLayer 2). ScreenBob distorts everything below layer 2, so the UI
+  stays still. `Economy`, `Logistics` and `Town` are `RefCounted`.
 - **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `place_train`,
   `place_sign`, `bulldoze`, `add_stop`, `remove_stop`, `cycle_stop_mode`, `toggle_stop_resource`,
   `sell_train`, selection, `toggle_finances`, `continue_after_year`, `restart`). Input, panels, the bot and
@@ -82,7 +90,7 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
   - `Main._process` ticks towns, refreshes labels every 0.5 s, advances the economy and ends the year, then
     updates the HUD and refreshes the info panel every 0.25 s.
   - Each `Train` re-plans with `network.find_path` at every tile, so track and sign edits apply immediately.
-- **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`) run while paused.
+- **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`, `ScreenBob`) run while paused.
 - **Signals:**
   - `Town.changed` → TownLabel
   - `Town.grew` → WorldMap (adds buildings where `is_tile_free`) and Main (toast, sound)
@@ -116,16 +124,25 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
    New scripts get a `class_name` and a `##` doc comment.
 3. **UI is built in code with `UiKit`**, and world visuals use `_draw()`. Panels implement `refresh() -> bool`
    (`false` makes Main deselect). Defer rebuilds (`call_deferred`) when a panel's own button triggers them.
+   - Never `load()` a texture inside `_draw()` or a draw callback and keep it only in a local: draw calls
+     hold no reference, so the texture is freed and renders as a flat white box. Keep it in a member or const.
+   - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd`:** `FinancesButton`, `CloseFinances`,
    `AddRoute`, `CancelPick`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`, `<pickup|dropoff>_<stop>_<res>`,
-   `DialogButton`, and the toolbar texts (`"2 Track"`...).
+   `DialogButton`, and the toolbar buttons `Tool_<Name>` (from `Hud.tool_button_name`; they have no text).
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate `.import` files.
 6. **Maps are random** (`randomize()`, no seed). Tests must search for suitable sites (`U.find_trade_route`,
    `U.straight_land`, `U.find_ring`), never use fixed cells.
+7. **Never generate art, images or other media.** Only write text and code. Don't create, paint, synthesise or
+   download new image, sprite, icon, texture, audio or font files. Use the existing assets in `assets/`,
+   or draw with code (`_draw()`, shaders). If a feature needs art that doesn't exist, say so and ask the user.
+   (Test screenshots and contact sheets used for checking are not art.)
 
 ## Verify
 
-Run these when the user agrees in step 5 of the process. Use the table below to pick the suites.
+Run these when the user agrees in step 6 of the process, inside a snapshot (see "Testing in snapshots"):
+replace `--path .` with `--path <run>/project`, and send each suite's output to `<run>/results/<suite>.log`.
+Use the table below to pick the suites. The commands are shown for the working copy.
 
 ```bash
 godot --headless --path . --quit                                   # import / parse check
@@ -135,7 +152,7 @@ godot --headless --fixed-fps 60 --path . -s tests/test_edge.gd     # invalid act
 godot --headless --fixed-fps 60 --path . -s tests/test_all.gd      # bot plays 3 years, per-frame invariants (~10 s)
 
 # Real input + screenshots: look at the PNGs afterwards
-SHOT=/tmp/shots xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . \
+SHOT=<run>/results/shots xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . \
   --display-driver x11 --rendering-driver opengl3 -s tests/test_input.gd    # same for tests/test_all.gd
 
 BOT=greedy YEARS=8 godot --headless --fixed-fps 60 --path . -s tests/playtest.gd  # balance; BOT=greedy|steady|one|idle
@@ -179,9 +196,11 @@ by default; see "Container setup" in the global CLAUDE.md, and `mkdir -p` the `S
   Then wire it from input or a panel, test it headlessly by calling it directly, and add an input test.
 - **New build tool:** update all of these:
   - the `BuildController.Tool` enum (same order as `Hud.TOOL_NAMES`)
-  - the key in `_unhandled_input`
+  - the key in `_unhandled_input` (keys call `toggle_tool`; number = enum value, since `Tool.SELECT` = 0 is the
+    no-tool state with no button)
   - `_on_press`, `_hover_valid` and the overlay text in `_draw`
-  - `Hud.TOOL_NAMES` and `tool_hint`
+  - `Hud.TOOL_NAMES` and `tool_hint`, and the icon in `ToolIcon` (texture loaded in `_init`, drawn in `_draw`)
+  - a `BuildGhost.Kind` and its case in `update_for` / `_draw_shape` (the hologram preview)
   - the action in `main.gd`
   - a `test_input` step
 - **New info panel:** a `VBoxContainer` in `ui/` built with `UiKit`, with `refresh() -> bool`, shown via
@@ -196,22 +215,92 @@ by default; see "Container setup" in the global CLAUDE.md, and `mkdir -p` the `S
 | World/economy | `scripts/world/`, `scripts/economy/`, `core/game_data.gd` | `test_game` |
 | Rail | `scripts/rail/` | `test_rail`, `test_edge` |
 | UI/input | `scripts/ui/`, `scripts/input/`, `scripts/fx/` | `test_input` + screenshots |
-| QA/balance | runs tests and `playtest.gd`; doesn't edit `scripts/` | all |
+| QA/balance | runs tests and `playtest.gd` in a snapshot via `tests/snapshot.sh`; doesn't edit the working copy | all |
+| Test subagent | one snapshot run folder in `test-subagent/`; may fix bugs there only (see "Test subagent brief") | the suites it's given |
 
 Each of these shared files gets **one owner at a time**: `main.gd`, `config.json`, `test_util.gd`,
 `test_input.gd`, `IMPLEMENTATION.md`, `WORK.md`. Use `isolation: "worktree"` or strictly non-overlapping file
-sets, because there's no git to recover from.
+sets, because uncommitted work in shared files can't be recovered.
 
 - Subagents only work on an already-approved plan (step 2). They don't ask the user for confirmation.
 - The main agent does step 3 (docs) itself after the subagents finish, so the doc edits don't collide.
-- The main agent also does step 5: it asks the user about tests.
+- The main agent also does steps 5 and 6: it asks about modifications and a commit, then about tests.
+
+## Testing in snapshots (`test-subagent/`)
+
+Tests never run in the working copy. The user may be editing it, and each run's copy is kept as a record
+to compare against.
+
+1. **Snapshot.** From the project root run `tests/snapshot.sh`. It prints the run folder,
+   `test-subagent/<date>_<time>_<git hash>[-dirty]/`, which holds:
+   - `project/`: a copy of the project as it is right now, committed or not, minus `.git/`, `test-subagent/`
+     and `*.swp`. The copy is its own small git repo with a commit tagged `snapshot`, the baseline for fixes.
+   - `results/`: `VERSION.txt` (git hash, uncommitted files), and later the logs, `shots/`, `REPORT.md` and
+     `fixes.patch`.
+
+   It then deletes all but the **5 newest** runs.
+2. **Test.** Start one test subagent in the background (`Agent`, `run_in_background`) with the run path, the
+   suites to run (from the Verify table) and the brief below, word for word. Tell the user it's running and that
+   they can keep working.
+3. **Report back.** When it finishes, read `results/REPORT.md` and `results/fixes.patch` yourself; don't
+   relay the subagent's message blindly. Tell the user:
+   - pass/fail per suite
+   - **the changes that need to be made**: for each one the cause, the fix, the files, and game fix or test fix
+   - what's unfixed or needs a decision
+   - which fixes touch files changed in the working copy since the snapshot (compare with `VERSION.txt` and
+     `git status`)
+4. **Apply only with approval.** Applying fixes is a change like any other: ask first. Then
+   `git apply --3way <run>/results/fixes.patch` in the working copy, resolving conflicts with the user's newer
+   edits by hand, and add a WORK.md entry.
+
+Rules for the folder:
+- `test-subagent/` is in `.gitignore`. It has a `.gdignore` so Godot never imports the copies into the real
+  project: duplicate `class_name`s would break it. Don't remove that file.
+- Never edit a run folder by hand, and never run Godot from inside `test-subagent/` without `--path <run>/project`.
+
+### Test subagent brief
+
+Give this to the test subagent word for word, with the run path and the suites to run.
+
+> **Goal:** find out whether this snapshot of Hex Rails works, and fix what doesn't, without touching anything
+> outside your run folder.
+>
+> 1. **Stay in your run folder.** Work only in `test-subagent/<run>/`. Never read from or write to the working
+>    copy, since it may be changing under you. Use `--path <run>/project` for every Godot command. Read
+>    `<run>/project/CLAUDE.md` (Rules, Verify) and `<run>/project/IMPLEMENTATION.md` first.
+> 2. **Run and record.** Run the import check, then each suite you were given. Save each full output to
+>    `results/<suite>.log` and screenshots to `results/shots/` (`SHOT=<run>/results/shots`). A suite passes only
+>    if it prints no `FAIL:` lines and no script errors. `resources still in use at exit` doesn't count.
+> 3. **Look at every screenshot.** Check for things tests miss: overlapping or off-screen UI, missing or white-box
+>    textures, wrong highlights, unreadable text, holograms in the wrong place.
+> 4. **Find the cause before fixing.** For each failure, find the cause in the code. Don't guess from the symptom.
+> 5. **Fix only what's broken.** Make the smallest fix that follows the CLAUDE.md **Rules**: the layer folders,
+>    config for gameplay numbers, actions on `main.gd`, no generated art. No refactors, no new features, no
+>    balance changes, no style clean-up.
+> 6. **Don't weaken tests.** Never change a test just to make it pass. If a test itself is wrong (for example a
+>    fixed cell, a timing assumption, or a stale name), you may fix it, but mark it **"test fix"** and say why the
+>    test was wrong rather than the game.
+> 7. **Re-verify each fix.** Re-run the affected suites after each fix. Keep the logs from before and after
+>    (`<suite>.log`, `<suite>.after-fix.log`).
+> 8. **Know when to stop.** If something can't be fixed within the rules in about 3 attempts, or the fix would be
+>    a design decision, leave it unfixed and describe it under "Needs a decision".
+> 9. **Hand back.** Write `results/fixes.patch` (`git -C <run>/project add -A && git -C <run>/project diff
+>    --cached snapshot > <run>/results/fixes.patch`; empty if nothing was fixed) and `results/REPORT.md`
+>    containing:
+>    - the version: git hash, and whether there were uncommitted changes
+>    - the suites run, with pass/fail counts before and after fixes
+>    - each problem: symptom, the evidence (a log line or screenshot), the cause, the fix, the files touched,
+>      and whether it's a game fix or a test fix
+>    - unfixed problems and "Needs a decision" items
+>    - screenshot notes
+>    - the exact commands used
+>
+>    Your final message is a short summary of the report and the patch path.
 
 ## Known drift (as of 2026-12-08)
 
 Fix these in IMPLEMENTATION.md during step 3 of a change that touches the related area.
 
-- The comment at `scripts/rail/train.gd:21` names `train_near()`; the real method is `nearest_train_distance()`.
-- IMPLEMENTATION.md's Xvfb command omits `--fixed-fps 60`. Include it.
 - `project.godot` has feature tag `"4.4"` but the engine is 4.7.2. It's harmless; leave it.
 - Undocumented helpers worth knowing:
   - `Main.try_spend`, `give_refund` and `_refund_of`

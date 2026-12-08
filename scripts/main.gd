@@ -11,6 +11,7 @@ var controller: BuildController
 var camera: CameraRig
 var fx: FxLayer
 var sfx: Sfx
+var screen_bob: ScreenBob
 var hud: Hud
 
 var stations := {}  # Vector2i -> Station
@@ -50,6 +51,8 @@ func _ready() -> void:
 	camera.make_current()
 	sfx = Sfx.new()
 	add_child(sfx)
+	screen_bob = ScreenBob.new()
+	add_child(screen_bob)
 	logistics = Logistics.new()
 	logistics.economy = economy
 	logistics.fx = fx
@@ -68,7 +71,7 @@ func _ready() -> void:
 	hud.main = self
 	add_child(hud)
 	_focus_start_town()
-	hud.toast("Welcome! Lay track [2] between towns, add stations [3] and a train [4].", 6.0)
+	hud.toast("Welcome! Lay track [1] between towns, add stations [2] and a train [3].", 6.0)
 
 
 func _layer() -> Node2D:
@@ -194,6 +197,7 @@ func place_track(c: Vector2i) -> bool:
 		return false
 	controller.add_drag_cost(cost, Hex.center(c))
 	network.add_tile(c)
+	screen_bob.pulse(Hex.center(c))
 	sfx.play("build")
 	return true
 
@@ -225,6 +229,7 @@ func place_station(c: Vector2i) -> Station:
 	_station_layer.add_child(st)
 	st.setup(c, town, station_name)
 	stations[c] = st
+	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
 	if town:
 		hud.toast("%s now serves %s." % [st.display_name, town.name], 2.5)
@@ -247,6 +252,7 @@ func place_train(c: Vector2i) -> Train:
 	t.cell = c
 	_train_layer.add_child(t)
 	trains.append(t)
+	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
 	controller.set_tool(BuildController.Tool.SELECT)
 	select_train(t)
@@ -263,6 +269,7 @@ func place_sign(c: Vector2i) -> bool:
 	if not network.signs.has(c) and not try_spend(Config.integer("costs.sign"), Hex.center(c)):
 		return false
 	network.cycle_sign(c)
+	screen_bob.pulse(Hex.center(c))
 	sfx.play("build")
 	return true
 
@@ -275,12 +282,14 @@ func bulldoze(c: Vector2i) -> void:
 		stations.erase(c)
 		st.queue_free()
 		give_refund(_refund_of("costs.station"), Hex.center(c))
+		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 		sfx.play("build")
 		_after_route_change()
 		return
 	if network.signs.has(c):
 		network.remove_sign(c)
 		give_refund(_refund_of("costs.sign"), Hex.center(c))
+		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 		sfx.play("build")
 		return
 	if not network.has(c):
@@ -292,6 +301,7 @@ func bulldoze(c: Vector2i) -> void:
 			return
 	network.remove_tile(c)
 	give_refund(_refund_of("costs.track"), Hex.center(c))
+	screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 	sfx.play("build")
 
 

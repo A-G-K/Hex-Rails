@@ -1,8 +1,11 @@
 class_name BuildController
 extends Node2D
 ## Map input: the active tool, clicking/sweeping to build, picking route stops for a
-## train, and the hover overlay (highlight, cost text, selected train's stops).
+## train, and the hover overlay (highlight, cost text, selected train's stops) with a
+## hologram preview of the build (BuildGhost child).
 
+## SELECT means no build tool is active: clicks select trains, stations and towns.
+## It has no toolbar button; clicking the active tool's button (or key) returns to it.
 enum Tool { SELECT, TRACK, STATION, TRAIN, SIGN, BULLDOZE }
 const NO_CELL := Vector2i(-1, -1)
 
@@ -16,10 +19,14 @@ var picks_left := 0
 var _drag_last := NO_CELL
 var _drag_cost := 0
 var _drag_cost_pos := Vector2.ZERO
+var ghost: BuildGhost
 
 
 func _ready() -> void:
 	z_index = 3
+	ghost = BuildGhost.new()
+	ghost.main = main
+	add_child(ghost)
 
 
 func set_tool(t: int) -> void:
@@ -28,6 +35,12 @@ func set_tool(t: int) -> void:
 	cancel_pick()
 	main.hud.set_tool(t)
 	queue_redraw()
+
+
+## Toolbar buttons and number keys: turn tool t on, or off (back to SELECT) if it is
+## already the active tool.
+func toggle_tool(t: int) -> void:
+	set_tool(Tool.SELECT if tool == t else t)
 
 
 ## Next `count` station clicks become route stops for `train`.
@@ -66,6 +79,11 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 	if main.selected_train:
 		queue_redraw()
+	var preview := tool != Tool.SELECT and not pick_train and Hex.in_bounds(hover)
+	var was_shown := ghost.visible
+	ghost.update_for(tool if preview else Tool.SELECT, hover, preview and _hover_valid())
+	if ghost.visible != was_shown:
+		queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -86,12 +104,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_drag(Hex.from_pixel(get_global_mouse_position()))
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
-			KEY_1: set_tool(Tool.SELECT)
-			KEY_2: set_tool(Tool.TRACK)
-			KEY_3: set_tool(Tool.STATION)
-			KEY_4: set_tool(Tool.TRAIN)
-			KEY_5: set_tool(Tool.SIGN)
-			KEY_6: set_tool(Tool.BULLDOZE)
+			KEY_1: toggle_tool(Tool.TRACK)
+			KEY_2: toggle_tool(Tool.STATION)
+			KEY_3: toggle_tool(Tool.TRAIN)
+			KEY_4: toggle_tool(Tool.SIGN)
+			KEY_5: toggle_tool(Tool.BULLDOZE)
 			KEY_F: main.toggle_finances()
 			KEY_ESCAPE:
 				if pick_train:
@@ -198,7 +215,8 @@ func _draw() -> void:
 		return
 	var valid := _hover_valid()
 	var col := Color(0.3, 1.0, 0.4) if valid else Color(1.0, 0.3, 0.3)
-	draw_colored_polygon(Hex.corners(center, 0.94), Color(col, 0.22))
+	# Lighter fill while a hologram is shown, so the preview stays readable.
+	draw_colored_polygon(Hex.corners(center, 0.94), Color(col, 0.08 if ghost.visible else 0.22))
 	draw_polyline(_closed(Hex.corners(center, 0.94)), col, 3.0)
 	var text := ""
 	match tool:

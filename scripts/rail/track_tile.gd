@@ -46,30 +46,47 @@ func is_bobbing() -> bool:
 
 
 func _draw() -> void:
-	var halves := []
-	if mask == 0:
-		# Lone tile: a short east-west stub so it reads as track.
-		halves.append([Vector2(-30, 0), Vector2(30, 0)])
+	var dirs: Array[int] = []
 	for d in 6:
 		if (mask >> d) & 1 == 1:
-			halves.append([Vector2.ZERO, (Hex.center(Hex.neighbor(cell, d)) - Hex.center(cell)) * 0.5])
-	var bridge := base != Base.GROUND
+			dirs.append(d)
+	draw_rails(self, Vector2.ZERO, dirs, base)
+
+
+## Pixel offset from a tile's centre to the centre of its neighbour in direction d.
+static func dir_offset(d: int) -> Vector2:
+	var c := Vector2i(2, 2)
+	return Hex.center(Hex.neighbor(c, d)) - Hex.center(c)
+
+
+## Draws rails from `at` toward each direction in `dirs` (half a tile each) on the given
+## base. With no directions it draws a short east-west stub so it reads as track.
+## `hub` draws the round centre piece; the build preview turns it off for the half-rails
+## it adds to neighbouring tiles. Shared by TrackTile, BuildGhost and ToolIcon.
+static func draw_rails(ci: CanvasItem, at: Vector2, dirs: Array, on: Base, hub := true) -> void:
+	var halves := []
+	if dirs.is_empty():
+		halves.append([at + Vector2(-30, 0), at + Vector2(30, 0)])
+	for d in dirs:
+		halves.append([at, at + dir_offset(d) * 0.5])
+	var bridge := on != Base.GROUND
 	if bridge:
 		for h in halves:
-			draw_line(h[0], h[1], DECK_EDGE, 36.0)
-		draw_circle(Vector2.ZERO, 18.0, DECK_EDGE)
-		draw_circle(Vector2.ZERO, 14.0, DECK)
-		if base == Base.WATER:
+			ci.draw_line(h[0], h[1], DECK_EDGE, 36.0)
+		if hub:
+			ci.draw_circle(at, 18.0, DECK_EDGE)
+			ci.draw_circle(at, 14.0, DECK)
+		if on == Base.WATER:
 			for h in halves:
 				var dir: Vector2 = (h[1] - h[0]).normalized()
 				var perp := Vector2(-dir.y, dir.x)
 				var mid: Vector2 = (h[0] + h[1]) * 0.5
-				draw_circle(mid + perp * 16.0, 5.0, PILE)
-				draw_circle(mid - perp * 16.0, 5.0, PILE)
-	else:
-		draw_circle(Vector2.ZERO, 12.0, BALLAST)
+				ci.draw_circle(mid + perp * 16.0, 5.0, PILE)
+				ci.draw_circle(mid - perp * 16.0, 5.0, PILE)
+	elif hub:
+		ci.draw_circle(at, 12.0, BALLAST)
 	for h in halves:
-		draw_line(h[0], h[1], DECK if bridge else BALLAST, 28.0 if bridge else 24.0)
+		ci.draw_line(h[0], h[1], DECK if bridge else BALLAST, 28.0 if bridge else 24.0)
 	for h in halves:
 		var dir: Vector2 = (h[1] - h[0]).normalized()
 		var perp := Vector2(-dir.y, dir.x)
@@ -77,10 +94,18 @@ func _draw() -> void:
 		var s := 6.0
 		while s < length:
 			var p: Vector2 = h[0] + dir * s
-			draw_line(p - perp * 12.0, p + perp * 12.0, SLEEPER, 4.0)
+			ci.draw_line(p - perp * 12.0, p + perp * 12.0, SLEEPER, 4.0)
 			s += 12.0
 	for h in halves:
 		var dir: Vector2 = (h[1] - h[0]).normalized()
 		var perp := Vector2(-dir.y, dir.x)
 		for side in [-6.0, 6.0]:
-			draw_line(h[0] + perp * side - dir * 2.0, h[1] + perp * side, RAIL, 3.0)
+			ci.draw_line(h[0] + perp * side - dir * 2.0, h[1] + perp * side, RAIL, 3.0)
+
+
+## The base a track tile on this terrain gets (bridge on rivers, pier on open water).
+static func base_for(terrain: int) -> Base:
+	match terrain:
+		GameData.Terrain.RIVER: return Base.RIVER
+		GameData.Terrain.WATER: return Base.WATER
+	return Base.GROUND

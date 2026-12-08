@@ -15,6 +15,11 @@ var _contents_row: HBoxContainer
 var _tween: Tween
 
 const MAX_SHOWN := 5
+const TEXTURE := "res://assets/objects/station.png"
+const SPRITE_SCALE := 0.92
+const SPRITE_OFFSET := Vector2(0, -36)
+const LABEL_Y := 30.0     # name label, under the sprite
+const CONTENTS_Y := 52.0  # stored-goods row, under the name
 
 
 func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
@@ -23,9 +28,9 @@ func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
 	display_name = station_name
 	position = Hex.center(c)
 	_sprite = Sprite2D.new()
-	_sprite.texture = load("res://assets/objects/station.png")
-	_sprite.scale = Vector2(0.72, 0.72)
-	_sprite.position = Vector2(0, -30)
+	_sprite.texture = load(TEXTURE)
+	_sprite.scale = Vector2.ONE * SPRITE_SCALE
+	_sprite.position = SPRITE_OFFSET
 	add_child(_sprite)
 	_label = Label.new()
 	_label.add_theme_font_size_override("font_size", 14)
@@ -61,7 +66,7 @@ func storage_space() -> int:
 func refresh_label() -> void:
 	_label.text = display_name
 	_label.reset_size()
-	_label.position = Vector2(-_label.size.x * 0.5, 24)
+	_label.position = Vector2(-_label.size.x * 0.5, LABEL_Y)
 	# Stored goods: icon + count for the biggest piles.
 	for ch in _contents_row.get_children():
 		_contents_row.remove_child(ch)
@@ -85,7 +90,7 @@ func refresh_label() -> void:
 		more.add_theme_font_size_override("font_size", 13)
 		_contents_row.add_child(more)
 	_contents.reset_size()
-	_contents.position = Vector2(-_contents.size.x * 0.5, 46)
+	_contents.position = Vector2(-_contents.size.x * 0.5, CONTENTS_Y)
 
 
 ## Stored goods shown on the map, {res: units}.
@@ -97,11 +102,12 @@ func shown_contents() -> Dictionary:
 func bob() -> void:
 	if _tween and _tween.is_valid():
 		_tween.kill()
-	_sprite.scale = Vector2(0.72, 0.72)
+	var k := SPRITE_SCALE
+	_sprite.scale = Vector2(k, k)
 	_tween = create_tween()
-	_tween.tween_property(_sprite, "scale", Vector2(0.84, 0.6), 0.08)
-	_tween.tween_property(_sprite, "scale", Vector2(0.66, 0.8), 0.1)
-	_tween.tween_property(_sprite, "scale", Vector2(0.72, 0.72), 0.14)
+	_tween.tween_property(_sprite, "scale", Vector2(k * 1.17, k * 0.83), 0.08)
+	_tween.tween_property(_sprite, "scale", Vector2(k * 0.92, k * 1.11), 0.1)
+	_tween.tween_property(_sprite, "scale", Vector2(k, k), 0.14)
 
 
 func is_bobbing() -> bool:
