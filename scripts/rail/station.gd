@@ -1,0 +1,108 @@
+class_name Station
+extends Node2D
+## A station on a track tile. Near a town it trades with that town; anywhere it can
+## also store goods dropped off by trains (an interchange) or just be a waypoint.
+
+var display_name: String
+var cell: Vector2i
+var town: Town          # null when the station isn't near a town
+var storage: Array = [] # cargo lots waiting here (see Cargo)
+
+var _sprite: Sprite2D
+var _label: Label
+var _contents: PanelContainer   # icons + counts of stored goods, under the name
+var _contents_row: HBoxContainer
+var _tween: Tween
+
+const MAX_SHOWN := 5
+
+
+func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
+	cell = c
+	town = near_town
+	display_name = station_name
+	position = Hex.center(c)
+	_sprite = Sprite2D.new()
+	_sprite.texture = load("res://assets/objects/station.png")
+	_sprite.scale = Vector2(0.72, 0.72)
+	_sprite.position = Vector2(0, -30)
+	add_child(_sprite)
+	_label = Label.new()
+	_label.add_theme_font_size_override("font_size", 14)
+	_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_label.add_theme_constant_override("outline_size", 5)
+	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_label.z_index = 3  # above town labels, which often sit right next to a station
+	add_child(_label)
+	_contents = PanelContainer.new()
+	_contents.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_contents.z_index = 3
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.1, 0.14, 0.8)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(3)
+	_contents.add_theme_stylebox_override("panel", sb)
+	_contents_row = HBoxContainer.new()
+	_contents_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_contents_row.add_theme_constant_override("separation", 2)
+	_contents.add_child(_contents_row)
+	add_child(_contents)
+	refresh_label()
+
+
+func storage_total() -> int:
+	return Cargo.total(storage)
+
+
+func storage_space() -> int:
+	return Config.integer("trade.station_storage_cap") - storage_total()
+
+
+func refresh_label() -> void:
+	_label.text = display_name
+	_label.reset_size()
+	_label.position = Vector2(-_label.size.x * 0.5, 24)
+	# Stored goods: icon + count for the biggest piles.
+	for ch in _contents_row.get_children():
+		_contents_row.remove_child(ch)
+		ch.queue_free()
+	var by_res := Cargo.summary(storage)
+	_contents.visible = not by_res.is_empty()
+	if by_res.is_empty():
+		return
+	var order := by_res.keys()
+	order.sort_custom(func(a, b): return by_res[a] > by_res[b])
+	for r in order.slice(0, MAX_SHOWN):
+		_contents_row.add_child(GameData.make_icon(r, 20))
+		var n := Label.new()
+		n.text = str(by_res[r])
+		n.add_theme_font_size_override("font_size", 13)
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_contents_row.add_child(n)
+	if order.size() > MAX_SHOWN:
+		var more := Label.new()
+		more.text = "+%d" % (order.size() - MAX_SHOWN)
+		more.add_theme_font_size_override("font_size", 13)
+		_contents_row.add_child(more)
+	_contents.reset_size()
+	_contents.position = Vector2(-_contents.size.x * 0.5, 46)
+
+
+## Stored goods shown on the map, {res: units}.
+func shown_contents() -> Dictionary:
+	return Cargo.summary(storage) if _contents.visible else {}
+
+
+## Squash-and-stretch when a train loads or unloads here.
+func bob() -> void:
+	if _tween and _tween.is_valid():
+		_tween.kill()
+	_sprite.scale = Vector2(0.72, 0.72)
+	_tween = create_tween()
+	_tween.tween_property(_sprite, "scale", Vector2(0.84, 0.6), 0.08)
+	_tween.tween_property(_sprite, "scale", Vector2(0.66, 0.8), 0.1)
+	_tween.tween_property(_sprite, "scale", Vector2(0.72, 0.72), 0.14)
+
+
+func is_bobbing() -> bool:
+	return _tween != null and _tween.is_valid() and _tween.is_running()

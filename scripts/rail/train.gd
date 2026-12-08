@@ -1,0 +1,444 @@
+class_name Train
+extends Node2D
+## A train running a looped list of route stops. Each stop either STOPs (and moves
+## cargo) or PASSes through (waypoint). A stopping stop has two resource lists:
+##   pickup  - what to load here (only if a later stop will take it)
+##   dropoff - what to unload here (sold to the town if it wants it, else stored)
+## The player fills both lists by hand in the train panel; new stops start empty, so a
+## train carries nothing until told what to pick up.
+## Cargo handling happens in Logistics; this script moves and animates the train.
+
+enum State { IDLE, MOVING, LOADING, NO_ROUTE }
+enum StopMode { STOP, PASS }
+const MODE_NAMES := ["Stop", "Pass through"]
+const PICKUP := "pickup"
+const DROPOFF := "dropoff"
+const NO_CELL := Vector2i(-1, -1)
+
+const CARRIAGE_GAP := 34.0   # distance along the track between cars
+const TRAIL_STEP := 4.0
+
+var world  # Main: provides network, logistics, train_near()
+var number := 0
+var cell: Vector2i            # last tile reached
+var next_cell := NO_CELL
+var progress := 0.0
+var speed := 0.0
+## {station, mode, pickup: {res: true}, dropoff: {res: true}}
+var stops: Array[Dictionary] = []
+var stop_index := 0
+var cargo: Array = []         # lots, see Cargo
+var capacity := 30
+var state := State.IDLE
+var selected := false:
+	set(v):
+		selected = v
+		queue_redraw()
+
+var _max_speed := 170.0
+var _accel := 140.0
+var _brake := 200.0
+var _load_time := 2.0
+var _wait := 0.0
+var _tiles_left := 0
+var _anim_t := 0.0
+var _body: Node2D
+var _sprite: Sprite2D
+var _num_label: Label
+var _smoke: CPUParticles2D
+var _cars: Array[Sprite2D] = []
+var _trail := PackedVector2Array()  # recent positions, newest first
+var _heading := Vector2.ZERO
+var _badge: Node2D           # small icons above the train showing its cargo
+var _badge_key := ""
+
+const SPRITES := [
+	"res://assets/trains/train-locomotive-b.png",
+	"res://assets/trains/train-locomotive-a.png",
+	"res://assets/trains/train-locomotive-c.png",
+	"res://assets/trains/train-diesel-a.png",
+]
+const CAR_EMPTY := "res://assets/trains/train-carriage-flatbed.png"
+const CAR_FULL := [
+	"res://assets/trains/train-carriage-container-red.png",
+	"res://assets/trains/train-carriage-container-blue.png",
+	"res://assets/trains/train-carriage-container-green.png",
+	"res://assets/trains/train-carriage-box.png",
+]
+
+
+func _ready() -> void:
+	_max_speed = Config.num("train.max_speed")
+	_accel = Config.num("train.acceleration")
+	_brake = Config.num("train.braking")
+	_load_time = Config.num("train.load_seconds")
+	capacity = Config.integer("train.capacity")
+	position = Hex.center(cell)
+	_trail.append(position)
+	for i in Config.integer("train.carriages"):
+		var car := Sprite2D.new()
+		car.texture = load(CAR_EMPTY)
+		car.top_level = true
+		car.offset = Vector2(0, -12)
+		car.position = position
+		add_child(car)
+		_cars.append(car)
+	_make_smoke()
+	_body = Node2D.new()
+	_body.z_index = 1
+	add_child(_body)
+	_sprite = Sprite2D.new()
+	_sprite.texture = load(SPRITES[(number - 1) % SPRITES.size()])
+	_sprite.scale = Vector2(1.1, 1.1)
+	_sprite.offset = Vector2(0, -14)
+	_body.add_child(_sprite)
+	_num_label = Label.new()
+	_num_label.text = str(number)
+	_num_label.add_theme_font_size_override("font_size", 14)
+	_num_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_num_label.add_theme_constant_override("outline_size", 5)
+	_num_label.position = Vector2(-6, -62)
+	_num_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(_num_label)
+	_badge = Node2D.new()
+	_badge.z_index = 2
+	_badge.position = Vector2(0, -86)
+	_badge.draw.connect(_draw_badge)
+	add_child(_badge)
+	update_cars()
+
+
+func _make_smoke() -> void:
+	_smoke = CPUParticles2D.new()
+	_smoke.texture = load("res://assets/fx/puff.png")
+	_smoke.local_coords = false
+	_smoke.amount = 10
+	_smoke.lifetime = 1.4
+	_smoke.emitting = false
+	_smoke.direction = Vector2(0, -1)
+	_smoke.spread = 20.0
+	_smoke.gravity = Vector2(0, -25)
+	_smoke.initial_velocity_min = 20.0
+	_smoke.initial_velocity_max = 35.0
+	_smoke.scale_amount_min = 0.07
+	_smoke.scale_amount_max = 0.1
+	var grow := Curve.new()
+	grow.add_point(Vector2(0, 0.6))
+	grow.add_point(Vector2(1, 1.6))
+	_smoke.scale_amount_curve = grow
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 0.75))
+	fade.set_color(1, Color(0.85, 0.85, 0.85, 0.0))
+	_smoke.color_ramp = fade
+	add_child(_smoke)
+
+
+func _draw() -> void:
+	if selected:
+		draw_arc(Vector2(0, -10), 36, 0, TAU, 32, Color(1, 0.9, 0.2), 4.0)
+
+
+# ---------------------------------------------------------------- orders
+
+func cargo_count() -> int:
+	return Cargo.total(cargo)
+
+
+func default_mode(st: Station) -> StopMode:
+	return StopMode.STOP if st.town else StopMode.PASS
+
+
+## Append a stop. Refuses a station that would sit next to itself in the loop.
+func add_stop(st: Station) -> bool:
+	if not stops.is_empty() and (stops[-1]["station"] == st or (stops.size() > 1 and stops[0]["station"] == st)):
+		return false
+	if stops.size() == 1 and stops[0]["station"] == st:
+		return false
+	stops.append({"station": st, "mode": default_mode(st),
+		"pickup": {}, "dropoff": {}})
+	if state == State.IDLE:
+		stop_index = stops.size() - 1 if stops.size() == 1 else stop_index
+		state = State.MOVING
+	return true
+
+
+func remove_stop(i: int) -> void:
+	if i < 0 or i >= stops.size():
+		return
+	stops.remove_at(i)
+	if i < stop_index:
+		stop_index -= 1
+	if stop_index >= stops.size():
+		stop_index = 0
+	if stops.is_empty():
+		state = State.IDLE
+	elif state == State.NO_ROUTE:
+		state = State.MOVING
+
+
+## Drop every stop at this station (used when the station is bulldozed).
+func forget_station(st: Station) -> void:
+	for i in range(stops.size() - 1, -1, -1):
+		if stops[i]["station"] == st:
+			remove_stop(i)
+
+
+func cycle_stop_mode(i: int) -> void:
+	stops[i]["mode"] = (int(stops[i]["mode"]) + 1) % MODE_NAMES.size()
+
+
+## Resources a stop picks up / drops off right now (kind is PICKUP or DROPOFF).
+func stop_resources(i: int, kind: String) -> Array:
+	var stop: Dictionary = stops[i]
+	if stop["mode"] == StopMode.PASS:
+		return []
+	return stop[kind].keys()
+
+
+## True when no stop picks anything up (the train will run empty).
+func picks_up_nothing() -> bool:
+	for i in stops.size():
+		if not stop_resources(i, PICKUP).is_empty():
+			return false
+	return true
+
+
+## Add or remove one resource on a stop's pick-up or drop-off list.
+func toggle_stop_resource(i: int, kind: String, r: int) -> void:
+	var stop: Dictionary = stops[i]
+	if stop[kind].has(r):
+		stop[kind].erase(r)
+	else:
+		stop[kind][r] = true
+
+
+func current_station() -> Station:
+	return stops[stop_index]["station"] if stop_index < stops.size() else null
+
+
+func status_text() -> String:
+	var st := current_station()
+	if stops.is_empty() or st == null:
+		return "Idle - add route stops"
+	match state:
+		State.LOADING:
+			return "Loading at %s" % st.display_name
+		State.NO_ROUTE:
+			return "No route to %s!" % st.display_name
+		State.IDLE:
+			return "Idle"
+		_:
+			return "Heading to %s" % st.display_name
+
+
+# ---------------------------------------------------------------- movement
+
+func _process(delta: float) -> void:
+	match state:
+		State.LOADING:
+			speed = 0.0
+			_wait -= delta
+			if _wait <= 0.0:
+				_advance_stop()
+				state = State.MOVING
+		State.NO_ROUTE:
+			speed = 0.0
+			_wait -= delta
+			if _wait <= 0.0:
+				state = State.MOVING
+		State.MOVING:
+			_move(delta)
+		State.IDLE:
+			speed = 0.0
+	_animate(delta)
+	_refresh_badge()
+
+
+func _advance_stop() -> void:
+	if not stops.is_empty():
+		stop_index = (stop_index + 1) % stops.size()
+
+
+func _move(delta: float) -> void:
+	if stops.is_empty():
+		state = State.IDLE
+		return
+	if next_cell == NO_CELL and not _pick_next():
+		return
+	if not world.network.has_edge(cell, next_cell):
+		# Track was removed ahead of us; re-plan from the tile we're on.
+		next_cell = NO_CELL
+		position = Hex.center(cell)
+		return
+	var seg := Hex.center(cell).distance_to(Hex.center(next_cell))
+	var target_speed := _max_speed
+	if stops[stop_index]["mode"] == StopMode.STOP:
+		# Brake so we come to rest exactly at the stop.
+		var dist_left := (_tiles_left - progress) * seg
+		target_speed = minf(target_speed, sqrt(2.0 * _brake * maxf(dist_left, 0.0)) + 25.0)
+	# Slow down to pass other trains; start braking early enough to be at passing
+	# speed by the time they are within passing distance. Two trains heading at each
+	# other close the gap twice as fast, hence the factor of 2.
+	var pass_speed := _max_speed * Config.num("train.passing_speed_factor")
+	var slow_zone := Config.num("train.passing_distance") + 2.0 * (speed * speed - pass_speed * pass_speed) / (2.0 * _brake) + 8.0
+	if world.nearest_train_distance(self) < maxf(slow_zone, Config.num("train.passing_distance")):
+		target_speed = minf(target_speed, pass_speed)
+	if speed < target_speed:
+		speed = minf(target_speed, speed + _accel * delta)
+	else:
+		speed = maxf(target_speed, speed - _brake * delta)
+	var step := speed * delta
+	while step > 0.0:
+		var a := Hex.center(cell)
+		var b := Hex.center(next_cell)
+		var seg_len := a.distance_to(b)
+		var room := (1.0 - progress) * seg_len
+		_heading = b - a
+		if step < room:
+			progress += step / seg_len
+			position = a.lerp(b, progress)
+			break
+		# Reached the next tile; carry leftover movement into the following segment.
+		step -= room
+		cell = next_cell
+		next_cell = NO_CELL
+		progress = 0.0
+		position = b
+		world.network.bump(cell)
+		if not _pick_next():
+			break
+
+
+## Choose the next tile toward the current stop. Returns false if we arrived or have no route.
+func _pick_next() -> bool:
+	for guard in stops.size() + 1:
+		var stop: Dictionary = stops[stop_index]
+		var st: Station = stop["station"]
+		if cell == st.cell:
+			if stop["mode"] == StopMode.PASS and guard < stops.size():
+				_advance_stop()
+				continue
+			_arrive()
+			return false
+		var path: Array[Vector2i] = world.network.find_path(cell, st.cell)
+		if path.size() < 2:
+			state = State.NO_ROUTE
+			_wait = 1.0
+			return false
+		next_cell = path[1]
+		_tiles_left = path.size() - 1
+		return true
+	return false
+
+
+func _arrive() -> void:
+	state = State.LOADING
+	speed = 0.0
+	_wait = _load_time
+	world.logistics.handle_stop(self, stop_index)
+	update_cars()
+	bounce()
+
+
+# ---------------------------------------------------------------- animation
+
+## The art faces down-left. Mirror it horizontally so the front points the way the
+## train is heading left/right. Never flip vertically: that draws it upside down.
+## Straight up/down moves keep the previous facing.
+static func face(spr: Sprite2D, dir: Vector2) -> void:
+	if dir.length_squared() < 0.0001:
+		return
+	if absf(dir.x) > 0.01 * dir.length():
+		spr.flip_h = dir.x > 0.0
+	spr.flip_v = false
+
+
+## Little squash-and-stretch hop, used when stopping at a station.
+func bounce() -> void:
+	var tw := create_tween()
+	tw.tween_property(_body, "scale", Vector2(1.12, 0.88), 0.08)
+	tw.tween_property(_body, "scale", Vector2(0.94, 1.08), 0.1)
+	tw.tween_property(_body, "scale", Vector2.ONE, 0.12)
+	for i in _cars.size():
+		var ct := create_tween()
+		ct.tween_interval(0.08 * (i + 1))
+		ct.tween_property(_cars[i], "scale", Vector2(1.1, 0.9), 0.08)
+		ct.tween_property(_cars[i], "scale", Vector2.ONE, 0.14)
+
+
+func update_cars() -> void:
+	_refresh_badge()
+	var n := cargo_count()
+	for i in _cars.size():
+		# Each car shows as loaded once the train carries its share of cargo.
+		var full := n > i * capacity / _cars.size()
+		_cars[i].texture = load(CAR_FULL[(number + i) % CAR_FULL.size()] if full else CAR_EMPTY)
+
+
+func _animate(delta: float) -> void:
+	var moving := speed > 1.0
+	_anim_t += delta * (0.5 + speed / _max_speed)
+	# Rock gently while moving; settle when stopped.
+	_sprite.position.y = sin(_anim_t * 16.0) * 1.3 if moving else 0.0
+	_sprite.rotation = sin(_anim_t * 8.0) * 0.025 if moving else 0.0
+	face(_sprite, _heading)
+	_smoke.emitting = moving
+	# Chimney sits front-top of the art at (-14, -44); mirror it with the sprite.
+	_smoke.position = Vector2(14 if _sprite.flip_h else -14, -44)
+	# Carriages follow the locomotive's recent path.
+	if _trail.is_empty() or position.distance_to(_trail[0]) >= TRAIL_STEP:
+		_trail.insert(0, position)
+		var keep := int((_cars.size() + 1) * CARRIAGE_GAP / TRAIL_STEP) + 4
+		if _trail.size() > keep:
+			_trail.resize(keep)
+	for i in _cars.size():
+		var car := _cars[i]
+		var d := (i + 1) * CARRIAGE_GAP
+		car.global_position = _trail_point(d)
+		face(car, _trail_point(d - 6.0) - _trail_point(d + 6.0))
+		car.visible = car.global_position.distance_to(position) > CARRIAGE_GAP * 0.5
+		car.offset.y = -12 + (sin(_anim_t * 16.0 + 1.3 * (i + 1)) * 1.0 if moving else 0.0)
+
+
+func _trail_point(dist: float) -> Vector2:
+	var prev := position
+	for p in _trail:
+		var d := prev.distance_to(p)
+		if d >= dist:
+			return prev.lerp(p, dist / d)
+		dist -= d
+		prev = p
+	return prev
+
+
+# ---------------------------------------------------------------- cargo badge
+
+## Up to three icons of what's on board (largest loads first), shown above the train.
+func badge_resources() -> Array:
+	var by_res := Cargo.summary(cargo)
+	var order := by_res.keys()
+	order.sort_custom(func(a, b): return by_res[a] > by_res[b])
+	return order.slice(0, 3)
+
+
+func _refresh_badge() -> void:
+	var key := str(badge_resources())
+	if key != _badge_key:
+		_badge_key = key
+		_badge.queue_redraw()
+
+
+func _draw_badge() -> void:
+	var res_list := badge_resources()
+	if res_list.is_empty():
+		return
+	const SIZE := 20.0
+	var w := res_list.size() * (SIZE + 2.0) + 6.0
+	_badge.draw_rect(Rect2(-w * 0.5, -SIZE * 0.5 - 4.0, w, SIZE + 8.0), Color(0.05, 0.07, 0.1, 0.8))
+	for i in res_list.size():
+		var r: int = res_list[i]
+		var tex: Texture2D = load(GameData.res(r)["icon"])
+		var sc := SIZE / maxf(tex.get_width(), tex.get_height())
+		var sz := tex.get_size() * sc
+		var x := -w * 0.5 + 4.0 + i * (SIZE + 2.0) + (SIZE - sz.x) * 0.5
+		_badge.draw_texture_rect(tex, Rect2(Vector2(x, -sz.y * 0.5), sz), false, GameData.res(r)["tint"])

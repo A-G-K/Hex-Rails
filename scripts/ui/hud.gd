@@ -1,0 +1,285 @@
+class_name Hud
+extends CanvasLayer
+## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
+## toolbar with help text (bottom), info panel host (right), toasts and dialogs.
+## Panels themselves live in TrainPanel, StationPanel, FinancePanel and YearDialog.
+
+var main  # Main node
+
+var root: Control
+var finance_panel: FinancePanel
+var dialog: YearDialog
+var info_content: Control  # the TrainPanel / StationPanel currently shown
+
+var _money_label: Label
+var _year_label: Label
+var _tax_label: Label
+var _rise_label: Label
+var _year_bar: ProgressBar
+var _tool_buttons: Array[Button] = []
+var _hint_label: Label
+var _toast: Label
+var _toast_tween: Tween
+var _info: PanelContainer
+var _info_scroll: ScrollContainer
+
+const TOOL_NAMES := ["1 Select", "2 Track", "3 Station", "4 Train", "5 Sign", "6 Bulldoze"]
+
+
+func tool_hint(t: int) -> String:
+	match t:
+		BuildController.Tool.SELECT:
+			return "Select: click a train to edit its route and cargo, or a town/station to see its trade."
+		BuildController.Tool.TRACK:
+			return "Track: click tiles - track joins nearby track by itself. $%d/tile · forest +$%d · river bridge +$%d · ocean +$%d." % [
+				Config.integer("costs.track"), Config.integer("costs.forest_clear"),
+				Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
+		BuildController.Tool.STATION:
+			return "Station ($%d): place on track. Near a town it trades; anywhere else it is an interchange or waypoint." % Config.integer("costs.station")
+		BuildController.Tool.TRAIN:
+			return "Train ($%d): place on track, then click stations for stops A and B." % Config.integer("costs.train")
+		BuildController.Tool.SIGN:
+			return "Sign ($%d): click a track tile to make it one-way - trains may only leave the tile the way the arrow points. Click the sign again to flip it through every track direction." % Config.integer("costs.sign")
+		_:
+			return "Bulldoze: removes a station, then a sign, then track (%d%% refund)." % int(Config.num("refund_rate") * 100)
+
+
+func _ready() -> void:
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	_build_money()
+	_build_year()
+	_build_toolbar()
+	_build_info()
+	_build_toast()
+	finance_panel = FinancePanel.new()
+	finance_panel.economy = main.economy
+	finance_panel.visible = false
+	root.add_child(finance_panel)
+	set_tool(0)
+	update_top()
+
+
+func _build_money() -> void:
+	var p := UiKit.panel()
+	p.position = Vector2(12, 12)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	p.add_child(hb)
+	var coin := TextureRect.new()
+	coin.texture = load("res://assets/icons/dollar.png")
+	coin.modulate = Color(1.0, 0.85, 0.25)
+	coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	coin.custom_minimum_size = Vector2(36, 36)
+	hb.add_child(coin)
+	_money_label = UiKit.label("", 30)
+	_money_label.custom_minimum_size.x = 150
+	hb.add_child(_money_label)
+	var fin := UiKit.button("Finances [F]", func(): main.toggle_finances())
+	fin.name = "FinancesButton"
+	hb.add_child(fin)
+	root.add_child(p)
+
+
+func _build_year() -> void:
+	var p := UiKit.panel()
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 2)
+	p.add_child(vb)
+	var yhb := HBoxContainer.new()
+	yhb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(yhb)
+	var hg := TextureRect.new()
+	hg.texture = load("res://assets/icons/hourglass.png")
+	hg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hg.custom_minimum_size = Vector2(28, 28)
+	yhb.add_child(hg)
+	_year_label = UiKit.label("", 26)
+	yhb.add_child(_year_label)
+	_year_bar = ProgressBar.new()
+	_year_bar.custom_minimum_size = Vector2(340, 10)
+	_year_bar.show_percentage = false
+	vb.add_child(_year_bar)
+	_tax_label = UiKit.label("", 15)
+	_tax_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_tax_label)
+	_rise_label = UiKit.label("", 14, Color(1.0, 0.72, 0.55))
+	_rise_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_rise_label)
+	root.add_child(p)
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 12)
+
+
+func _build_toolbar() -> void:
+	var bar := UiKit.panel()
+	var bvb := VBoxContainer.new()
+	bar.add_child(bvb)
+	_hint_label = UiKit.label("", 15, Color(0.85, 0.9, 1.0))
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_label.custom_minimum_size.x = 860
+	bvb.add_child(_hint_label)
+	var bhb := HBoxContainer.new()
+	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
+	bhb.add_theme_constant_override("separation", 6)
+	bvb.add_child(bhb)
+	var group := ButtonGroup.new()
+	for i in TOOL_NAMES.size():
+		var b := Button.new()
+		b.text = TOOL_NAMES[i]
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(136, 44)
+		b.add_theme_font_size_override("font_size", 18)
+		b.pressed.connect(func(): main.controller.set_tool(i))
+		bhb.add_child(b)
+		_tool_buttons.append(b)
+	root.add_child(bar)
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)
+	var help := UiKit.label("WASD / arrows: move   Wheel: zoom   Right-click / Esc: cancel   F: finances", 14)
+	help.add_theme_color_override("font_outline_color", Color.BLACK)
+	help.add_theme_constant_override("outline_size", 4)
+	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(help)
+	help.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+
+
+func _build_info() -> void:
+	_info = UiKit.panel()
+	_info_scroll = ScrollContainer.new()
+	_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_info.add_child(_info_scroll)
+	root.add_child(_info)
+	_info.visible = false
+
+
+func _build_toast() -> void:
+	_toast = UiKit.label("", 20)
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	_toast.add_theme_constant_override("outline_size", 6)
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_toast)
+	_toast.modulate.a = 0.0
+
+
+# ---------------------------------------------------------------- top bar
+
+func update_top() -> void:
+	var eco: Economy = main.economy
+	var due: int = eco.tax() + main.upkeep_now()
+	_money_label.text = GameData.format_money(eco.money)
+	_money_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.55) if eco.money >= due else Color(1.0, 0.5, 0.45))
+	_year_label.text = "Year %d" % eco.year
+	_year_bar.max_value = eco.year_seconds()
+	_year_bar.value = eco.year_time
+	var left := maxf(0.0, eco.year_seconds() - eco.year_time)
+	_tax_label.text = "Tax due in %d:%02d  ·  est. %s (tax %s + upkeep %s)" % [
+		int(left) / 60, int(left) % 60, GameData.format_money(due), GameData.format_money(eco.tax()),
+		GameData.format_money(main.upkeep_now())]
+	var up_pct := (Config.num("upkeep.growth_per_year") - 1.0) * 100.0
+	_rise_label.text = "Next year: tax rises +%s to %s · upkeep +%.0f%%" % [
+		GameData.format_money(eco.tax_rise()), GameData.format_money(GameData.tax_for_year(eco.year + 1)), up_pct]
+
+
+func set_tool(t: int) -> void:
+	_tool_buttons[t].set_pressed_no_signal(true)
+	_hint_label.text = tool_hint(t)
+
+
+func hint_text() -> String:
+	return _hint_label.text
+
+
+func toast(text: String, duration: float = 3.0) -> void:
+	_toast.text = text
+	_toast.offset_left = 0
+	_toast.offset_right = 0
+	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 150)
+	_toast.modulate.a = 1.0
+	if _toast_tween:
+		_toast_tween.kill()
+	_toast_tween = create_tween()
+	_toast_tween.tween_interval(duration)
+	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
+
+
+func toast_text() -> String:
+	return _toast.text if _toast.modulate.a > 0.01 else ""
+
+
+# ---------------------------------------------------------------- info panel
+
+func show_info(content: Control) -> void:
+	if info_content:
+		_info_scroll.remove_child(info_content)
+		info_content.queue_free()
+	info_content = content
+	_info_scroll.add_child(content)
+	_info.visible = true
+	_place_info.call_deferred()
+
+
+func hide_info() -> void:
+	_info.visible = false
+	if info_content:
+		_info_scroll.remove_child(info_content)
+		info_content.queue_free()
+		info_content = null
+
+
+func info_visible() -> bool:
+	return _info.visible
+
+
+func _place_info() -> void:
+	if not info_content:
+		return
+	var vp := root.get_viewport_rect().size
+	var want := info_content.get_combined_minimum_size()
+	_info_scroll.custom_minimum_size = Vector2(want.x + 14, minf(want.y, vp.y - 260))
+	_info.size = Vector2.ZERO
+	_info.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_info.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	_info.offset_top = 130
+
+
+## Re-layout after the panel's content changed size (e.g. a stop was added).
+func relayout_info() -> void:
+	_place_info.call_deferred()
+
+
+func refresh_info() -> void:
+	if _info.visible and info_content and info_content.has_method("refresh"):
+		if not info_content.refresh():
+			main.deselect()
+	if finance_panel.visible:
+		finance_panel.refresh()
+
+
+# ---------------------------------------------------------------- dialogs
+
+func show_year_dialog(rep: Dictionary, lost: bool) -> void:
+	dialog = YearDialog.new()
+	dialog.setup(rep, lost, main)
+	add_child(dialog)
+
+
+func close_year_dialog() -> void:
+	if dialog:
+		dialog.queue_free()
+		dialog = null
+
+
+func toggle_finances() -> void:
+	finance_panel.visible = not finance_panel.visible
+	if finance_panel.visible:
+		finance_panel.refresh()

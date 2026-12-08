@@ -1,0 +1,175 @@
+class_name WorldMap
+extends Node2D
+## The map the railway is built on: terrain tiles, elevation, rivers and towns.
+## Generation lives in WorldGen; this node stores the result and answers map queries.
+
+const T := GameData.Terrain
+
+# TileSet source ids
+const SRC_GRASS := 0
+const SRC_SAND := 1
+const SRC_FOREST := [2, 3]
+const SRC_MOUNTAIN := [4, 5]
+const SRC_WATER := 6
+const SRC_TOWN_CENTER := [10, 11, 12]
+const SRC_TOWN_HOUSE := [13, 14, 15, 16, 17]
+const TILE_TEXTURES := {
+	0: "grass_05", 1: "sand_07", 2: "grass_12", 3: "grass_13", 4: "grass_14", 5: "dirt_18", 6: "stone_07",
+	10: "modern_skyscraper", 11: "modern_oldBuilding", 12: "modern_largeBuilding",
+	13: "modern_house", 14: "modern_houseSmall", 15: "modern_shop", 16: "modern_cornerShop", 17: "modern_villa",
+}
+
+const RIVER_WATER := Color(0.224, 0.424, 0.686)
+const RIVER_BANK := Color(0.86, 0.8, 0.6)
+
+var terrain := PackedByteArray()
+var elevation := PackedFloat32Array()
+var rivers := {}      # Vector2i -> bitmask of river flow directions
+var towns: Array[Town] = []
+var town_at := {}     # Vector2i -> Town
+var layer: TileMapLayer
+## Set by the owner: returns false for tiles that hold track or a station (towns won't grow there).
+var is_tile_free: Callable = func(_c: Vector2i) -> bool: return true
+
+var _river_draw: Node2D
+
+
+func setup() -> void:
+	Hex.W = Config.integer("map.width")
+	Hex.H = Config.integer("map.height")
+	terrain.resize(Hex.W * Hex.H)
+	elevation.resize(Hex.W * Hex.H)
+	layer = TileMapLayer.new()
+	layer.tile_set = _build_tileset()
+	add_child(layer)
+	_river_draw = Node2D.new()
+	_river_draw.draw.connect(_draw_rivers)
+	add_child(_river_draw)
+
+
+func _build_tileset() -> TileSet:
+	var ts := TileSet.new()
+	ts.tile_shape = TileSet.TILE_SHAPE_HEXAGON
+	ts.tile_layout = TileSet.TILE_LAYOUT_STACKED
+	ts.tile_offset_axis = TileSet.TILE_OFFSET_AXIS_HORIZONTAL
+	ts.tile_size = Vector2i(int(Hex.TILE_W), int(Hex.TILE_H))
+	for src_id in TILE_TEXTURES:
+		var src := TileSetAtlasSource.new()
+		src.texture = load("res://assets/tiles/%s.png" % TILE_TEXTURES[src_id])
+		src.texture_region_size = Vector2i(int(Hex.TILE_W), int(Hex.TILE_H))
+		src.create_tile(Vector2i.ZERO)
+		if src_id == SRC_WATER:
+			# The hexagon pack has no water tile; tint a flat stone tile blue.
+			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color(0.35, 0.62, 1.0)
+		ts.add_source(src, src_id)
+	return ts
+
+
+# ---------------------------------------------------------------- terrain
+
+func set_terrain(c: Vector2i, t: int, src: int = -1) -> void:
+	terrain[Hex.id(c)] = t
+	if src < 0:
+		match t:
+			T.GRASS, T.RIVER: src = SRC_GRASS
+			T.SAND: src = SRC_SAND
+			T.FOREST: src = SRC_FOREST.pick_random()
+			T.MOUNTAIN: src = SRC_MOUNTAIN.pick_random()
+			T.WATER: src = SRC_WATER
+			T.TOWN: src = SRC_TOWN_HOUSE.pick_random()
+	layer.set_cell(c, src, Vector2i.ZERO)
+
+
+func terrain_at(c: Vector2i) -> int:
+	return terrain[Hex.id(c)]
+
+
+func is_land(c: Vector2i) -> bool:
+	var t := terrain_at(c)
+	return t == T.GRASS or t == T.SAND or t == T.FOREST
+
+
+## Track can go anywhere except mountains and towns (water and rivers need bridges).
+func can_hold_track(c: Vector2i) -> bool:
+	if not Hex.in_bounds(c):
+		return false
+	var t := terrain_at(c)
+	return t != T.MOUNTAIN and t != T.TOWN
+
+
+## Cost of laying track on a bare tile.
+func track_cost(c: Vector2i) -> int:
+	var cost := Config.integer("costs.track")
+	match terrain_at(c):
+		T.FOREST: cost += Config.integer("costs.forest_clear")
+		T.RIVER: cost += Config.integer("costs.river_bridge")
+		T.WATER: cost += Config.integer("costs.ocean_track")
+	return cost
+
+
+func clear_forest(c: Vector2i) -> void:
+	if terrain_at(c) == T.FOREST:
+		set_terrain(c, T.GRASS)
+
+
+# ---------------------------------------------------------------- towns
+
+## Nearest town with a tile within the station catchment radius of c.
+func town_near(c: Vector2i) -> Town:
+	var radius := Config.integer("trade.station_town_radius")
+	var best: Town = null
+	var best_d := 1 << 30
+	for t in towns:
+		for tc in t.tiles:
+			var d := Hex.distance(c, tc)
+			if d <= radius and d < best_d:
+				best = t
+				best_d = d
+	return best
+
+
+func add_town(town: Town, tiles: Array[Vector2i], center_src: int) -> void:
+	for i in tiles.size():
+		town.tiles.append(tiles[i])
+		town_at[tiles[i]] = town
+		set_terrain(tiles[i], T.TOWN, center_src if i == 0 else SRC_TOWN_HOUSE.pick_random())
+	towns.append(town)
+	town.grew.connect(_on_town_grew.bind(town))
+
+
+## A grown town builds new houses on free land next to it.
+func _on_town_grew(step: Dictionary, town: Town) -> void:
+	var wanted := int(step.get("new_buildings", 2))
+	var candidates: Array[Vector2i] = []
+	for tc in town.tiles:
+		for n in Hex.neighbors(tc):
+			if is_land(n) and not town_at.has(n) and n not in candidates and is_tile_free.call(n):
+				candidates.append(n)
+	candidates.shuffle()
+	for n in candidates.slice(0, wanted):
+		town.tiles.append(n)
+		town_at[n] = town
+		set_terrain(n, T.TOWN, SRC_TOWN_HOUSE.pick_random())
+
+
+# ---------------------------------------------------------------- rivers
+
+func redraw_rivers() -> void:
+	_river_draw.queue_redraw()
+
+
+func _draw_rivers() -> void:
+	var halves := []
+	for c in rivers:
+		var a := Hex.center(c)
+		for d in 6:
+			if (rivers[c] >> d) & 1 == 1:
+				halves.append([a, (a + Hex.center(Hex.neighbor(c, d))) * 0.5])
+	for c in rivers:
+		_river_draw.draw_circle(Hex.center(c), 19.0, RIVER_BANK)
+	for h in halves:
+		_river_draw.draw_line(h[0], h[1], RIVER_BANK, 38.0)
+	for c in rivers:
+		_river_draw.draw_circle(Hex.center(c), 14.0, RIVER_WATER)
+	for h in halves:
+		_river_draw.draw_line(h[0], h[1], RIVER_WATER, 28.0)
