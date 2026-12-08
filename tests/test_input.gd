@@ -60,8 +60,18 @@ func no_tool() -> void:
 func check_lit(when: String) -> void:
 	await frames(1)
 	var lit: Array[int] = main.hud.lit_tools()
-	var want: Array[int] = [] if main.controller.tool == BuildController.Tool.SELECT else [main.controller.tool]
+	var want: Array[int] = []
+	if main.controller.tool != BuildController.Tool.SELECT:
+		want.append(main.controller.tool)
 	U.check(lit == want, "toolbar lights %s, matching the tool, %s" % [lit, when])
+
+
+## The info panel (right) must end above the toolbar (bottom), which reaches under it.
+func check_info_clear(when: String) -> void:
+	await frames(3)
+	var ir: Rect2 = main.hud._info.get_global_rect()
+	var tr: Rect2 = tool_button(BuildController.Tool.TRACK).get_parent().get_parent().get_parent().get_global_rect()
+	U.check(main.hud.info_visible() and not ir.intersects(tr), "info panel %s stays clear of the toolbar %s, %s" % [ir, tr, when])
 
 
 func to_screen(world: Vector2) -> Vector2:
@@ -219,7 +229,10 @@ func _initialize() -> void:
 	for i in Hud.toolbar_tools():
 		var inner := Rect2i(tool_button(i).get_global_rect().grow(-14))
 		var n_col: int = await distinct_colors(inner)
-		U.check(n_col > 8, "%s icon renders its picture, not a flat block (%d colours)" % [Hud.TOOL_NAMES[i], n_col])
+		# Track is code-drawn (TrackTile.draw_rails, no texture to fail) in a few flat colours,
+		# so it only has to beat a flat block (1-3 colours); sprite icons must show real detail.
+		var min_cols := 3 if i == BT.TRACK else 8
+		U.check(n_col > min_cols, "%s icon renders its picture, not a flat block (%d colours)" % [Hud.TOOL_NAMES[i], n_col])
 	var help_l := find_control(main.hud, func(n): return n.name == "ControlsHelp")
 	var bar_r: Rect2 = tool_button(BT.TRACK).get_parent().get_parent().get_parent().get_global_rect() if tool_button(BT.TRACK) else Rect2()
 	U.check(help_l != null and bar_r.encloses(help_l.get_global_rect()) and vp_rect.encloses(bar_r),
@@ -299,6 +312,7 @@ func _initialize() -> void:
 	var panel: TrainPanel = main.hud.info_content
 	U.check(panel.editing == 0, "stop A's cargo lists open automatically")
 	U.check(t.picks_up_nothing() and panel._empty_warning.is_visible_in_tree(), "nothing is picked up yet, and the panel warns about it")
+	await check_info_clear("with stop A's cargo lists open")
 	await shot("pick_cargo_prompt")
 
 	# --- choose what to pick up and drop off, by clicking
@@ -433,6 +447,7 @@ func _initialize() -> void:
 	await frames(2)
 	var predicted_dir: int = main.network.next_sign_dir(junction)
 	U.check(ghost.kind == BuildGhost.Kind.SIGN and ghost.sign_dir == predicted_dir, "sign hologram points where the click will set it")
+	await check_info_clear("with the Sign tool's two-line hint")
 	await shot("sign_ghost")
 	await click_cell(junction)
 	U.check(main.network.signs.has(junction), "clicking a track tile placed a sign")

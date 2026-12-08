@@ -23,6 +23,7 @@ var _toast: Label
 var _toast_tween: Tween
 var _info: PanelContainer
 var _info_scroll: ScrollContainer
+var _toolbar: PanelContainer
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
 const TOOL_NAMES := ["Select", "Track", "Station", "Train", "Sign", "Bulldoze"]
@@ -177,6 +178,7 @@ func _build_toolbar() -> void:
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bvb.add_child(help)
 	root.add_child(bar)
+	_toolbar = bar
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)
@@ -225,6 +227,8 @@ func set_tool(t: int) -> void:
 	for i in _tool_buttons:
 		_tool_buttons[i].set_pressed_no_signal(i == t)
 	_hint_label.text = tool_hint(t)
+	if _info.visible:
+		relayout_info()  # the hint's line count changes the toolbar's height
 
 
 ## Tools whose buttons are currently shown pressed (tests: at most one).
@@ -287,7 +291,9 @@ func _place_info() -> void:
 		return
 	var vp := root.get_viewport_rect().size
 	var want := info_content.get_combined_minimum_size()
-	_info_scroll.custom_minimum_size = Vector2(want.x + 14, minf(want.y, vp.y - 260))
+	# End the panel above the toolbar: the toolbar is wide enough to reach under it.
+	var room := _toolbar.get_global_rect().position.y - 12.0 - 130.0 - _info.get_theme_stylebox("panel").get_minimum_size().y
+	_info_scroll.custom_minimum_size = Vector2(want.x + 14, minf(want.y, minf(vp.y - 260, room)))
 	_info.size = Vector2.ZERO
 	_info.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_info.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)

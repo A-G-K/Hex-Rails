@@ -216,3 +216,23 @@ The game was complete and playable when this file was created (2026-12-08):
     the working copy.
   - With 6 older dummy runs plus 2 real ones, a new snapshot left exactly the 5 newest.
   - All of those probe runs were deleted afterwards, so `test-subagent/` holds only `.gdignore`.
+
+## 2026-12-08: fixes from test run 2026-12-08_071753_911c4eb (applied from its fixes.patch)
+
+- First run of the snapshot workflow, on commit `911c4eb`. Before the fixes, `test_input` had
+  114 ok, 1 FAIL and 14 script errors. After them it had 131 ok and 0 FAIL. The other suites passed
+  unchanged (`test_game` 47, `test_rail` 65, `test_edge` 59, `test_all` 13).
+- **Game fix (`scripts/ui/hud.gd`):** a tall info panel (a train's cargo lists) ran down over the right end of
+  the new toolbar (panel to y=790, toolbar from y=726). `_place_info` now also caps the scroll height so the
+  panel ends 12 px above the toolbar (`_toolbar` reference kept), on top of the old `vp.y - 260` cap.
+  `set_tool` re-places the panel while it is shown, because the hint's line count changes the toolbar's height.
+- **Test fix (`tests/test_input.gd`):** `check_lit` built `want` as `[] if … else [tool]`. That `if … else`
+  gives an untyped `Array`, and assigning it to `Array[int]` failed at runtime, so none of the 14
+  "toolbar lights …" checks ever ran. It now appends to a typed array.
+- **Test fix:** the Track icon is code-drawn in about 7 flat colours, so the "more than 8 colours" check
+  (tuned for the sprite icons) failed it wrongly. Track now needs more than 3 colours (a failed texture
+  is 1–3); the sprite icons still need more than 8.
+- **New check:** `check_info_clear()`: the info panel and toolbar never intersect, tested with the cargo
+  lists open and with the Sign tool's two-line hint. The subagent confirmed it fails on the old `hud.gd`.
+- **Workflow:** subagents can't write report files here. The main agent saved the report to the run's
+  `results/REPORT.md` after recounting the logs. CLAUDE.md's snapshot section and brief now say so.

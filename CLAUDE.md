@@ -242,8 +242,9 @@ to compare against.
 2. **Test.** Start one test subagent in the background (`Agent`, `run_in_background`) with the run path, the
    suites to run (from the Verify table) and the brief below, word for word. Tell the user it's running and that
    they can keep working.
-3. **Report back.** When it finishes, read `results/REPORT.md` and `results/fixes.patch` yourself; don't
-   relay the subagent's message blindly. Tell the user:
+3. **Report back.** When it finishes, read `results/fixes.patch` and recount the logs yourself; don't relay
+   the subagent's message blindly. Subagents here can't write report files, so the report arrives as the
+   subagent's final message: after checking it, the main agent saves it to `results/REPORT.md`. Tell the user:
    - pass/fail per suite
    - **the changes that need to be made**: for each one the cause, the fix, the files, and game fix or test fix
    - what's unfixed or needs a decision
@@ -285,8 +286,8 @@ Give this to the test subagent word for word, with the run path and the suites t
 > 8. **Know when to stop.** If something can't be fixed within the rules in about 3 attempts, or the fix would be
 >    a design decision, leave it unfixed and describe it under "Needs a decision".
 > 9. **Hand back.** Write `results/fixes.patch` (`git -C <run>/project add -A && git -C <run>/project diff
->    --cached snapshot > <run>/results/fixes.patch`; empty if nothing was fixed) and `results/REPORT.md`
->    containing:
+>    --cached snapshot > <run>/results/fixes.patch`; empty if nothing was fixed). Then give the report as your
+>    final message (the main agent saves it as `results/REPORT.md`; try writing it yourself first), containing:
 >    - the version: git hash, and whether there were uncommitted changes
 >    - the suites run, with pass/fail counts before and after fixes
 >    - each problem: symptom, the evidence (a log line or screenshot), the cause, the fix, the files touched,
@@ -295,7 +296,7 @@ Give this to the test subagent word for word, with the run path and the suites t
 >    - screenshot notes
 >    - the exact commands used
 >
->    Your final message is a short summary of the report and the patch path.
+>    End with the patch path.
 
 ## Known drift (as of 2026-12-08)
 
