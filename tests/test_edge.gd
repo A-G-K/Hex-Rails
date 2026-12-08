@@ -298,6 +298,8 @@ func _initialize() -> void:
 		var vt: Train = main.place_train(vr[1])
 		main.controller.cancel_pick()
 		main.add_stop(vt, vs)
+		if vt.stops[0]["mode"] != Train.StopMode.STOP:
+			main.cycle_stop_mode(vt, 0)  # stations away from towns default to PASS
 		var mid_c: Vector2i = vr[3]
 		var side := -1
 		for dd in [0, 3]:

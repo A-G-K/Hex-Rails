@@ -427,6 +427,10 @@ func _chord_checks() -> void:
 	main.controller.cancel_pick()
 	main.add_stop(t, sb)
 	main.add_stop(t, sa)
+	# Stations away from towns default to PASS; make them real stops so the train halts there.
+	for i in t.stops.size():
+		if t.stops[i]["mode"] != Train.StopMode.STOP:
+			main.cycle_stop_mode(t, i)
 	var drift := [0.0]
 	var reached := await U.run_until(self, func():
 		var i := v.find(t.cell)
@@ -464,6 +468,10 @@ func _chord_checks() -> void:
 		main.controller.cancel_pick()
 		main.add_stop(tr, s1)
 		main.add_stop(tr, s0)
+		# Stations away from towns default to PASS; make them real stops so the train halts there.
+		for k in tr.stops.size():
+			if tr.stops[k]["mode"] != Train.StopMode.STOP:
+				main.cycle_stop_mode(tr, k)
 		var want: bool = dirs[0] == 2  # NW lies along the mirrored diagonal; NE along "/" -> as drawn
 		var bad := [0, 0]
 		await U.run_until(self, func():

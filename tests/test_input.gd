@@ -138,6 +138,15 @@ func click_button(name_or_text: String) -> bool:
 	if b == null:
 		print("  (button not found: %s)" % name_or_text)
 		return false
+	# A button inside a scrolling panel may be clipped out of view; scroll to it first,
+	# as a player would, so the click doesn't fall through to the map.
+	var p := b.get_parent()
+	while p and not p is ScrollContainer:
+		p = p.get_parent()
+	if p and not p.get_global_rect().encloses(b.get_global_rect()):
+		print("  (scrolled %s into view: %s was outside %s)" % [name_or_text, b.get_global_rect(), p.get_global_rect()])
+		p.ensure_control_visible(b)
+		await frames(2)
 	await click(b.get_global_rect().get_center())
 	return true
 
@@ -147,9 +156,16 @@ func look_at_cells(cells: Array, max_zoom := 0.8) -> void:
 	for c in cells:
 		r = r.expand(Hex.center(c))
 	var vp := root.get_viewport().get_visible_rect().size
-	var z := clampf(minf((vp.x - 800) / maxf(r.size.x, 1.0), (vp.y - 420) / maxf(r.size.y, 1.0)), 0.25, max_zoom)
+	# Fit the cells in the band between the top bars and the toolbar (whose height
+	# depends on the text size), so clicks on them never land on the HUD.
+	var top := 190.0
+	var bottom := vp.y - 260.0
+	var tb := tool_button(BuildController.Tool.TRACK)
+	if tb:
+		bottom = tb.get_parent().get_parent().get_parent().get_global_rect().position.y - 50.0
+	var z := clampf(minf((vp.x - 800) / maxf(r.size.x, 1.0), (bottom - top) / maxf(r.size.y, 1.0)), 0.25, max_zoom)
 	main.camera.set_zoom_level(z)
-	main.camera.position = r.get_center() + Vector2(120, 0) / z
+	main.camera.position = r.get_center() + Vector2(120, vp.y * 0.5 - (top + bottom) * 0.5) / z
 	main.camera.force_update_scroll()
 	await frames(2)
 
@@ -403,7 +419,7 @@ func _initialize() -> void:
 		await shot("train_heading_up_right")
 		Engine.time_scale = 1.0
 		var fi := TrainViews.frame_index(t._heading)
-		U.check(t._sprite.texture == TrainViews.frame(t._sprite.get_meta("art"), t._heading) and fi > 12 and fi < 24
+		U.check(t._sprite.texture == TrainViews.frame(t._sprite.get_meta("art"), t._heading) and fi >= 18 and fi < 24
 			and not t._sprite.flip_h and not t._sprite.flip_v and t._cars.all(func(c): return not c.flip_v),
 			"heading up-right the train shows its front-first 3D frame (%d), upright" % fi)
 	else:
@@ -504,6 +520,10 @@ func _initialize() -> void:
 	# --- middle-mouse drag pans (by the mouse movement, in world units) and builds nothing
 	await use_tool(BT.TRACK)
 	var n_before: int = main.network.tile_count()
+	# Start from the middle of the map so the drag can't hit the camera's map clamp.
+	main.camera.position = Vector2(Hex.W * Hex.TILE_W, Hex.H * Hex.ROW_H) * 0.5
+	main.camera.force_update_scroll()
+	await frames(1)
 	var cam1: Vector2 = main.camera.position
 	var zm: float = main.camera.zoom.x
 	var from := mid + Vector2(-100, 0)

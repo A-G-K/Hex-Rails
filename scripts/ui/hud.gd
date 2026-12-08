@@ -186,6 +186,11 @@ func _build_toolbar() -> void:
 	bvb.add_child(help)
 	root.add_child(bar)
 	_toolbar = bar
+	# The hint's line count changes the bar's height after the text is set (containers
+	# re-sort deferred), so re-fit the info panel once the bar has actually resized.
+	bar.resized.connect(func():
+		if _info and _info.visible:
+			relayout_info())
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)

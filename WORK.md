@@ -403,3 +403,27 @@ One round of six requests (item 0 was applying the last test run's fixes, commit
     train uses frame 6 or 18, NE/NW trains and carriages use their frames unflipped. The old "up-right is
     mirrored" check now expects the front-first frame.
 - **Docs:** IMPLEMENTATION.md (Scripts table, flows, assets, tests), CLAUDE.md (layout, "Train pictures" note).
+
+## 2026-12-08: fixes from test run 2026-12-08_074533_daef1fd (applied from its fixes.patch)
+
+- The run was on `daef1fd`. Before the fixes: `test_rail` had 88 ok and 1 FAIL; `test_input` had 65 ok, 6 FAIL
+  and 1 script error, then hung. After them: `test_rail` 89 ok; `test_input` 150 and 151 ok on two maps.
+  `test_game` (49), `test_edge` (71) and `test_all` (13) passed unchanged. The report is in the run's
+  `results/REPORT.md`.
+- **Game fix (`scripts/ui/hud.gd`):** the toolbar's `resized` signal now re-places the info panel while it's
+  shown. After a tool with a longer hint, the toolbar grew in a later pass than `_place_info`, so the panel
+  overlapped it.
+- **Test fixes:**
+  - `test_rail` vertical-run train: stations away from towns default to PASS, so the train never stopped. The
+    stops are now set to STOP. I applied the same fix to the NE/NW carriage check in `test_rail` and the
+    vertical-junction check in `test_edge`, which built stations the same way.
+  - `test_input` `look_at_cells`: it now fits cells between the top bars and the actual toolbar, which grew
+    with the bigger text.
+  - `test_input` `click_button`: it now scrolls a clipped button in a ScrollContainer into view first.
+  - `test_input` middle-drag: it now starts from the middle of the map, away from the camera clamp.
+  - `test_input` up-right facing: the patch's version (the 2D diagonal rule) clashed with the 3D-frame version
+    written in the meantime. The 3D version was kept; it expects a front-first frame (18–23), unflipped.
+- Not done here (needs a decision, from the report): `test_input` hangs on a script error instead of exiting,
+  and toasts can overlap map labels. The short info panel is handled by the next change (auto-scroll to the
+  open cargo editor).
+- `scripts/rail/track_bob.gdshader.uid` was committed with the 3D trains change.
