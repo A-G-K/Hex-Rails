@@ -110,6 +110,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_4: toggle_tool(Tool.SIGN)
 			KEY_5: toggle_tool(Tool.BULLDOZE)
 			KEY_F: main.toggle_finances()
+			KEY_SPACE: main.toggle_pause()
 			KEY_ESCAPE:
 				if pick_train:
 					cancel_pick()
@@ -202,8 +203,8 @@ func _draw() -> void:
 			var p := Hex.center(t.stops[i]["station"].cell)
 			draw_polyline(_closed(Hex.corners(p, 0.92)), col, 5.0)
 			var tag := TrainPanel._letter(i)
-			draw_string_outline(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, 6, Color.BLACK)
-			draw_string(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 34, col)
+			draw_string_outline(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(34), 6, Color.BLACK)
+			draw_string(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(34), col)
 	if pick_train:
 		for c in main.stations:
 			draw_polyline(_closed(Hex.corners(Hex.center(c), 0.9)), Color(1, 0.95, 0.3), 4.0)
@@ -243,8 +244,8 @@ func _draw() -> void:
 				text = "Flip sign" if main.network.signs.has(hover) else "One-way sign $%d" % Config.integer("costs.sign")
 	if text != "":
 		var pos := center + Vector2(-60, -52)
-		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, 6, Color.BLACK)
-		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color.WHITE)
+		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), 6, Color.BLACK)
+		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), Color.WHITE)
 
 
 func _closed(pts: PackedVector2Array) -> PackedVector2Array:

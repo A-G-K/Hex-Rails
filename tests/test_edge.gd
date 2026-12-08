@@ -228,7 +228,7 @@ func _initialize() -> void:
 	U.check(main.selected_train == null and not main.hud.info_visible() and main.controller.pick_train == null,
 		"selling the selected train closes its panel and stops stop-picking")
 
-	# --- facing: sprites flip toward the direction of travel
+	# --- facing: the art follows the track (by diagonal; see Train.face), never upside down
 	var ft: Train = main.place_train(path[1])
 	main.controller.cancel_pick()
 	main.add_stop(ft, sa)
@@ -236,13 +236,83 @@ func _initialize() -> void:
 	var bad := [0]
 	await U.run_until(self, func():
 		if ft.state == Train.State.MOVING and ft.next_cell.x >= 0 and ft.speed > 1.0:
-			var dir := Hex.center(ft.next_cell) - Hex.center(ft.cell)
-			if absf(dir.x) > 1.0 and ft._sprite.flip_h != (dir.x > 0.0):
+			var dir: Vector2 = ft._heading
+			var ax := absf(dir.x)
+			var ay := absf(dir.y)
+			if ay < 0.3 * ax and ft._sprite.flip_h != (dir.x > 0.0):
+				bad[0] += 1
+			elif ay >= 0.3 * ax and ax > 0.15 * ay and ft._sprite.flip_h != ((dir.x > 0.0) == (dir.y > 0.0)):
 				bad[0] += 1
 			if ft._sprite.flip_v or ft._cars.any(func(c): return c.flip_v):
 				bad[0] += 1  # never drawn upside down
 		return false, 60 * 20)
-	U.check(bad[0] == 0, "train faces left/right with its travel and is never upside down (%d bad frames)" % bad[0])
+	U.check(bad[0] == 0, "train art follows the track and is never upside down (%d bad frames)" % bad[0])
+
+	# --- game speed: pause, 2x, 4x (Main.sim_delta)
+	U.check(main.speed == 1.0 and main.hud.speed_bar.lit_speeds() == [1.0], "game starts at 1x with only 1x lit")
+	U.check(not main.set_speed(3.0) and main.speed == 1.0, "a speed not on the bar is refused")
+	main.set_speed(0.0)
+	var town0: Town = main.world.towns[0]
+	var pos0: Vector2 = ft.position
+	var yt0: float = main.economy.year_time
+	var town_state0 := str(town0.stock) + str(town0.demand)
+	for i in 30:
+		await process_frame
+	U.check(ft.position == pos0 and main.economy.year_time == yt0, "pause freezes trains and the year clock")
+	U.check(str(town0.stock) + str(town0.demand) == town_state0, "pause freezes towns (stock and demand)")
+	U.check(main.hud.speed_bar.lit_speeds() == [0.0] and main.hud.speed_bar.status_text() == "Paused", "pause lit alone, Paused shown")
+	main.toggle_pause()
+	U.check(main.speed == 1.0, "unpausing returns to the speed before")
+	var clock := func(s: float) -> float:
+		main.set_speed(s)
+		var y0: float = main.economy.year_time
+		for i in 20:
+			await process_frame
+		return main.economy.year_time - y0
+	var c1: float = await clock.call(1.0)
+	var c2: float = await clock.call(2.0)
+	var c4: float = await clock.call(4.0)
+	U.check(absf(c2 - 2.0 * c1) < 0.01 and absf(c4 - 4.0 * c1) < 0.01, "2x and 4x run the clock 2 and 4 times as fast (%.3f %.3f %.3f)" % [c1, c2, c4])
+	main.set_speed(4.0)
+	main.toggle_pause()
+	main.toggle_pause()
+	U.check(main.speed == 4.0 and main.hud.speed_bar.lit_speeds() == [4.0], "pause/unpause keeps 4x")
+	var far := [0.0]
+	var p0: Vector2 = ft.position
+	for i in 20:
+		await process_frame
+	far[0] = ft.position.distance_to(p0)
+	main.set_speed(1.0)
+	p0 = ft.position
+	for i in 20:
+		await process_frame
+	U.check(far[0] > ft.position.distance_to(p0) or ft.state != Train.State.MOVING, "a train covers more ground at 4x")
+	main.sell_train(ft)
+
+	# --- a branch off a vertical run becomes a junction; trains still run
+	var vr: Array = U.find_run(main, [5, 4], 7)
+	if vr.size() == 7:
+		for c in vr:
+			main.place_track(c)
+		var vs: Station = main.place_station(vr[-1])
+		var vt: Train = main.place_train(vr[1])
+		main.controller.cancel_pick()
+		main.add_stop(vt, vs)
+		var mid_c: Vector2i = vr[3]
+		var side := -1
+		for dd in [0, 3]:
+			var n := Hex.neighbor(mid_c, dd)
+			if main.world.is_land(n) and not main.network.has(n):
+				side = dd
+				break
+		if side >= 0:
+			main.place_track(Hex.neighbor(mid_c, side))
+			U.check(main.network.connected_dirs(mid_c).size() == 3 and main.network.anchor(mid_c) == Hex.center(mid_c),
+				"a branch turns a chord tile into a junction through the centre")
+		var got := await U.run_until(self, func(): return vt.state == Train.State.LOADING and vt.cell == vs.cell, 60 * 30)
+		U.check(got, "train still runs down the vertical line past the junction")
+		main.sell_train(vt)
+	main.set_speed(2.0)
 
 	# --- year end
 	main.controller.set_tool(BuildController.Tool.TRACK)
@@ -254,6 +324,8 @@ func _initialize() -> void:
 	var exp_before: int = main.economy.history_with_current()[-1]["expense"]
 	main.continue_after_year()
 	U.check(not paused and main.economy.year == 2, "continue to year 2")
+	U.check(main.speed == 2.0 and main.hud.speed_bar.lit_speeds() == [2.0], "game speed survives the year-end dialog")
+	main.set_speed(1.0)
 	U.check(main.economy.history_with_current()[-1]["expense"] >= exp_before, "tax payment shows up as an expense in the graph data")
 	main.economy.money = main.economy.tax() + main.upkeep_now()
 	main.economy.year_time = main.economy.year_seconds() - 0.001

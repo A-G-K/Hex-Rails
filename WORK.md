@@ -236,3 +236,113 @@ The game was complete and playable when this file was created (2026-12-08):
   lists open and with the Sign tool's two-line hint. The subagent confirmed it fails on the old `hud.gd`.
 - **Workflow:** subagents can't write report files here. The main agent saved the report to the run's
   `results/REPORT.md` after recounting the logs. CLAUDE.md's snapshot section and brief now say so.
+
+## 2026-12-08: bigger text, game speed bar, middle-drag pan, straight vertical track, track sag shader, train facing
+
+One round of six requests (item 0 was applying the last test run's fixes, committed as `1ebc6b3`).
+
+- **Middle-mouse drag pans** (`scripts/input/camera_rig.gd`): new `middle_dragging`. While the middle button is
+  held, `position -= relative / zoom`, then `clamp_to_map()`. The events are marked handled so no build tool acts;
+  a motion event without the middle bit (released outside the window) ends the drag. The help line in the
+  toolbar says "middle-drag".
+- **Game speed** (pause, 1×, 2×, 4×):
+  - `config.json`: new `speed.steps` `[1, 2, 4]` (with `_notes`).
+  - `main.gd`: `speed` (starts at `steps[0]`), `sim_delta(delta)`, `set_speed(s)` (0 or a configured step;
+    anything else gets a toast plus the error sound and returns false), `toggle_pause()` (resumes at the speed
+    before pausing), `is_sim_paused()`. `_process` now takes `real_delta`; town ticks and `economy.advance` get
+    `sim_delta`, while the label (0.5 s) and info-panel (0.25 s) refresh timers stay on real time.
+  - `train.gd`: `_process` uses `world.sim_delta`; the smoke's `speed_scale` follows the speed (0.001 while paused).
+  - New `scripts/ui/speed_bar.gd` (`SpeedBar`), bottom-right, 12 px margin: 64×64 toggle buttons `Speed0`
+    (pause), `Speed1`, `Speed2`, `Speed4`, with code-drawn icons (two bars; 1–3 play triangles plus `n×`). The
+    pressed style is blue with a light border. A status line shows "Speed n×" or "Paused" (orange).
+    `show_speed` uses `set_pressed_no_signal`, so exactly one is lit and Main is the only source of state.
+  - `hud.gd`: `speed_bar`, `_build_speed_bar()`, `set_speed(s)`. `build_controller.gd`: Space calls `toggle_pause`.
+  - Not `Engine.time_scale` (tests use it, and it would freeze the camera) and not tree pause (the year dialog
+    uses it). The speed survives the year-end dialog.
+- **Text +6 px everywhere** (asked for "font 20", then "+6 px"):
+  - `UiKit.TEXT_BOOST` 6 and `UiKit.size(n)`. `label` (and so `title`/`section`/`hint`) applies it;
+    every other site wraps its number: fx_layer and logistics bubbles, station name and contents, town labels,
+    train number, main bubbles, build overlay (34/22), ToolIcon key number (17), finance chart text, year dialog
+    button, SpeedBar.
+  - Godot's fallback font size 16 → 22 via `UiKit.apply_default_font_size()` (called first in `Main._ready`),
+    for buttons and tooltips. I tried `[gui] theme/default_font_size` in project.godot first and removed it;
+    the code route keeps the number in one place.
+  - Layout follow-ups, old → new:
+
+    | Where | Value |
+    |---|---|
+    | `UiKit` hint min width | 300 → 380 (`UiKit.HINT_WIDTH`) |
+    | `Hud.HINT_WIDTH` (toolbar hint) | 980 → 800, so the speed bar fits beside the toolbar |
+    | Help line | now wraps at 800 |
+    | Toast | now wraps at 640 (`TOAST_WIDTH`); top offset 150 → 170 (`TOAST_TOP`), below the year panel |
+    | `FinanceChart` `PAD_L` / `PAD_R` / `PAD_B` | 72 / 86 / 30 → 100 / 120 / 38 |
+    | `FinanceChart` y-label baseline | +5 → +7 |
+    | `FinanceChart` year-label y | +20 → +26 |
+    | `FinanceChart` end-label spread | 16/8 → 22/11 |
+    | `FinanceChart` tooltip | width 190 → 270; line height 18 → `UiKit.size(14) + 5` |
+    | `Station.CONTENTS_Y` | 52 → 60 |
+    | ToolIcon key number baseline | y 20 → `6 + UiKit.size(17)` |
+
+- **Train facing** (`Train.face`): the art has one angle (body along "/", front bottom-left), and the old rule
+  only mirrored on left/right, so NE-bound trains were mirrored onto the wrong diagonal. The new rule chooses by
+  diagonal:
+  - |y| < 0.3·|x| (mostly horizontal): mirrored when heading right (as before)
+  - NE/SW: as drawn
+  - NW/SE: mirrored
+  - near vertical (|x| ≤ 0.15·|y|): keeps the previous look
+
+  Going NE/NW the locomotive's front points backwards (accepted, option a). Carriages are symmetric, so for them
+  it's exact. Never flipped vertically.
+- **Straight vertical and 30° track (chords):**
+  - `TrackTile.is_chord(dirs)` covers two links 120° apart. `draw_rails` draws them as one piece between the
+    edge midpoints, with no hub. Also `mask_dirs(m)` and `anchor_offset(mask)`, which is the chord middle,
+    else the centre.
+  - `TrackNetwork.anchor(c)` and static `edge_mid(a, b)`.
+  - Trains move anchor → edge midpoint → anchor (`Train._segment`, `_segment_length`, `_segment_point`).
+    Braking uses the real path length, and `_heading` follows the current half.
+  - Junctions, 60° bends, straights, ends, stations, signs and the hover outline are unchanged (centre).
+  - BuildGhost now draws each neighbour with its predicted full mask, not a half-rail, so the hologram shows a
+    run straightening. Its `_mask_dirs` is replaced by `TrackTile.mask_dirs`.
+  - Probe: a vertical run's anchors all had the same x, and a train drifted 0.0 px; a 30° run's anchors were
+    collinear (0.0 px off, −30.3°).
+- **Track sag shader (replaces the per-tile bob):**
+  - New `scripts/rail/track_bob.gdshader` on TrackNetwork's tile layer, which is now a `CanvasGroup`
+    (was `Node2D`), so only rail pixels move.
+  - Old: each tile tweened down 4 px (`BOB_DEPTH`) as a whole when a train reached it.
+  - New: rails within `radius` 44 world px of any car sag by up to `depth` 6 px (the deepest car wins). Each
+    tile a train reaches leaves a wake pulse at its last carriage: a damped spring, `wake_duration` 0.5 s,
+    `wobbles` 2.5. Everything is scaled by zoom. The plan said radius 40; I used 44 so a carriage's whole tile
+    width dips.
+  - TrackNetwork: `train_points` Callable (Main injects every train's `car_points()`), `MAX_CARS` 64,
+    `MAX_WAKES` 32, `add_wake`, `wake_count`, `_update_bob` (screen-space upload each frame), and
+    `track_bob_at(world_pos)`, the CPU copy of the shader maths for tests. The shader's defaults are read with
+    `RenderingServer.shader_get_parameter_default`.
+  - Removed: `TrackTile.bob()`, `is_bobbing()`, `BOB_DEPTH`, `_tween`, `_rest_y`; `TrackNetwork.bump()`; and the
+    call in Train.
+- **Docs:**
+  - IMPLEMENTATION.md: config, layout, node tree, game speed and text size notes, Scripts table (new speed_bar
+    and track_bob rows, main/track/train/ui_kit/camera/ghost rows), flows, tests.
+  - IMPLEMENTATION.md also now covers the CLAUDE.md "known drift" helpers: `try_spend`/`give_refund`/
+    `_refund_of`, `is_tile_free`, `clear_forest`, `add_drag_cost`/`flush_drag_cost`.
+  - CLAUDE.md: layout, architecture (`sim_delta`, train path, track bob shader), rule 3 (`UiKit.size`), rule 4
+    (`Speed*` names), drift list.
+- **Tests added:**
+
+  | File | What |
+  |---|---|
+  | `test_util.gd` | `find_run(main, dirs, n)` |
+  | `test_game` | `speed.steps` exists and rises |
+  | `test_rail` | Track sag under the loco, none 400 px away, wakes appear and settle, `car_points` and `train_points` (replaces the tile-bob check) |
+  | `test_rail` | New `_chord_checks`: chord rules, vertical run straight, a train on it within 1 px reaching its stop, 30° run straight, train and carriages lined up on NE and NW track |
+  | `test_rail` | New `_facing_checks`: all 6 directions plus vertical |
+  | `test_edge` | Facing check updated to the diagonal rule (the old left/right rule is the bug being fixed) |
+  | `test_edge` | Game speed: pause freezes trains, clock and towns; 2×/4× exact on the clock; a refused speed; unpause; train covers more ground at 4× |
+  | `test_edge` | A branch off a vertical run becomes a centre junction and a train still arrives; speed survives the year end |
+  | `test_input` | Middle-drag moves by `relative / zoom` and builds nothing |
+  | `test_input` | Speed bar on screen, bottom-right, clear of the toolbar; click and Space; one lit; Paused tag |
+  | `test_input` | All HUD labels ≥ 19 px; train panel on screen and clear of the speed bar |
+  | `test_input` | Screenshots: paused, panels, finances, vertical-track hologram, sagging train, trains heading NE and NW |
+
+- **Checked by hand (Xvfb probes, deleted after):** screenshots of the train panel, station panel, finances,
+  year dialog and paused bar at the new size; vertical and 30° runs; the vertical hologram; NE carriages lined
+  up. All test scripts pass `--check-only`. **The suites have not been run yet.**

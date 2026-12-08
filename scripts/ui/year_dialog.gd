@@ -76,7 +76,7 @@ func setup(rep: Dictionary, lost: bool, main) -> void:
 	var btn := Button.new()
 	btn.name = "DialogButton"
 	btn.custom_minimum_size = Vector2(0, 48)
-	btn.add_theme_font_size_override("font_size", 20)
+	btn.add_theme_font_size_override("font_size", UiKit.size(20))
 	btn.focus_mode = Control.FOCUS_NONE
 	if lost:
 		btn.text = "Start a new game"

@@ -55,9 +55,9 @@ func _draw() -> void:
 				draw_line(line[0], line[1], Color(1.0, 0.3, 0.28), 4.0)
 	if key_text != "":
 		var font := ThemeDB.fallback_font
-		var pos := Vector2(7, 20)
-		draw_string_outline(font, pos, key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, KEY_FONT, 5, Color.BLACK)
-		draw_string(font, pos, key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, KEY_FONT, KEY_COLOR)
+		var pos := Vector2(7, 6 + UiKit.size(KEY_FONT))
+		draw_string_outline(font, pos, key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(KEY_FONT), 5, Color.BLACK)
+		draw_string(font, pos, key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(KEY_FONT), KEY_COLOR)
 
 
 ## Draw a texture centred on `at`, scaled so its longer side is `side` pixels.

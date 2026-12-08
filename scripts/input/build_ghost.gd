@@ -55,7 +55,7 @@ func update_for(tool: int, c: Vector2i, valid: bool) -> void:
 			BuildController.Tool.TRACK:
 				if not net.has(c):
 					k = Kind.TRACK
-					d = _mask_dirs(net.predict_mask(c))
+					d = TrackTile.mask_dirs(net.predict_mask(c))
 			BuildController.Tool.STATION:
 				k = Kind.STATION
 			BuildController.Tool.TRAIN:
@@ -88,14 +88,6 @@ func update_for(tool: int, c: Vector2i, valid: bool) -> void:
 	_shape.queue_redraw()
 
 
-func _mask_dirs(m: int) -> Array[int]:
-	var out: Array[int] = []
-	for i in 6:
-		if (m >> i) & 1 == 1:
-			out.append(i)
-	return out
-
-
 func _draw_shape() -> void:
 	if kind == Kind.NONE:
 		return
@@ -105,11 +97,13 @@ func _draw_shape() -> void:
 			var base := TrackTile.base_for(main.world.terrain_at(cell))
 			TrackTile.draw_rails(_shape, at, dirs, base)
 			if kind == Kind.TRACK:
-				# The neighbours' half of each new link, so the join is visible.
+				# Each neighbour as it will look with the new link (a run may straighten
+				# into a chord), so the join is visible before clicking.
 				for d in dirs:
 					var n := Hex.neighbor(cell, d)
 					var nb: TrackTile.Base = main.network.tile(n).base if main.network.tile(n) else TrackTile.Base.GROUND
-					TrackTile.draw_rails(_shape, Hex.center(n), [(d + 3) % 6], nb, false)
+					var nm: int = main.network.masks.get(n, 0) | (1 << ((d + 3) % 6))
+					TrackTile.draw_rails(_shape, Hex.center(n), TrackTile.mask_dirs(nm), nb)
 		Kind.STATION, Kind.REMOVE_STATION:
 			var tex := _station_tex
 			var size := tex.get_size() * Station.SPRITE_SCALE

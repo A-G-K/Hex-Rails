@@ -75,7 +75,7 @@ func _ready() -> void:
 	_brake = Config.num("train.braking")
 	_load_time = Config.num("train.load_seconds")
 	capacity = Config.integer("train.capacity")
-	position = Hex.center(cell)
+	position = world.network.anchor(cell)
 	_trail.append(position)
 	for i in Config.integer("train.carriages"):
 		var car := Sprite2D.new()
@@ -96,7 +96,7 @@ func _ready() -> void:
 	_body.add_child(_sprite)
 	_num_label = Label.new()
 	_num_label.text = str(number)
-	_num_label.add_theme_font_size_override("font_size", 14)
+	_num_label.add_theme_font_size_override("font_size", UiKit.size(14))
 	_num_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_num_label.add_theme_constant_override("outline_size", 5)
 	_num_label.position = Vector2(-6, -62)
@@ -235,7 +235,10 @@ func status_text() -> String:
 
 # ---------------------------------------------------------------- movement
 
-func _process(delta: float) -> void:
+func _process(real_delta: float) -> void:
+	# Game time (scaled by the speed bar, 0 while paused); see Main.sim_delta.
+	var delta: float = world.sim_delta(real_delta)
+	_smoke.speed_scale = maxf(world.speed, 0.001)
 	match state:
 		State.LOADING:
 			speed = 0.0
@@ -270,9 +273,9 @@ func _move(delta: float) -> void:
 	if not world.network.has_edge(cell, next_cell):
 		# Track was removed ahead of us; re-plan from the tile we're on.
 		next_cell = NO_CELL
-		position = Hex.center(cell)
+		position = world.network.anchor(cell)
 		return
-	var seg := Hex.center(cell).distance_to(Hex.center(next_cell))
+	var seg := _segment_length(cell, next_cell)
 	var target_speed := _max_speed
 	if stops[stop_index]["mode"] == StopMode.STOP:
 		# Brake so we come to rest exactly at the stop.
@@ -291,24 +294,49 @@ func _move(delta: float) -> void:
 		speed = maxf(target_speed, speed - _brake * delta)
 	var step := speed * delta
 	while step > 0.0:
-		var a := Hex.center(cell)
-		var b := Hex.center(next_cell)
-		var seg_len := a.distance_to(b)
+		var seg_len := _segment_length(cell, next_cell)
 		var room := (1.0 - progress) * seg_len
-		_heading = b - a
 		if step < room:
 			progress += step / seg_len
-			position = a.lerp(b, progress)
+			position = _segment_point(cell, next_cell, progress)
 			break
 		# Reached the next tile; carry leftover movement into the following segment.
 		step -= room
 		cell = next_cell
 		next_cell = NO_CELL
 		progress = 0.0
-		position = b
-		world.network.bump(cell)
+		position = world.network.anchor(cell)
+		# Springy wake on the rails where the last carriage is now (it follows the train).
+		var pts := car_points()
+		world.network.add_wake(pts[pts.size() - 1])
 		if not _pick_next():
 			break
+
+
+## The path from tile a to its neighbour b, matching how the rails are drawn: from a's
+## anchor to the shared edge midpoint, then to b's anchor (anchors are the tile centre,
+## or the middle of a straight chord; see TrackTile.is_chord).
+func _segment(a: Vector2i, b: Vector2i) -> PackedVector2Array:
+	var net: TrackNetwork = world.network
+	return PackedVector2Array([net.anchor(a), TrackNetwork.edge_mid(a, b), net.anchor(b)])
+
+
+func _segment_length(a: Vector2i, b: Vector2i) -> float:
+	var p := _segment(a, b)
+	return p[0].distance_to(p[1]) + p[1].distance_to(p[2])
+
+
+## Point at fraction t (0..1, by distance) along the a -> b path; also sets _heading.
+func _segment_point(a: Vector2i, b: Vector2i, t: float) -> Vector2:
+	var p := _segment(a, b)
+	var l1 := p[0].distance_to(p[1])
+	var l2 := p[1].distance_to(p[2])
+	var d := t * (l1 + l2)
+	if d <= l1 and l1 > 0.0:
+		_heading = p[1] - p[0]
+		return p[0].lerp(p[1], d / l1)
+	_heading = p[2] - p[1]
+	return p[1].lerp(p[2], clampf((d - l1) / maxf(l2, 0.001), 0.0, 1.0))
 
 
 ## Choose the next tile toward the current stop. Returns false if we arrived or have no route.
@@ -344,14 +372,25 @@ func _arrive() -> void:
 
 # ---------------------------------------------------------------- animation
 
-## The art faces down-left. Mirror it horizontally so the front points the way the
-## train is heading left/right. Never flip vertically: that draws it upside down.
-## Straight up/down moves keep the previous facing.
+## All train art is drawn from one isometric angle: the body lies along a "/" diagonal
+## with the front at the bottom-left (heading SW). Mirrored, it lies along "\" (heading SE).
+## There is no art from behind, so pick by the diagonal the train moves along, which keeps
+## the body lined up with the track:
+##   NE or SW ("/")  -> as drawn       NW or SE ("\") -> mirrored
+##   (going NE or NW the front points backwards, as if pushing: the best this art allows)
+##   mostly horizontal -> mirrored when heading right (front points the way it goes)
+##   near vertical     -> keep the previous look
+## Never flip vertically: that draws it upside down. Carriages look the same from both
+## ends, so for them this is exact.
 static func face(spr: Sprite2D, dir: Vector2) -> void:
 	if dir.length_squared() < 0.0001:
 		return
-	if absf(dir.x) > 0.01 * dir.length():
+	var ax := absf(dir.x)
+	var ay := absf(dir.y)
+	if ay < 0.3 * ax:
 		spr.flip_h = dir.x > 0.0
+	elif ax > 0.15 * ay:
+		spr.flip_h = (dir.x > 0.0) == (dir.y > 0.0)
 	spr.flip_v = false
 
 
@@ -400,6 +439,16 @@ func _animate(delta: float) -> void:
 		face(car, _trail_point(d - 6.0) - _trail_point(d + 6.0))
 		car.visible = car.global_position.distance_to(position) > CARRIAGE_GAP * 0.5
 		car.offset.y = -12 + (sin(_anim_t * 16.0 + 1.3 * (i + 1)) * 1.0 if moving else 0.0)
+
+
+## World positions where this train weighs on the rails: the locomotive and each
+## visible carriage (TrackNetwork's track bob shader sags the rails there).
+func car_points() -> PackedVector2Array:
+	var out := PackedVector2Array([position])
+	for car in _cars:
+		if car.visible:
+			out.append(car.global_position)
+	return out
 
 
 func _trail_point(dist: float) -> Vector2:

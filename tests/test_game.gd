@@ -37,8 +37,13 @@ func _config_checks() -> void:
 	U.check(avg.call(1) < avg.call(2) and avg.call(2) < avg.call(3), "higher tiers are worth more on average")
 	for key in ["start_money", "year_seconds", "costs.track", "costs.ocean_track", "costs.sign", "tax.base", "tax.growth_per_year",
 			"upkeep.train", "upkeep.growth_per_year", "train.capacity", "train.passing_speed_factor", "trade.station_storage_cap",
-			"town.growth", "finance_graph.sample_seconds"]:
+			"town.growth", "finance_graph.sample_seconds", "speed.steps"]:
 		U.check(Config.value(key) != null, "config has %s" % key)
+	var steps: Array = Config.value("speed.steps")
+	var rising := steps.size() >= 1 and float(steps[0]) > 0.0
+	for i in range(1, steps.size()):
+		rising = rising and float(steps[i]) > float(steps[i - 1])
+	U.check(rising, "speed.steps are positive and rising: %s" % str(steps))
 
 
 func _hex_checks(main) -> void:

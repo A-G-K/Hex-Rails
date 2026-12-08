@@ -24,12 +24,15 @@ var _toast_tween: Tween
 var _info: PanelContainer
 var _info_scroll: ScrollContainer
 var _toolbar: PanelContainer
+var speed_bar: SpeedBar
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
 const TOOL_NAMES := ["Select", "Track", "Station", "Train", "Sign", "Bulldoze"]
 const TOOL_BUTTON_SIZE := Vector2(88, 88)
 const HINT_FONT := 18
-const HINT_WIDTH := 980.0
+const HINT_WIDTH := 800.0
+const TOAST_WIDTH := 640.0
+const TOAST_TOP := 170.0  # just under the year panel
 
 
 ## Node name of a toolbar button, e.g. "Tool_Track" (tests click buttons by name).
@@ -77,6 +80,7 @@ func _ready() -> void:
 	_build_money()
 	_build_year()
 	_build_toolbar()
+	_build_speed_bar()
 	_build_info()
 	_build_toast()
 	finance_panel = FinancePanel.new()
@@ -84,6 +88,7 @@ func _ready() -> void:
 	finance_panel.visible = false
 	root.add_child(finance_panel)
 	set_tool(0)
+	set_speed(main.speed)
 	update_top()
 
 
@@ -172,7 +177,9 @@ func _build_toolbar() -> void:
 		bhb.add_child(b)
 		_tool_buttons[i] = b
 	# Controls help, inside the bar so the wide toolbar can't cover it.
-	var help := UiKit.label("WASD / arrows: move   Wheel: zoom   Right-click / Esc: put tool away   F: finances", 14, UiKit.TEXT_2)
+	var help := UiKit.label("WASD / arrows / middle-drag: move   Wheel: zoom   Right-click / Esc: put tool away   Space: pause   F: finances", 14, UiKit.TEXT_2)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.custom_minimum_size.x = HINT_WIDTH
 	help.name = "ControlsHelp"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -182,6 +189,20 @@ func _build_toolbar() -> void:
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)
+
+
+func _build_speed_bar() -> void:
+	speed_bar = SpeedBar.new(main)
+	speed_bar.name = "SpeedBar"
+	root.add_child(speed_bar)
+	speed_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	speed_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	speed_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+
+
+## Show the simulation speed on the speed bar (0 = paused).
+func set_speed(s: float) -> void:
+	speed_bar.show_speed(s)
 
 
 func _build_info() -> void:
@@ -196,6 +217,9 @@ func _build_info() -> void:
 func _build_toast() -> void:
 	_toast = UiKit.label("", 20)
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Wrap so a long message stays between the money panel and the info panel.
+	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_toast.custom_minimum_size.x = TOAST_WIDTH
 	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
 	_toast.add_theme_constant_override("outline_size", 6)
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -249,7 +273,8 @@ func toast(text: String, duration: float = 3.0) -> void:
 	_toast.offset_left = 0
 	_toast.offset_right = 0
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 150)
+	_toast.size = Vector2.ZERO
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, TOAST_TOP)
 	_toast.modulate.a = 1.0
 	if _toast_tween:
 		_toast_tween.kill()

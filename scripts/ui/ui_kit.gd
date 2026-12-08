@@ -4,6 +4,21 @@ class_name UiKit
 const TEXT := Color(1, 1, 1)
 const TEXT_2 := Color(0.76, 0.76, 0.72)
 const SECTION := Color(0.65, 0.75, 0.9)
+## Added to every text size in the game (UI and map). Sizes in code are the original
+## design sizes; always pass them through size() (label/title/section/hint do it).
+const TEXT_BOOST := 6
+const HINT_WIDTH := 380.0
+
+
+## Godot's own default size (buttons, tooltips, any text without a size): 16 boosted.
+## Main applies it at start-up via apply_default_font_size().
+static func apply_default_font_size() -> void:
+	ThemeDB.fallback_font_size = size(16)
+
+
+## The real font size for a design size n.
+static func size(n: int) -> int:
+	return n + TEXT_BOOST
 
 
 static func panel(alpha: float = 0.88) -> PanelContainer:
@@ -18,10 +33,10 @@ static func panel(alpha: float = 0.88) -> PanelContainer:
 	return p
 
 
-static func label(text: String, size: int = 16, col: Color = TEXT) -> Label:
+static func label(text: String, font_size: int = 16, col: Color = TEXT) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_font_size_override("font_size", size(font_size))
 	l.add_theme_color_override("font_color", col)
 	return l
 
@@ -37,7 +52,7 @@ static func section(text: String) -> Label:
 static func hint(text: String) -> Label:
 	var l := label(text, 13, TEXT_2)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size.x = 300
+	l.custom_minimum_size.x = HINT_WIDTH
 	return l
 
 

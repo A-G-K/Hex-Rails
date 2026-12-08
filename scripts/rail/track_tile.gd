@@ -1,6 +1,7 @@
 class_name TrackTile
 extends Node2D
-## Draws the rails on one hex tile and bobs when a train rolls over it.
+## Draws the rails on one hex tile. (The sag under trains is track_bob.gdshader on
+## TrackNetwork's tile layer, not this node.)
 ## Tiles on rivers are drawn as wooden bridges, tiles on open water as piers.
 
 enum Base { GROUND, RIVER, WATER }
@@ -11,38 +12,21 @@ const RAIL := Color(0.82, 0.84, 0.88)
 const DECK := Color(0.55, 0.38, 0.22)
 const DECK_EDGE := Color(0.33, 0.22, 0.12)
 const PILE := Color(0.25, 0.17, 0.1)
-const BOB_DEPTH := 4.0
 
 var cell: Vector2i
 var mask := 0
 var base := Base.GROUND
-var _rest_y := 0.0
-var _tween: Tween
 
 
 func setup(c: Vector2i, on: Base) -> void:
 	cell = c
 	base = on
 	position = Hex.center(c)
-	_rest_y = position.y
 
 
 func set_mask(m: int) -> void:
 	mask = m
 	queue_redraw()
-
-
-## Dip slightly under the weight of a passing train.
-func bob() -> void:
-	if _tween and _tween.is_valid():
-		_tween.kill()
-	_tween = create_tween()
-	_tween.tween_property(self, "position:y", _rest_y + BOB_DEPTH, 0.07).set_ease(Tween.EASE_OUT)
-	_tween.tween_property(self, "position:y", _rest_y, 0.3).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_ELASTIC)
-
-
-func is_bobbing() -> bool:
-	return _tween != null and _tween.is_valid() and _tween.is_running()
 
 
 func _draw() -> void:
@@ -51,6 +35,34 @@ func _draw() -> void:
 		if (mask >> d) & 1 == 1:
 			dirs.append(d)
 	draw_rails(self, Vector2.ZERO, dirs, base)
+
+
+## Two connections 120° apart (e.g. NW+SW in a vertical run, or E+NW on a 30° slope)
+## would zig-zag through the centre. Instead the rail runs straight between the two edge
+## midpoints ("chord"), so a run of such tiles is one straight line. Junctions, sharp
+## 60° bends, straights and lone tiles still use the centre.
+static func is_chord(dirs: Array) -> bool:
+	if dirs.size() != 2:
+		return false
+	var diff: int = (int(dirs[1]) - int(dirs[0]) + 6) % 6
+	return diff == 2 or diff == 4
+
+
+static func mask_dirs(m: int) -> Array[int]:
+	var out: Array[int] = []
+	for d in 6:
+		if (m >> d) & 1 == 1:
+			out.append(d)
+	return out
+
+
+## Where a train passes through a tile with this mask, relative to the tile centre:
+## the middle of the chord for chord tiles, else the centre.
+static func anchor_offset(m: int) -> Vector2:
+	var dirs := mask_dirs(m)
+	if is_chord(dirs):
+		return (dir_offset(dirs[0]) + dir_offset(dirs[1])) * 0.25
+	return Vector2.ZERO
 
 
 ## Pixel offset from a tile's centre to the centre of its neighbour in direction d.
@@ -65,10 +77,15 @@ static func dir_offset(d: int) -> Vector2:
 ## it adds to neighbouring tiles. Shared by TrackTile, BuildGhost and ToolIcon.
 static func draw_rails(ci: CanvasItem, at: Vector2, dirs: Array, on: Base, hub := true) -> void:
 	var halves := []
-	if dirs.is_empty():
+	if is_chord(dirs):
+		# One straight piece between the two edge midpoints (see is_chord).
+		halves.append([at + dir_offset(dirs[0]) * 0.5, at + dir_offset(dirs[1]) * 0.5])
+		hub = false
+	elif dirs.is_empty():
 		halves.append([at + Vector2(-30, 0), at + Vector2(30, 0)])
-	for d in dirs:
-		halves.append([at, at + dir_offset(d) * 0.5])
+	else:
+		for d in dirs:
+			halves.append([at, at + dir_offset(d) * 0.5])
 	var bridge := on != Base.GROUND
 	if bridge:
 		for h in halves:

@@ -14,10 +14,10 @@ const TEXT_2 := Color("#c3c2b7")
 const GRID := Color(1, 1, 1, 0.08)
 const ZERO := Color(1, 1, 1, 0.35)
 const MAX_BUCKETS := 60
-const PAD_L := 72.0
-const PAD_R := 86.0
+const PAD_L := 100.0  # fits the money axis labels at UiKit.size(13)
+const PAD_R := 120.0  # fits the "Expenses" end label
 const PAD_T := 12.0
-const PAD_B := 30.0
+const PAD_B := 38.0
 
 var buckets: Array = []   # [{start, income, expense}]
 var bucket_seconds := 30.0
@@ -102,9 +102,9 @@ func _draw() -> void:
 		var v := r.x + step * k
 		var y := _y(v, p, r)
 		draw_line(Vector2(p.position.x, y), Vector2(p.end.x, y), ZERO if is_zero_approx(v) else GRID, 1.0)
-		draw_string(font, Vector2(4, y + 5), GameData.format_money(int(v)), HORIZONTAL_ALIGNMENT_RIGHT, PAD_L - 12, 13, TEXT_2)
+		draw_string(font, Vector2(4, y + 7), GameData.format_money(int(v)), HORIZONTAL_ALIGNMENT_RIGHT, PAD_L - 12, UiKit.size(13), TEXT_2)
 	if buckets.is_empty():
-		draw_string(font, p.get_center() - Vector2(90, 0), "No data yet - keep playing", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT_2)
+		draw_string(font, p.get_center() - Vector2(130, 0), "No data yet - keep playing", HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(15), TEXT_2)
 		return
 	# Year ticks on the x axis
 	for i in buckets.size():
@@ -112,7 +112,7 @@ func _draw() -> void:
 		if fmod(t, year_seconds) < 0.001:
 			var x := p.position.x + i * p.size.x / buckets.size()
 			draw_line(Vector2(x, p.end.y), Vector2(x, p.end.y + 5), TEXT_2, 1.0)
-			draw_string(font, Vector2(x + 3, p.end.y + 20), "Year %d" % (int(t / year_seconds) + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, TEXT_2)
+			draw_string(font, Vector2(x + 3, p.end.y + 26), "Year %d" % (int(t / year_seconds) + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(13), TEXT_2)
 	# Net bars: 2px gaps between bars, rounded data end away from the zero line.
 	var bw := p.size.x / buckets.size()
 	var zero_y := _y(0.0, p, r)
@@ -144,12 +144,12 @@ func _draw() -> void:
 	# Direct labels at the line ends (neutral text, coloured key mark).
 	var last: Dictionary = buckets[-1]
 	var ends := [["Income", _y(last["income"], p, r), INCOME], ["Expenses", _y(last["expense"], p, r), EXPENSE]]
-	if absf(ends[0][1] - ends[1][1]) < 16.0:
-		ends[0][1] -= 8.0
-		ends[1][1] += 8.0
+	if absf(ends[0][1] - ends[1][1]) < 22.0:
+		ends[0][1] -= 11.0
+		ends[1][1] += 11.0
 	for e in ends:
 		draw_line(Vector2(p.end.x + 6, e[1]), Vector2(p.end.x + 16, e[1]), e[2], 2.0)
-		draw_string(font, Vector2(p.end.x + 20, e[1] + 5), e[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, TEXT)
+		draw_string(font, Vector2(p.end.x + 20, e[1] + 7), e[0], HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(13), TEXT)
 	_draw_hover(font, p, r)
 
 
@@ -173,8 +173,9 @@ func _draw_hover(font: Font, p: Rect2, r: Vector2) -> void:
 		"Expenses  " + GameData.format_money(b["expense"]),
 		("Net profit " if net >= 0 else "Net loss   ") + GameData.format_money(absi(net)),
 	]
-	var w := 190.0
-	var h := 18.0 * lines.size() + 12.0
+	var line_h := UiKit.size(14) + 5.0
+	var w := 270.0
+	var h := line_h * lines.size() + 12.0
 	var bx := x + 12.0 if x + 12.0 + w < size.x else x - 12.0 - w
 	var box := Rect2(bx, p.position.y + 4, w, h)
 	var sb := StyleBoxFlat.new()
@@ -184,4 +185,4 @@ func _draw_hover(font: Font, p: Rect2, r: Vector2) -> void:
 	sb.set_corner_radius_all(6)
 	draw_style_box(sb, box)
 	for i in lines.size():
-		draw_string(font, box.position + Vector2(10, 18 + i * 18), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT if i > 0 else TEXT_2)
+		draw_string(font, box.position + Vector2(10, line_h + i * line_h), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(14), TEXT if i > 0 else TEXT_2)

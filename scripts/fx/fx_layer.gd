@@ -6,7 +6,7 @@ extends Node2D
 func bubble(where: Vector2, text: String, col: Color, size: int = 26) -> void:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_font_size_override("font_size", UiKit.size(size))
 	l.add_theme_color_override("font_color", col)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.07, 0.1, 0.85)

@@ -18,6 +18,8 @@ var stations := {}  # Vector2i -> Station
 var trains: Array[Train] = []
 var town_labels: Array[TownLabel] = []
 var selected_train: Train
+## Simulation speed: 0 = paused, else one of config speed.steps. See sim_delta().
+var speed := 1.0
 
 var _station_layer: Node2D
 var _label_layer: Node2D
@@ -25,12 +27,16 @@ var _train_layer: Node2D
 var _next_train_number := 1
 var _label_timer := 0.0
 var _info_timer := 0.0
+var _speed_before_pause := 1.0
 
 
 func _ready() -> void:
 	randomize()
 	Config.ensure_loaded()
+	UiKit.apply_default_font_size()
 	RenderingServer.set_default_clear_color(Color(0.16, 0.3, 0.52))
+	speed = float(Config.value("speed.steps")[0])
+	_speed_before_pause = speed
 	economy = Economy.new()
 	world = WorldMap.new()
 	add_child(world)
@@ -59,6 +65,11 @@ func _ready() -> void:
 	logistics.sfx = sfx
 
 	world.is_tile_free = func(c: Vector2i) -> bool: return not network.has(c) and not stations.has(c)
+	network.train_points = func() -> PackedVector2Array:
+		var pts := PackedVector2Array()
+		for t in trains:
+			pts.append_array(t.car_points())
+		return pts
 	WorldGen.generate(world)
 	for town in world.towns:
 		var label := TownLabel.new(town)
@@ -104,10 +115,18 @@ func _on_town_grew(step: Dictionary, town: Town) -> void:
 
 # ---------------------------------------------------------------- loop
 
-func _process(delta: float) -> void:
+## Game time that passes this frame: real delta times the speed (0 while paused).
+## Everything that simulates (towns, economy and year clock, trains) must use this;
+## camera, input, UI and effects keep real time so they work while paused.
+func sim_delta(delta: float) -> float:
+	return delta * speed
+
+
+func _process(real_delta: float) -> void:
+	var delta := sim_delta(real_delta)
 	for town in world.towns:
 		town.tick(delta)
-	_label_timer -= delta
+	_label_timer -= real_delta
 	if _label_timer <= 0.0:
 		_label_timer = 0.5
 		for label in town_labels:
@@ -115,7 +134,7 @@ func _process(delta: float) -> void:
 	if economy.advance(delta):
 		_end_year()
 	hud.update_top()
-	_info_timer -= delta
+	_info_timer -= real_delta
 	if _info_timer <= 0.0:
 		_info_timer = 0.25
 		hud.refresh_info()
@@ -154,6 +173,29 @@ func continue_after_year() -> void:
 func restart() -> void:
 	get_tree().paused = false
 	get_tree().reload_current_scene()
+
+
+## Speed bar and Space: 0 pauses the simulation, or one of config speed.steps.
+func set_speed(s: float) -> bool:
+	if s != 0.0 and not Config.value("speed.steps").has(s) and not Config.value("speed.steps").has(int(s)):
+		hud.toast("That speed isn't available.")
+		sfx.play("error")
+		return false
+	if s > 0.0:
+		_speed_before_pause = s
+	speed = s
+	hud.set_speed(s)
+	sfx.play("select")
+	return true
+
+
+## Space: pause, or resume at the speed used before pausing.
+func toggle_pause() -> void:
+	set_speed(_speed_before_pause if speed == 0.0 else 0.0)
+
+
+func is_sim_paused() -> bool:
+	return speed == 0.0
 
 
 func toggle_finances() -> void:

@@ -1,12 +1,16 @@
 class_name CameraRig
 extends Camera2D
-## WASD/arrow panning and mouse-wheel zoom toward the cursor, clamped to the map.
+## WASD/arrow panning, middle-mouse drag panning and mouse-wheel zoom toward the cursor,
+## clamped to the map.
 
 signal zoom_changed(z: float)
 
 const PAN_SPEED := 1100.0
 const MIN_ZOOM := 0.2
 const MAX_ZOOM := 1.6
+
+## True while the middle mouse button is held (dragging the map).
+var middle_dragging := false
 
 
 func _ready() -> void:
@@ -32,7 +36,18 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		middle_dragging = event.pressed
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and middle_dragging:
+		if not (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE):
+			middle_dragging = false  # released outside the window
+			return
+		# The map follows the cursor: move the camera opposite to the mouse, in world units.
+		position -= event.relative / zoom.x
+		clamp_to_map()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			zoom_at(1.12)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:

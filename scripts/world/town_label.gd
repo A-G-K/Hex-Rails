@@ -33,7 +33,7 @@ func rebuild() -> void:
 	var title := Label.new()
 	title.text = town.name + ("  " + "★".repeat(town.level - 1) if town.level > 1 else "")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_font_size_override("font_size", UiKit.size(22))
 	_box.add_child(title)
 	_box.add_child(_row("Makes", "make", town.production.keys(), Color(0.6, 1.0, 0.6)))
 	_box.add_child(_row("Wants", "want", town.demand.keys(), Color(1.0, 0.8, 0.45)))
@@ -49,12 +49,12 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 	var l := Label.new()
 	l.text = caption
 	l.add_theme_color_override("font_color", col)
-	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_font_size_override("font_size", UiKit.size(14))
 	hb.add_child(l)
 	for r in res_list:
 		hb.add_child(GameData.make_icon(r, 24))
 		var n := Label.new()
-		n.add_theme_font_size_override("font_size", 15)
+		n.add_theme_font_size_override("font_size", UiKit.size(15))
 		n.custom_minimum_size.x = 22
 		if GameData.tier(r) > 1:
 			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))

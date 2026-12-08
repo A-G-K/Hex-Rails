@@ -60,9 +60,9 @@ scripts/
   main.gd            composition root, game loop, ALL player actions
   core/              config, game_data, hex, sfx           (pure static helpers)
   world/             world_map, world_gen, town, town_label
-  rail/              track_network, track_tile, track_sign, station, train, cargo, logistics
+  rail/              track_network (+ track_bob.gdshader), track_tile, track_sign, station, train, cargo, logistics
   economy/           economy
-  ui/                hud, ui_kit, tool_icon, train_panel, station_panel, finance_panel, finance_chart, year_dialog
+  ui/                hud, ui_kit, tool_icon, speed_bar, train_panel, station_panel, finance_panel, finance_chart, year_dialog
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
   fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
 tests/               SceneTree tests + test_util.gd helpers + bot.gd scripted player + snapshot.sh
@@ -90,6 +90,14 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
   - `Main._process` ticks towns, refreshes labels every 0.5 s, advances the economy and ends the year, then
     updates the HUD and refreshes the info panel every 0.25 s.
   - Each `Train` re-plans with `network.find_path` at every tile, so track and sign edits apply immediately.
+  - TrackNetwork sends the track bob shader every train's `car_points()` (via the `train_points` Callable
+    Main injects) and the spring-back wakes. The rails sag in a shader; there is no per-tile bob any more.
+- **Game speed:** anything that simulates (town ticks, economy and year clock, trains) must use
+  `main.sim_delta(delta)` (0 while paused, ×2, ×4). Camera, input, UI and effects use real `delta`. Don't use
+  `Engine.time_scale` (the tests' `U.run_until` sets it) or tree pause (the year dialog uses it) for game speed.
+- **Train path:** trains go anchor → shared edge midpoint → next anchor (`network.anchor(c)`, `TrackNetwork.edge_mid`),
+  not centre to centre, because chord tiles (two links 120° apart) are drawn straight between edge midpoints.
+  Stations, signs and the hover outline stay at `Hex.center`.
 - **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`, `ScreenBob`) run while paused.
 - **Signals:**
   - `Town.changed` → TownLabel
@@ -124,12 +132,16 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
    New scripts get a `class_name` and a `##` doc comment.
 3. **UI is built in code with `UiKit`**, and world visuals use `_draw()`. Panels implement `refresh() -> bool`
    (`false` makes Main deselect). Defer rebuilds (`call_deferred`) when a panel's own button triggers them.
+   - Every font size goes through `UiKit.size(n)` (design size + `TEXT_BOOST` 6), in the UI and on the map.
+     `UiKit.label/title/section/hint` already do it; `add_theme_font_size_override` and `draw_string` calls
+     must wrap their number. Check new text in screenshots: bigger text needs room.
    - Never `load()` a texture inside `_draw()` or a draw callback and keep it only in a local: draw calls
      hold no reference, so the texture is freed and renders as a flat white box. Keep it in a member or const.
    - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd`:** `FinancesButton`, `CloseFinances`,
    `AddRoute`, `CancelPick`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`, `<pickup|dropoff>_<stop>_<res>`,
-   `DialogButton`, and the toolbar buttons `Tool_<Name>` (from `Hud.tool_button_name`; they have no text).
+   `DialogButton`, the toolbar buttons `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the
+   speed buttons `Speed0`, `Speed1`, `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate `.import` files.
 6. **Maps are random** (`randomize()`, no seed). Tests must search for suitable sites (`U.find_trade_route`,
    `U.straight_land`, `U.find_ring`), never use fixed cells.
@@ -303,8 +315,5 @@ Give this to the test subagent word for word, with the run path and the suites t
 Fix these in IMPLEMENTATION.md during step 3 of a change that touches the related area.
 
 - `project.godot` has feature tag `"4.4"` but the engine is 4.7.2. It's harmless; leave it.
-- Undocumented helpers worth knowing:
-  - `Main.try_spend`, `give_refund` and `_refund_of`
-  - `WorldMap.is_tile_free`, a Callable injected by Main
-  - `WorldMap.clear_forest`, called by `TrackNetwork.add_tile`
-  - `BuildController.add_drag_cost` and `flush_drag_cost`, which batch the cost bubble while sweeping track
+- (The undocumented-helper items, `Main.try_spend`/`give_refund`/`_refund_of`, `WorldMap.is_tile_free`,
+  `WorldMap.clear_forest` and `BuildController.add_drag_cost`/`flush_drag_cost`, are now in IMPLEMENTATION.md.)

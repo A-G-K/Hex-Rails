@@ -71,6 +71,11 @@
 		]
 	},
 
+	"speed": {
+		"_notes": "Game speed multipliers on the speed bar (pause is always offered as 0). The game starts at the first.",
+		"steps": [1, 2, 4]
+	},
+
 	"finance_graph": {
 		"sample_seconds": 30
 	},

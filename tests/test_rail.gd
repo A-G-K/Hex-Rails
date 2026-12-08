@@ -1,5 +1,6 @@
 extends SceneTree
-## Rail features: auto-connect, ocean track, one-way signs, track & station bob,
+## Rail features: auto-connect, ocean track, one-way signs, track sag shader & station bob,
+## straight chord track on vertical/30° runs, train facing,
 ## cargo lists, supply+demand loading, stopovers, multi-stop routes, interchanges
 ## (profit from the original pickup), and trains slowing when they pass.
 ## Run: godot --headless --fixed-fps 60 --path . -s tests/test_rail.gd
@@ -21,6 +22,8 @@ func _initialize() -> void:
 	await _interchange_checks()
 	_drop_semantics_checks()
 	await _passing_checks()
+	await _chord_checks()
+	_facing_checks()
 	U.finish(self)
 
 
@@ -124,19 +127,30 @@ func _sign_checks() -> void:
 			visited.append(t.cell)
 		return t.state == Train.State.LOADING, 60 * 30)
 	U.check(t.state == Train.State.LOADING and ring[5] in visited, "train drove the long way round to respect the sign: %s" % str(visited.map(func(c): return ring.find(c))))
-	# Track bob: tiles dip as the train rolls over them.
+	# Track bob (shader): the rails sag under the train, not far from it, and spring back.
 	main.add_stop(t, main.place_station(ring[4]))
-	var bobbed := {}
+	var sag := [0.0, 0.0, 0]  # max sag under the loco, max sag 400 px away, max wakes
 	await U.run_until(self, func():
-		for c in ring:
-			if main.network.tile(c).is_bobbing():
-				bobbed[c] = true
-		return bobbed.size() >= 3, 60 * 30, 1.0)
-	U.check(bobbed.size() >= 3, "track tiles bob as a train passes (%d tiles seen bobbing)" % bobbed.size())
+		if t.state == Train.State.MOVING:
+			sag[0] = maxf(sag[0], main.network.track_bob_at(t.position))
+			sag[1] = maxf(sag[1], absf(main.network.track_bob_at(t.position + Vector2(400, 0))))
+			sag[2] = maxi(sag[2], main.network.wake_count())
+		return t.state == Train.State.LOADING and t.stop_index == 1, 60 * 30, 1.0)
+	U.check(sag[0] > 0.99, "rails sag fully under the locomotive (%.2f)" % sag[0])
+	U.check(sag[1] < 0.01, "rails far from the train stay at rest (%.2f)" % sag[1])
+	U.check(sag[2] > 0, "a passing train leaves spring-back wakes on the rails (%d)" % sag[2])
+	var pts: PackedVector2Array = t.car_points()
+	U.check(pts.size() == 1 + t._cars.filter(func(c): return c.visible).size(), "train reports its locomotive and each visible carriage to the track bob")
+	U.check(main.network.train_points.call().size() >= pts.size(), "Main feeds every train's cars to the track bob")
 	# Removing the spur re-points the sign at remaining track; bulldoze removes the sign.
 	while main.network.signs[r0] != to_spur:
 		main.place_sign(r0)
 	main.sell_train(t)
+	await U.run_until(self, func(): return main.network.wake_count() == 0, 120, 1.0)
+	var still := 0.0
+	for c in ring:
+		still = maxf(still, absf(main.network.track_bob_at(Hex.center(c))))
+	U.check(main.network.wake_count() == 0 and still < 0.001, "with no train the rails settle back to rest (%.3f)" % still)
 	main.bulldoze(spur)
 	U.check(main.network.signs.has(r0) and main.network.signs[r0] != to_spur, "sign re-points when its track is removed")
 	main.bulldoze(r0)
@@ -377,3 +391,108 @@ func _passing_checks() -> void:
 	U.check(met[0], "the two trains met")
 	U.check(max_near[0] <= cap + 1.0, "trains slow to <= %.0f when passing (max seen %.0f)" % [cap, max_near[0]])
 	U.check(max_far[0] > cap + 20.0, "trains run faster when apart (%.0f)" % max_far[0])
+
+
+## Straight chords: a 2-connection tile whose links are 120° apart is drawn as one straight
+## line between edge midpoints, and trains follow it.
+func _chord_checks() -> void:
+	# Geometry rules, from masks alone.
+	var bit := func(dirs: Array) -> int:
+		var m := 0
+		for d in dirs:
+			m |= 1 << d
+		return m
+	U.check(TrackTile.is_chord([2, 4]) and TrackTile.is_chord([0, 2]) and TrackTile.is_chord([1, 5]), "links 120° apart are chords")
+	U.check(not TrackTile.is_chord([0, 3]) and not TrackTile.is_chord([0, 1]) and not TrackTile.is_chord([0, 2, 4]) and not TrackTile.is_chord([3]),
+		"straights, sharp bends, junctions and dead ends are not")
+	U.check(TrackTile.anchor_offset(bit.call([0, 1])) == Vector2.ZERO and TrackTile.anchor_offset(bit.call([2, 4, 0])) == Vector2.ZERO,
+		"sharp bends and junctions pass through the centre")
+	var off: Vector2 = TrackTile.anchor_offset(bit.call([2, 4]))
+	U.check(off.is_equal_approx(Vector2(-30, 0)), "NW+SW chord passes left of centre, through the edge midpoints' line (%s)" % str(off))
+
+	# A vertical run: SE, SW, SE, ... lines its anchors up on one x, and a train keeps to it.
+	var v: Array = U.find_run(main, [5, 4], 8)
+	U.check(v.size() == 8, "found a free vertical run")
+	if v.size() != 8:
+		return
+	for c in v:
+		main.place_track(c)
+	var xs := []
+	for c in v.slice(1, v.size() - 1):
+		xs.append(main.network.anchor(c).x)
+	U.check(xs.all(func(x): return absf(x - xs[0]) < 0.01), "vertical run's rails form one straight line: x = %s" % str(xs))
+	var sa: Station = main.place_station(v[0])
+	var sb: Station = main.place_station(v[-1])
+	var t: Train = main.place_train(v[2])
+	main.controller.cancel_pick()
+	main.add_stop(t, sb)
+	main.add_stop(t, sa)
+	var drift := [0.0]
+	var reached := await U.run_until(self, func():
+		var i := v.find(t.cell)
+		var j := v.find(t.next_cell)
+		if i >= 1 and j >= 1 and i <= v.size() - 2 and j <= v.size() - 2:
+			drift[0] = maxf(drift[0], absf(t.position.x - xs[0]))
+		return t.state == Train.State.LOADING and t.cell == sb.cell, 60 * 30)
+	U.check(reached, "train on a vertical run reaches its stop")
+	U.check(drift[0] <= 1.0, "train runs straight down the vertical run (x drifts %.2f px)" % drift[0])
+	main.sell_train(t)
+
+	# A 30° run (E, NE, E, NE...) is one straight line too.
+	var d: Array = U.find_run(main, [0, 1], 9)
+	if d.size() == 9:
+		for c in d:
+			main.place_track(c)
+		var a: Vector2 = main.network.anchor(d[1])
+		var b: Vector2 = main.network.anchor(d[-2])
+		var n := (b - a).orthogonal().normalized()
+		var dev := 0.0
+		for c in d.slice(1, d.size() - 1):
+			dev = maxf(dev, absf((main.network.anchor(c) - a).dot(n)))
+		U.check(dev < 0.01, "30° run's rails form one straight line (off by %.3f px)" % dev)
+
+	# Carriages line up with NE / NW track (they used to stay mirrored the wrong way).
+	for dirs in [[1], [2]]:
+		var r: Array = U.find_run(main, dirs, 7)
+		if r.size() != 7:
+			continue
+		for c in r:
+			main.place_track(c)
+		var s0: Station = main.place_station(r[0])
+		var s1: Station = main.place_station(r[-1])
+		var tr: Train = main.place_train(r[1])
+		main.controller.cancel_pick()
+		main.add_stop(tr, s1)
+		main.add_stop(tr, s0)
+		var want: bool = dirs[0] == 2  # NW lies along the mirrored diagonal; NE along "/" -> as drawn
+		var bad := [0, 0]
+		await U.run_until(self, func():
+			if tr.state == Train.State.MOVING and r.find(tr.cell) >= 3 and r.find(tr.cell) <= 4:
+				bad[1] += 1
+				if tr._sprite.flip_h != want or tr._cars.any(func(c): return c.visible and c.flip_h != want):
+					bad[0] += 1
+			return tr.state == Train.State.LOADING and tr.cell == s1.cell, 60 * 30)
+		U.check(bad[1] > 0 and bad[0] == 0, "train and carriages line up with %s track (%d of %d frames wrong)" % ["NE" if dirs[0] == 1 else "NW", bad[0], bad[1]])
+		main.sell_train(tr)
+
+
+## Train.face picks the art by the diagonal the train moves along.
+func _facing_checks() -> void:
+	var spr := Sprite2D.new()
+	var cases := [
+		[Hex.center(Vector2i(5, 4)) - Hex.center(Vector2i(4, 4)), true, "E"],
+		[Hex.center(Vector2i(3, 4)) - Hex.center(Vector2i(4, 4)), false, "W"],
+		[Hex.center(Hex.neighbor(Vector2i(4, 4), 1)) - Hex.center(Vector2i(4, 4)), false, "NE"],
+		[Hex.center(Hex.neighbor(Vector2i(4, 4), 4)) - Hex.center(Vector2i(4, 4)), false, "SW"],
+		[Hex.center(Hex.neighbor(Vector2i(4, 4), 2)) - Hex.center(Vector2i(4, 4)), true, "NW"],
+		[Hex.center(Hex.neighbor(Vector2i(4, 4), 5)) - Hex.center(Vector2i(4, 4)), true, "SE"],
+	]
+	for c in cases:
+		spr.flip_h = not c[1]
+		Train.face(spr, c[0])
+		U.check(spr.flip_h == c[1] and not spr.flip_v, "heading %s: art %s" % [c[2], "mirrored" if c[1] else "as drawn"])
+	for prev in [true, false]:
+		spr.flip_h = prev
+		Train.face(spr, Vector2(0, -50))
+		U.check(spr.flip_h == prev, "straight up keeps the previous look (%s)" % str(prev))
+	spr.free()

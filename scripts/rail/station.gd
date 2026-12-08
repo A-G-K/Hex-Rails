@@ -19,7 +19,7 @@ const TEXTURE := "res://assets/objects/station.png"
 const SPRITE_SCALE := 0.92
 const SPRITE_OFFSET := Vector2(0, -36)
 const LABEL_Y := 30.0     # name label, under the sprite
-const CONTENTS_Y := 52.0  # stored-goods row, under the name
+const CONTENTS_Y := 60.0  # stored-goods row, under the name (name is UiKit.size(14) tall)
 
 
 func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
@@ -33,7 +33,7 @@ func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
 	_sprite.position = SPRITE_OFFSET
 	add_child(_sprite)
 	_label = Label.new()
-	_label.add_theme_font_size_override("font_size", 14)
+	_label.add_theme_font_size_override("font_size", UiKit.size(14))
 	_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_label.add_theme_constant_override("outline_size", 5)
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -81,13 +81,13 @@ func refresh_label() -> void:
 		_contents_row.add_child(GameData.make_icon(r, 20))
 		var n := Label.new()
 		n.text = str(by_res[r])
-		n.add_theme_font_size_override("font_size", 13)
+		n.add_theme_font_size_override("font_size", UiKit.size(13))
 		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_contents_row.add_child(n)
 	if order.size() > MAX_SHOWN:
 		var more := Label.new()
 		more.text = "+%d" % (order.size() - MAX_SHOWN)
-		more.add_theme_font_size_override("font_size", 13)
+		more.add_theme_font_size_override("font_size", UiKit.size(13))
 		_contents_row.add_child(more)
 	_contents.reset_size()
 	_contents.position = Vector2(-_contents.size.x * 0.5, CONTENTS_Y)

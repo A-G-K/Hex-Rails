@@ -97,6 +97,27 @@ static func straight_land(main, n: int, avoid_towns := true) -> Array:
 	return []
 
 
+## n free land tiles stepping through dirs in turn (e.g. [5, 4] = a vertical run down,
+## [0, 1] = a 30° slope), away from towns and with no track on or next to them.
+static func find_run(main, dirs: Array, n: int) -> Array:
+	for y in range(8, Hex.H - 8, 2):
+		for x in range(8, Hex.W - 8):
+			var run := [Vector2i(x, y)]
+			for i in n - 1:
+				run.append(Hex.neighbor(run[-1], dirs[i % dirs.size()]))
+			var ok := true
+			for c in run:
+				if not Hex.in_bounds(c) or not main.world.is_land(c) or main.network.has(c) or main.world.town_near(c) != null:
+					ok = false
+					break
+				for nb in Hex.neighbors(c):
+					if main.network.has(nb):
+						ok = false
+			if ok:
+				return run
+	return []
+
+
 ## Six free grass tiles around a centre, away from towns and track.
 static func find_ring(main) -> Array:
 	for y in range(8, Hex.H - 8):

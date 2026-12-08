@@ -499,6 +499,121 @@ func _initialize() -> void:
 	await click(mid, MOUSE_BUTTON_RIGHT)
 	U.check(main.controller.tool == BuildController.Tool.SELECT, "right-click puts the tool away")
 
+	# --- middle-mouse drag pans (by the mouse movement, in world units) and builds nothing
+	await use_tool(BT.TRACK)
+	var n_before: int = main.network.tile_count()
+	var cam1: Vector2 = main.camera.position
+	var zm: float = main.camera.zoom.x
+	var from := mid + Vector2(-100, 0)
+	var mev := InputEventMouseButton.new()
+	mev.position = from
+	mev.global_position = from
+	mev.button_index = MOUSE_BUTTON_MIDDLE
+	mev.pressed = true
+	mev.button_mask = MOUSE_BUTTON_MASK_MIDDLE
+	Input.parse_input_event(mev)
+	await frames(1)
+	for i in 4:
+		var mm := InputEventMouseMotion.new()
+		mm.position = from + Vector2(40, 25) * (i + 1)
+		mm.global_position = mm.position
+		mm.relative = Vector2(40, 25)
+		mm.button_mask = MOUSE_BUTTON_MASK_MIDDLE
+		Input.parse_input_event(mm)
+		await frames(1)
+	var up := mev.duplicate()
+	up.pressed = false
+	up.button_mask = 0
+	Input.parse_input_event(up)
+	await frames(1)
+	var moved: Vector2 = main.camera.position - cam1
+	U.check(moved.distance_to(-Vector2(160, 100) / zm) < 2.0, "middle-drag moves the map with the mouse (%s)" % str(moved))
+	U.check(main.network.tile_count() == n_before and not main.camera.middle_dragging, "middle-drag builds nothing and ends on release")
+	await no_tool()
+
+	# --- game speed bar (bottom-right): click and Space, one lit, Paused tag
+	var bar: SpeedBar = main.hud.speed_bar
+	var bar_rect: Rect2 = bar.get_global_rect()
+	var tb_rect: Rect2 = main.hud._toolbar.get_global_rect()
+	U.check(vp_rect.encloses(bar_rect) and not bar_rect.intersects(tb_rect), "speed bar is on screen and clear of the toolbar")
+	U.check(bar_rect.end.x > vp_rect.size.x - 40 and bar_rect.end.y > vp_rect.size.y - 40, "speed bar sits in the bottom-right corner")
+	for sp in [2.0, 4.0, 0.0, 1.0]:
+		U.check(await click_button(SpeedBar.button_name(sp)), "clicked %s" % SpeedBar.button_name(sp))
+		U.check(main.speed == sp and bar.lit_speeds() == [sp], "speed %s set by click, only its button lit (%s)" % [sp, str(bar.lit_speeds())])
+		if sp == 0.0:
+			U.check(bar.status_text() == "Paused", "Paused shown on the speed bar")
+			await shot("speed_paused")
+	await key(KEY_SPACE)
+	U.check(main.speed == 0.0 and bar.lit_speeds() == [0.0], "Space pauses")
+	await key(KEY_SPACE)
+	U.check(main.speed == 1.0 and bar.lit_speeds() == [1.0], "Space resumes at the previous speed")
+
+	# --- bigger text everywhere (+6 px) and panels still fit on screen
+	var small := []
+	var walk := func(n: Node, f: Callable) -> void:
+		if n is Label and n.is_visible_in_tree() and n.text != "" and n.get_theme_font_size("font_size") < 19:
+			small.append("%s=%d" % [n.text.left(20), n.get_theme_font_size("font_size")])
+		for ch in n.get_children():
+			f.call(ch, f)
+	walk.call(main.hud, walk)
+	U.check(small.is_empty(), "every HUD label is at least 19 px: %s" % str(small))
+	if not main.trains.is_empty():
+		main.select_train(main.trains[0])
+		await frames(3)
+		var info: Control = main.hud._info
+		U.check(main.hud.info_visible() and vp_rect.encloses(info.get_global_rect()) and not info.get_global_rect().intersects(bar_rect),
+			"train panel fits on screen, clear of the speed bar")
+		await shot("train_panel_big_text")
+		main.deselect()
+	main.toggle_finances()
+	await shot("finances_big_text")
+	main.toggle_finances()
+
+	# --- straight vertical track, its hologram, a train on it, and NE / NW facing
+	var vrun: Array = U.find_run(main, [5, 4], 7)
+	if vrun.size() == 7:
+		for c in vrun.slice(0, 6):
+			main.place_track(c)
+		var vs0: Station = main.place_station(vrun[0])
+		var vs1: Station = main.place_station(vrun[5])
+		await look_at_cells(vrun, 1.0)
+		await use_tool(BT.TRACK)
+		await mouse_move(to_screen(Hex.center(vrun[6])))
+		await frames(2)
+		U.check(ghost.visible and ghost.kind == BuildGhost.Kind.TRACK, "track hologram continues the vertical run")
+		await shot("vertical_track_ghost")
+		await no_tool()
+		var vt: Train = main.place_train(vrun[2])
+		main.controller.cancel_pick()
+		main.add_stop(vt, vs1)
+		main.add_stop(vt, vs0)
+		await U.run_until(self, func(): return vt.state == Train.State.MOVING and vt.speed > 20.0, 600)
+		await frames(10)
+		U.check(main.network.track_bob_at(vt.position) > 0.99, "rails sag under the train on screen")
+		main.camera.position = vt.position
+		main.camera.set_zoom_level(1.4)
+		main.camera.force_update_scroll()
+		await shot("vertical_train_sag")
+		main.sell_train(vt)
+	for dirs in [[1], [2]]:
+		var drun: Array = U.find_run(main, dirs, 6)
+		if drun.size() != 6:
+			continue
+		for c in drun:
+			main.place_track(c)
+		var d0: Station = main.place_station(drun[0])
+		var d1s: Station = main.place_station(drun[-1])
+		var dt: Train = main.place_train(drun[1])
+		main.controller.cancel_pick()
+		main.add_stop(dt, d1s)
+		main.add_stop(dt, d0)
+		await U.run_until(self, func(): return dt.state == Train.State.MOVING and drun.find(dt.cell) >= 3, 1200)
+		main.camera.position = dt.position
+		main.camera.set_zoom_level(1.4)
+		main.camera.force_update_scroll()
+		await shot("train_heading_%s" % ("NE" if dirs[0] == 1 else "NW"))
+		main.sell_train(dt)
+
 	# --- year end dialog and bankruptcy
 	main.economy.year_time = main.economy.year_seconds() - 0.001
 	await frames(3)

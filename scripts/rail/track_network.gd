@@ -1,24 +1,42 @@
 class_name TrackNetwork
 extends Node2D
 ## All track on the map: which tiles connect to which, one-way signs, and routing.
-## Owns a TrackTile node per tile (drawing + bob) and a TrackSign per sign.
+## Owns a TrackTile node per tile and a TrackSign per sign. The tiles sit in a CanvasGroup
+## with track_bob.gdshader, so the rails sag under trains and spring back behind them.
+
+const BOB_SHADER := preload("res://scripts/rail/track_bob.gdshader")
+const MAX_CARS := 64   # must match MAX_CARS in the shader
+const MAX_WAKES := 32  # must match MAX_WAKES in the shader
 
 var map: WorldMap
+## Set by the owner: returns a PackedVector2Array of world positions of every locomotive
+## and visible carriage (where the rails should sag).
+var train_points: Callable = func() -> PackedVector2Array: return PackedVector2Array()
 var masks := {}   # Vector2i -> bitmask of connected directions (Hex direction order)
 var signs := {}   # Vector2i -> the one direction trains may leave that tile by
 var version := 0  # bumps on every change; invalidates cached paths
 
 var _tiles := {}       # Vector2i -> TrackTile
 var _sign_nodes := {}  # Vector2i -> TrackSign
-var _tile_layer: Node2D
+var _tile_layer: CanvasGroup
 var _sign_layer: Node2D
+var _bob_mat: ShaderMaterial
+var _bob := {"depth": 6.0, "radius": 44.0, "wake_duration": 0.5, "wobbles": 2.5}  # shader defaults
+var _wakes: Array[Dictionary] = []  # {pos: world Vector2, age: float}
 var _path_cache := {}
 var _cache_version := -1
 
 
 func _ready() -> void:
-	_tile_layer = Node2D.new()
+	_tile_layer = CanvasGroup.new()
+	_bob_mat = ShaderMaterial.new()
+	_bob_mat.shader = BOB_SHADER
+	_tile_layer.material = _bob_mat
 	add_child(_tile_layer)
+	for key in _bob:
+		var v = RenderingServer.shader_get_parameter_default(BOB_SHADER.get_rid(), key)
+		if v != null:
+			_bob[key] = float(v)
 	_sign_layer = Node2D.new()
 	add_child(_sign_layer)
 
@@ -145,6 +163,17 @@ func cycle_sign(c: Vector2i) -> int:
 	return d
 
 
+## Where trains pass through tile c (its centre, or the middle of a straight chord;
+## see TrackTile.is_chord). Uses the tile's current connections.
+func anchor(c: Vector2i) -> Vector2:
+	return Hex.center(c) + TrackTile.anchor_offset(masks.get(c, 0))
+
+
+## Midpoint of the edge shared by neighbouring tiles a and b (where their rails meet).
+static func edge_mid(a: Vector2i, b: Vector2i) -> Vector2:
+	return (Hex.center(a) + Hex.center(b)) * 0.5
+
+
 ## The direction cycle_sign would set on c: the first track direction for a new sign,
 ## else the next one round. -1 when c has no connected track.
 func next_sign_dir(c: Vector2i) -> int:
@@ -201,9 +230,64 @@ func _repair_sign(c: Vector2i) -> void:
 
 # ---------------------------------------------------------------- effects
 
-func bump(c: Vector2i) -> void:
-	if _tiles.has(c):
-		_tiles[c].bob()
+## A spring-back pulse on the rails at a world position (left behind a passing train).
+func add_wake(world_pos: Vector2) -> void:
+	if _wakes.size() >= MAX_WAKES:
+		_wakes.pop_front()
+	_wakes.append({"pos": world_pos, "age": 0.0})
+
+
+func wake_count() -> int:
+	return _wakes.size()
+
+
+## How far the rails at world_pos are pushed down right now, as a fraction of the shader's
+## depth (0 = at rest, 1 = full sag, negative = springing up). Same maths as the shader,
+## in world pixels; for tests and gameplay checks.
+func track_bob_at(world_pos: Vector2) -> float:
+	var r: float = _bob["radius"]
+	var sag := 0.0
+	for p in train_points.call():
+		sag = maxf(sag, 1.0 - smoothstep(0.0, r, world_pos.distance_to(p)))
+	var wake := 0.0
+	for w in _wakes:
+		var k: float = w["age"] / _bob["wake_duration"]
+		if k >= 1.0:
+			continue
+		var falloff := 1.0 - smoothstep(0.0, r, world_pos.distance_to(w["pos"]))
+		wake += falloff * (1.0 - k) * (1.0 - k) * cos(k * PI * _bob["wobbles"])
+	return clampf(sag + wake, -1.0, 1.0)
+
+
+func _process(delta: float) -> void:
+	for w in _wakes:
+		w["age"] += delta
+	_wakes = _wakes.filter(func(w): return w["age"] < _bob["wake_duration"])
+	_update_bob()
+
+
+## Feed the shader this frame's car points and wakes, in viewport pixels.
+func _update_bob() -> void:
+	var xf := get_viewport().get_canvas_transform()
+	var cars: PackedVector2Array = train_points.call()
+	var n := mini(cars.size(), MAX_CARS)
+	var car_px := PackedVector2Array()
+	car_px.resize(MAX_CARS)
+	for i in n:
+		car_px[i] = xf * cars[i]
+	var wake_px := PackedVector2Array()
+	var wake_age := PackedFloat32Array()
+	wake_px.resize(MAX_WAKES)
+	wake_age.resize(MAX_WAKES)
+	for i in _wakes.size():
+		wake_px[i] = xf * (_wakes[i]["pos"] as Vector2)
+		wake_age[i] = _wakes[i]["age"]
+	_bob_mat.set_shader_parameter("car_pos", car_px)
+	_bob_mat.set_shader_parameter("car_count", n)
+	_bob_mat.set_shader_parameter("wake_pos", wake_px)
+	_bob_mat.set_shader_parameter("wake_age", wake_age)
+	_bob_mat.set_shader_parameter("wake_count", _wakes.size())
+	_bob_mat.set_shader_parameter("zoom", xf.get_scale().x)
 
 
 func _touch() -> void:
