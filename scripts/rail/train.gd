@@ -79,7 +79,7 @@ func _ready() -> void:
 	_trail.append(position)
 	for i in Config.integer("train.carriages"):
 		var car := Sprite2D.new()
-		car.texture = load(CAR_EMPTY)
+		set_art(car, CAR_EMPTY)
 		car.top_level = true
 		car.offset = Vector2(0, -12)
 		car.position = position
@@ -90,7 +90,7 @@ func _ready() -> void:
 	_body.z_index = 1
 	add_child(_body)
 	_sprite = Sprite2D.new()
-	_sprite.texture = load(SPRITES[(number - 1) % SPRITES.size()])
+	set_art(_sprite, SPRITES[(number - 1) % SPRITES.size()])
 	_sprite.scale = Vector2.ONE * SPRITE_SCALE
 	_sprite.offset = SPRITE_OFFSET
 	_body.add_child(_sprite)
@@ -372,7 +372,20 @@ func _arrive() -> void:
 
 # ---------------------------------------------------------------- animation
 
-## All train art is drawn from one isometric angle: the body lies along a "/" diagonal
+## Give a locomotive or carriage sprite its art (a path from SPRITES / CAR_*): the 3D model
+## frame for its current direction once TrainViews has baked it, else the 2D sprite.
+static func set_art(spr: Sprite2D, path: String) -> void:
+	spr.set_meta("art", path)
+	var dir: Vector2 = spr.get_meta("dir", Vector2(-1, 0))
+	if TrainViews.has_views(path):
+		spr.texture = TrainViews.frame(path, dir)
+	else:
+		spr.texture = load(path)
+
+
+## With TrainViews (a renderer and the 3D models): the frame nearest dir, front first.
+## Without (headless, or a model missing), the fallback below.
+## All 2D train art is drawn from one isometric angle: the body lies along a "/" diagonal
 ## with the front at the bottom-left (heading SW). Mirrored, it lies along "\" (heading SE).
 ## There is no art from behind, so pick by the diagonal the train moves along, which keeps
 ## the body lined up with the track:
@@ -384,6 +397,18 @@ func _arrive() -> void:
 ## ends, so for them this is exact.
 static func face(spr: Sprite2D, dir: Vector2) -> void:
 	if dir.length_squared() < 0.0001:
+		return
+	spr.set_meta("dir", dir)
+	var art: String = spr.get_meta("art", "")
+	if TrainViews.has_views(art):
+		# 3D model frames: one for every direction, front first (see TrainViews).
+		spr.texture = TrainViews.frame(art, dir)
+		spr.offset.x = TrainViews.OFFSET.x
+		if not spr.get_meta("viewed", false):
+			spr.offset.y = TrainViews.OFFSET.y
+		spr.set_meta("viewed", true)
+		spr.flip_h = false
+		spr.flip_v = false
 		return
 	var ax := absf(dir.x)
 	var ay := absf(dir.y)
@@ -413,7 +438,7 @@ func update_cars() -> void:
 	for i in _cars.size():
 		# Each car shows as loaded once the train carries its share of cargo.
 		var full := n > i * capacity / _cars.size()
-		_cars[i].texture = load(CAR_FULL[(number + i) % CAR_FULL.size()] if full else CAR_EMPTY)
+		set_art(_cars[i], CAR_FULL[(number + i) % CAR_FULL.size()] if full else CAR_EMPTY)
 
 
 func _animate(delta: float) -> void:
@@ -424,8 +449,11 @@ func _animate(delta: float) -> void:
 	_sprite.rotation = sin(_anim_t * 8.0) * 0.025 if moving else 0.0
 	face(_sprite, _heading)
 	_smoke.emitting = moving
-	# Chimney sits front-top of the art at (-14, -44); mirror it with the sprite.
-	_smoke.position = Vector2(14 if _sprite.flip_h else -14, -44)
+	if _sprite.get_meta("viewed", false):
+		_smoke.position = TrainViews.chimney_offset(_sprite.get_meta("dir")) * SPRITE_SCALE
+	else:
+		# Chimney sits front-top of the 2D art at (-14, -44); mirror it with the sprite.
+		_smoke.position = Vector2(14 if _sprite.flip_h else -14, -44)
 	# Carriages follow the locomotive's recent path.
 	if _trail.is_empty() or position.distance_to(_trail[0]) >= TRAIL_STEP:
 		_trail.insert(0, position)

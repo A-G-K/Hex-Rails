@@ -109,6 +109,13 @@ func _draw_shape() -> void:
 			var size := tex.get_size() * Station.SPRITE_SCALE
 			_shape.draw_texture_rect(tex, Rect2(at + Station.SPRITE_OFFSET - size * 0.5, size), false)
 		Kind.TRAIN:
+			var heading := TrackTile.dir_offset(dirs[0]) if not dirs.is_empty() else Vector2(-1, 0)
+			if TrainViews.has_views(Train.SPRITES[0]):
+				# 3D model frame facing along the track (see TrainViews).
+				var ft := TrainViews.frame(Train.SPRITES[0], heading)
+				var fs := ft.get_size() * Train.SPRITE_SCALE
+				_shape.draw_texture_rect(ft, Rect2(at + TrainViews.OFFSET * Train.SPRITE_SCALE - fs * 0.5, fs), false)
+				return
 			var tex := _train_tex
 			var size := tex.get_size() * Train.SPRITE_SCALE
 			# Face along the track like a real train (the art faces left; mirror to face right).

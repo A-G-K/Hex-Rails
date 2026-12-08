@@ -21,6 +21,7 @@ func _init(t: int, key: String) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	resized.connect(queue_redraw)
+	add_to_group(TrainViews.LISTENERS)  # redraw with the 3D train once it is baked
 	match t:
 		BuildController.Tool.STATION: _tex_main = load(Station.TEXTURE)
 		BuildController.Tool.TRAIN: _tex_main = load(Train.SPRITES[1])
@@ -41,7 +42,9 @@ func _draw() -> void:
 		BuildController.Tool.STATION:
 			_tex(_tex_main, c + Vector2(0, s * 0.04), s * 0.86)
 		BuildController.Tool.TRAIN:
-			_tex(_tex_main, c, s * 0.8)
+			# The 3D model heading down-left when baked (TrainViews), else the 2D sprite.
+			var ft := TrainViews.frame(Train.SPRITES[1], Vector2(-1, 0.6))
+			_tex(ft if ft else _tex_main, c + (Vector2(0, s * 0.08) if ft else Vector2.ZERO), s * 0.8)
 		BuildController.Tool.SIGN:
 			var r := s * 0.3
 			draw_circle(c, r, TrackSign.BG)

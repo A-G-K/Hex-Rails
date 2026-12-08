@@ -402,8 +402,10 @@ func _initialize() -> void:
 		main.camera.force_update_scroll()
 		await shot("train_heading_up_right")
 		Engine.time_scale = 1.0
-		U.check(t._sprite.flip_h and not t._sprite.flip_v and t._cars.all(func(c): return not c.flip_v),
-			"heading up-right the train faces right and is upright")
+		var fi := TrainViews.frame_index(t._heading)
+		U.check(t._sprite.texture == TrainViews.frame(t._sprite.get_meta("art"), t._heading) and fi > 12 and fi < 24
+			and not t._sprite.flip_h and not t._sprite.flip_v and t._cars.all(func(c): return not c.flip_v),
+			"heading up-right the train shows its front-first 3D frame (%d), upright" % fi)
 	else:
 		print("  (route has no up-right segment on this map)")
 	# A station's stored goods show on the map.
@@ -569,6 +571,27 @@ func _initialize() -> void:
 	await shot("finances_big_text")
 	main.toggle_finances()
 
+	# --- trains from the 3D models: baked at start-up, every frame drawn (none blank)
+	U.check(TrainViews.baked, "TrainViews baked the 3D train frames")
+	var blank := []
+	for sp in TrainViews.all_sprites():
+		var fr: Array = TrainViews._frames.get(sp, [])
+		if fr.size() != TrainViews.FRAMES:
+			blank.append(sp.get_file())
+			continue
+		var img: Image = fr[0].atlas.get_image()
+		for k in fr.size():
+			var reg: Rect2i = Rect2i(fr[k].region)
+			var opaque := 0
+			for y in range(reg.position.y, reg.end.y, 4):
+				for x in range(reg.position.x, reg.end.x, 4):
+					if img.get_pixel(x, y).a > 0.5:
+						opaque += 1
+			if opaque < 20:
+				blank.append("%s#%d" % [sp.get_file(), k])
+	U.check(blank.is_empty(), "every model has %d non-blank frames: %s" % [TrainViews.FRAMES, str(blank)])
+	U.check(await distinct_colors(Rect2i(tool_button(BT.TRAIN).get_global_rect())) > 8, "Train tool icon draws the 3D locomotive")
+
 	# --- straight vertical track, its hologram, a train on it, and NE / NW facing
 	var vrun: Array = U.find_run(main, [5, 4], 7)
 	if vrun.size() == 7:
@@ -590,6 +613,8 @@ func _initialize() -> void:
 		await U.run_until(self, func(): return vt.state == Train.State.MOVING and vt.speed > 20.0, 600)
 		await frames(10)
 		U.check(main.network.track_bob_at(vt.position) > 0.99, "rails sag under the train on screen")
+		U.check(vt._sprite.texture == TrainViews.frame(vt._sprite.get_meta("art"), vt._heading) and TrainViews.frame_index(vt._heading) in [6, 18],
+			"train on the vertical run uses the straight up/down frame (%d)" % TrainViews.frame_index(vt._heading))
 		main.camera.position = vt.position
 		main.camera.set_zoom_level(1.4)
 		main.camera.force_update_scroll()
@@ -608,6 +633,11 @@ func _initialize() -> void:
 		main.add_stop(dt, d1s)
 		main.add_stop(dt, d0)
 		await U.run_until(self, func(): return dt.state == Train.State.MOVING and drun.find(dt.cell) >= 3, 1200)
+		var art: String = dt._sprite.get_meta("art", "")
+		U.check(dt._sprite.texture == TrainViews.frame(art, dt._heading) and not dt._sprite.flip_h,
+			"train heading %s shows its 3D frame %d, front first" % ["NE" if dirs[0] == 1 else "NW", TrainViews.frame_index(dt._heading)])
+		U.check(dt._cars.all(func(c): return not c.visible or c.texture == TrainViews.frame(c.get_meta("art"), c.get_meta("dir"))),
+			"carriages show 3D frames too")
 		main.camera.position = dt.position
 		main.camera.set_zoom_level(1.4)
 		main.camera.force_update_scroll()

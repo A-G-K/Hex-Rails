@@ -476,8 +476,26 @@ func _chord_checks() -> void:
 		main.sell_train(tr)
 
 
-## Train.face picks the art by the diagonal the train moves along.
+## Train.face: 3D model frames by direction (TrainViews), else (headless) the 2D art by diagonal.
 func _facing_checks() -> void:
+	# TrainViews maths and files (the frames themselves are baked only with a renderer: test_input).
+	var missing := TrainViews.all_sprites().filter(func(p): return not ResourceLoader.exists(TrainViews.model_path(p)))
+	U.check(missing.is_empty(), "every train sprite has its 3D model: missing %s" % str(missing))
+	var want := {Vector2(1, 0): 0, Vector2(0, 1): 6, Vector2(-1, 0): 12, Vector2(0, -1): 18}
+	for d in 6:
+		var a := TrackTile.dir_offset(d).angle()
+		want[TrackTile.dir_offset(d)] = posmod(roundi(rad_to_deg(a) / 15.0), 24)
+	var wrong := []
+	for v in want:
+		if TrainViews.frame_index(v) != want[v]:
+			wrong.append([v, TrainViews.frame_index(v), want[v]])
+	U.check(wrong.is_empty(), "frames: one exact frame per hex direction and straight up/down: %s" % str(wrong))
+	U.check(TrainViews.frame_index(TrackTile.dir_offset(1)) == 20 and TrainViews.frame_index(TrackTile.dir_offset(2)) == 16,
+		"NE and NW have their own frames (front first going north)")
+	U.check(is_equal_approx(TrainViews.yaw_for(0.0), PI / 2) and is_zero_approx(TrainViews.yaw_for(PI / 2)),
+		"model yaw: east turns the front (+Z) to +X, south faces the camera")
+	U.check(not TrainViews.baked and not TrainViews.has_views(Train.SPRITES[0]) and TrainViews.frame(Train.SPRITES[0], Vector2.RIGHT) == null,
+		"headless: no frames, trains use the 2D fallback")
 	var spr := Sprite2D.new()
 	var cases := [
 		[Hex.center(Vector2i(5, 4)) - Hex.center(Vector2i(4, 4)), true, "E"],

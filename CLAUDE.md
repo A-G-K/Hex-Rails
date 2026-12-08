@@ -60,7 +60,7 @@ scripts/
   main.gd            composition root, game loop, ALL player actions
   core/              config, game_data, hex, sfx           (pure static helpers)
   world/             world_map, world_gen, town, town_label
-  rail/              track_network (+ track_bob.gdshader), track_tile, track_sign, station, train, cargo, logistics
+  rail/              track_network (+ track_bob.gdshader), track_tile, track_sign, station, train, train_views, cargo, logistics
   economy/           economy
   ui/                hud, ui_kit, tool_icon, speed_bar, train_panel, station_panel, finance_panel, finance_chart, year_dialog
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
@@ -98,6 +98,11 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
 - **Train path:** trains go anchor → shared edge midpoint → next anchor (`network.anchor(c)`, `TrackNetwork.edge_mid`),
   not centre to centre, because chord tiles (two links 120° apart) are drawn straight between edge midpoints.
   Stations, signs and the hover outline stay at `Hex.center`.
+- **Train pictures:** `TrainViews` bakes the 3D models in `assets/trains/models/` into 24 direction frames at
+  start-up (in memory). Set a train sprite's art with `Train.set_art` and turn it with `Train.face`; never set
+  its `texture` or `flip_h` directly. Headless there's no renderer, so tests there see the 2D fallback (mirror
+  rule); 3D frames are only checked in `test_input`. A new train or carriage sprite needs a `.glb` of the
+  same name in `assets/trains/models/`.
 - **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`, `ScreenBob`) run while paused.
 - **Signals:**
   - `Town.changed` → TownLabel
@@ -145,10 +150,15 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate `.import` files.
 6. **Maps are random** (`randomize()`, no seed). Tests must search for suitable sites (`U.find_trade_route`,
    `U.straight_land`, `U.find_ring`), never use fixed cells.
-7. **Never generate art, images or other media.** Only write text and code. Don't create, paint, synthesise or
-   download new image, sprite, icon, texture, audio or font files. Use the existing assets in `assets/`,
-   or draw with code (`_draw()`, shaders). If a feature needs art that doesn't exist, say so and ask the user.
-   (Test screenshots and contact sheets used for checking are not art.)
+7. **Never generate art, images or other media.** Only write text and code. Don't create, paint, synthesise,
+   edit or convert image, sprite, icon, texture, model, audio or font files. Use the existing assets in `assets/`,
+   or draw with code (`_draw()`, shaders). (Test screenshots and contact sheets used for checking are not art.)
+   - **Downloading existing assets is allowed, unmodified, but only after the user approves it.** For example,
+     a Kenney pack from kenney.nl. First tell the user what you want to download, from where and why, then wait
+     for an explicit yes. Telling them isn't enough. After approval, download into the scratchpad first, look at it, then copy only the files you need into `assets/` byte for byte (no
+     resizing, recolouring, re-exporting or renaming inside the files). Add the pack's licence to
+     `assets/licenses/` (rule 5), list the files in WORK.md, and run the import check.
+   - If a feature needs art that doesn't exist anywhere to download, say so and ask the user.
 
 ## Verify
 

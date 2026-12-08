@@ -34,6 +34,10 @@ func _ready() -> void:
 	randomize()
 	Config.ensure_loaded()
 	UiKit.apply_default_font_size()
+	# Bakes the trains' 3D views once (skipped headless); trains use 2D sprites until then.
+	var views := TrainViews.new()
+	views.name = "TrainViews"
+	add_child(views)
 	RenderingServer.set_default_clear_color(Color(0.16, 0.3, 0.52))
 	speed = float(Config.value("speed.steps")[0])
 	_speed_before_pause = speed

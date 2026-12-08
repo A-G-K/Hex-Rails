@@ -346,3 +346,60 @@ One round of six requests (item 0 was applying the last test run's fixes, commit
 - **Checked by hand (Xvfb probes, deleted after):** screenshots of the train panel, station panel, finances,
   year dialog and paused bar at the new size; vertical and 30° runs; the vertical hologram; NE carriages lined
   up. All test scripts pass `--check-only`. **The suites have not been run yet.**
+
+## 2026-12-08: CLAUDE.md rule 7: downloading existing assets is allowed
+
+- At the user's request, rule 7 now allows **downloading existing assets** (e.g. Kenney packs from kenney.nl),
+  **unmodified**, but **only after the user approves**. Claude first says what it wants to download, from where
+  and why, then waits for an explicit yes. (The user first said "as long as you tell me", then corrected it to
+  "and that I approve".) Files go to the scratchpad
+  first and are inspected. Only the needed files are copied into `assets/`, byte for byte, with the pack's
+  licence in `assets/licenses/`, a WORK.md list of the files, and an import check.
+- Generating, painting, synthesising, editing or converting media is still not allowed. "model" was added to the
+  list of file kinds, because the next change (3D Train Kit models) brings them in.
+- Files: `CLAUDE.md` (rule 7). No code or tests changed.
+
+## 2026-12-08: trains from the 3D models (face the right way going north)
+
+- **Problem:** the user reported the train doesn't face the right way going north. The 2D train sprites exist
+  from one angle (front bottom-left), so going NE/NW/N the front could only point backwards. The user chose option 1:
+  draw the trains from the Kenney Train Kit's 3D models.
+- **Download (approved by the user):**
+  - Source: Kenney Train Kit 1.1 (CC0) from https://kenney.nl/assets/train-kit, via the page's download link.
+  - It was downloaded to the scratchpad. The user had first allowed downloading with a heads-up, then corrected
+    that to approval; the zip was already downloaded, so approval was asked after the fact, and the user said
+    to proceed.
+  - Copied **unmodified** (checked with `cmp`) into `assets/trains/models/`: `train-locomotive-a/b/c.glb`,
+    `train-diesel-a.glb`, `train-carriage-flatbed.glb`, `train-carriage-box.glb`,
+    `train-carriage-container-red/blue/green.glb`, and `Textures/colormap.png` (the shared texture they reference).
+  - The kit's licence matches `assets/licenses/train-kit.txt` (same text).
+- **New `scripts/rail/train_views.gd` (`TrainViews`):**
+  - Main adds it first in `_ready`. On its first deferred call it renders each model once in a hidden
+    SubViewport: transparent background, orthographic camera, 35° pitch, 22 px per model unit, MSAA 4×, one
+    directional light plus white ambient 0.6.
+  - All 24 directions render in one 6×4 grid of 80×80 cells. With an orthographic camera every copy is seen
+    from the same angle. One render per model, 9 in total, during the first frames.
+  - The frames are kept as AtlasTextures in a static cache, which survives a restart. No files are written.
+  - Frame k faces screen angle k·15° (y down), so all six hex directions and the vertical/30° chord directions
+    are exact. `yaw_for(phi) = atan2(cos φ, sin φ / sin pitch)`, because the models' front is local +Z.
+  - Skipped when `DisplayServer` is headless or a model is missing; then `has_views` is false.
+- **Train:**
+  - `set_art(sprite, path)` replaces the direct `texture = load(...)` (the art path is kept as meta).
+  - `face()` shows the frame for the direction: no flips, offset (0, −12), the ground point on the position.
+    Without frames it keeps the 2D diagonal rule.
+  - Smoke comes out of the model's chimney (`chimney_offset`, chimney at 0.75 forward and 1.6 up).
+- **BuildGhost:** the train hologram uses the frame for the track direction.
+- **ToolIcon:** the Train icon uses the down-left frame once baked (it's in the `train_views_listeners` group,
+  so it redraws).
+- **Checked (Xvfb probe):**
+  - Baked in under 20 frames.
+  - The sheet shows east, camera-facing (south), west and back (north) frames in the right places.
+  - In game, trains run front-first going NE, NW, down a vertical run, E and SW, with carriages lined up and
+    smoke at the chimney.
+- **Tests:**
+  - `test_rail` `_facing_checks`: every sprite has its model, frame indices for the 6 directions and straight
+    up/down, NE = 20 and NW = 16, model yaw, and the headless fallback.
+  - `test_input`: TrainViews baked, all 9×24 frames non-blank, Train tool icon colourful, the vertical-run
+    train uses frame 6 or 18, NE/NW trains and carriages use their frames unflipped. The old "up-right is
+    mirrored" check now expects the front-first frame.
+- **Docs:** IMPLEMENTATION.md (Scripts table, flows, assets, tests), CLAUDE.md (layout, "Train pictures" note).
