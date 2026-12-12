@@ -83,6 +83,17 @@ simulates (town ticks, the economy and year clock, trains and their smoke) takes
 player can pan, build and edit routes while paused. This is separate from the year-end
 dialog, which pauses the whole tree, and from `Engine.time_scale`, which the tests use.
 
+**Per frame:** `Main._process` ticks towns, refreshes town labels every 0.5 s, advances the
+economy clock and ends the year, then updates the HUD and refreshes the info panel every
+0.25 s. Each `Train` re-plans with `network.find_path` at every tile, so track and sign edits
+apply at once. TrackNetwork sends the track bob shader every train's `car_points()` (via the
+`train_points` Callable Main injects) plus the spring-back wakes; the rails sag in the shader,
+with no per-tile bob.
+
+**Signals:** `Town.changed` → TownLabel; `Town.grew` → WorldMap (adds buildings where
+`is_tile_free`) and Main (toast, sound); `CameraRig.zoom_changed` → Main. Everything else is
+a direct call.
+
 **Padding:** the Hud's root uses `UiKit.theme()`, so every panel, dialog and tooltip gets
 8 px (`UiKit.PAD`) more room around button text and between items, and tooltips are
 padded more (`TOOLTIP_PAD` 10 px left/right, 8 px top/bottom). Gaps

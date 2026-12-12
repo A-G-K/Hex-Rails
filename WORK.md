@@ -1061,3 +1061,19 @@ Asked: don't change goods over time; make it a config set to false.
 - `scripts/world/town.gd` `tick()`: skips the demand-swap block when `town.demand_changes` is false. Stock/demand still accumulate; growth still adds demands; `_churn_timer` / `_churn_delay` kept.
 - Tests: test_game `_config_checks` has the key; new check that demand keys stay the same after 5 ticks of (max change time + 1) s; the existing churn check sets `Config.data["town"]["demand_changes"] = true` for itself and restores false.
 - The "shifting demand" challenge idea is dropped.
+
+## 2026-12-12: CLAUDE.md optimised (doc-only)
+Asked: make CLAUDE.md shorter and cheaper to load, without losing any rule.
+- `CLAUDE.md`: 370 lines / 3,882 words → 276 / 2,725. The Docs table is now bullets; the fork rules are stated once; "Parallel agents" and "Testing in snapshots" are merged into "Agents and snapshots"; "Architecture essentials" is now "Architecture traps"; the `ui/` file list is dropped from Layout; rule 4 also names `test_edge.gd` (it checks `TrainRow<n>`); the resolved "Known drift" bullet is removed. The stale "`UiKit.PAD`, 4 px" was dropped (the code uses 8).
+- New `tests/TEST_BRIEF.md`: the test subagent brief, moved word for word.
+- New `BUILDING.md`: the Windows export instructions, moved word for word.
+- `IMPLEMENTATION.md`: added the per-frame loop and signal list (moved from CLAUDE.md) after **Game speed**. The build order was already in its node tree.
+- Tests: none (docs only). The import check passes.
+
+## 2026-12-12: Tests optional; Paseo agents for parallel and test work (doc-only)
+Asked: change CLAUDE.md's forking to work with Paseo, and stop making tests compulsory.
+- `CLAUDE.md` process: step 4 (write tests) and step 6 (ask to run tests) are removed. The commit question is now step 4. A new "Tests are optional" rule says to write or run tests only when the user asks. The import check stays required. Recipes, the Verify section and the agents table no longer say tests are required.
+- New "Paseo agents" block: planning and small tasks stay as forks; parallel layer work and test/playtest runs that the user asks for are Paseo agents. Settings: `list_profiles` first, else `claude/opus`; `acceptEdits` for implementation, `auto` for tests; `notifyOnFinish`, no polling; follow-ups via `send_agent_prompt`; labels `layer:*`, `test` and `playtest`; no worktree while the working copy has uncommitted changes; fall back to forks without Paseo.
+- Testing in snapshots: each run gets a local Paseo workspace on `<run>/project`, archived after `REPORT.md` is saved.
+- `paseo.json` was not added: its format for one-shot scripts couldn't be confirmed (the only local example has `type: "service"` entries).
+- Size: 276 → 298 lines (the Paseo block). Tests: none (docs only); the import check passes.
