@@ -78,7 +78,7 @@ static func tip(text: String) -> String:
 	return "\n".join(out)
 
 
-## A big, coloured call-to-action button (Add route, Cargo, Cancel adding).
+## A big, coloured call-to-action button (Add stop, Cargo, Cancel).
 static func big_button(text: String, col: Color, on_press: Callable, height := BIG_BUTTON_H) -> Button:
 	var b := Button.new()
 	b.text = text

@@ -3,6 +3,11 @@ extends Node2D
 ## Map input: the active tool, clicking/sweeping to build, picking route stops for a
 ## train, and the hover overlay (highlight, cost or refund text, selected train's stops)
 ## with a hologram preview of the build (BuildGhost child).
+## Dragging Track or Bulldoze uses an invisible brush: a circle round the cursor that only takes a
+## cell when that cell's centre is inside it (see brush_radius / drag_target), so wobbling near a
+## cell edge doesn't flip between neighbours. The brush shrinks as the mouse moves faster, so a
+## quick stroke only takes the cells it really crosses and Hex.line fills the gaps (track only)
+## with a straight run. A plain click still takes the nearest cell.
 ## Right-click: puts a tool away; with no tool, closes an open panel, or else turns on
 ## Bulldoze. It never cancels stop picking (nor does Esc): only the Cancel buttons do.
 
@@ -19,11 +24,16 @@ var pick_train: Train      # train whose route stops are being picked, or null
 var picks_left := 0
 var picks_total := 0       # how many stops this pick asked for (PickBanner's "1 of 2")
 var _pick_first := 0       # index of the first stop added by this pick
+var _reopen_setup := false # this pick came from the setup dialog's Add stop: Cancel goes back to it
 
 var _drag_last := NO_CELL
 var _drag_cost := 0
 var _drag_cost_pos := Vector2.ZERO
 var ghost: BuildGhost
+## Smoothed mouse speed in screen px/s (real time; drives brush_radius).
+var mouse_speed := 0.0
+var _mouse_screen := Vector2.ZERO
+var _mouse_moved := 0.0   # screen px moved since the last _process
 
 
 func _ready() -> void:
@@ -47,23 +57,33 @@ func toggle_tool(t: int) -> void:
 	set_tool(Tool.SELECT if tool == t else t)
 
 
-## Next `count` station clicks become route stops for `train`.
-func begin_stop_pick(train: Train, count: int) -> void:
+## Next `count` station clicks become route stops for `train`. from_setup: started by the
+## setup dialog's Add stop, so cancelling reopens that dialog instead of ending setup.
+func begin_stop_pick(train: Train, count: int, from_setup := false) -> void:
 	pick_train = train
 	picks_left = count
 	picks_total = count
 	_pick_first = train.stops.size()
-	main.hud.close_cargo_setup()
+	_reopen_setup = from_setup
+	main.hud.close_cargo_setup(false)
+	main.begin_setup(train)
 	main.hud.refresh_info()
 	queue_redraw()
 
 
 func cancel_pick() -> void:
 	if pick_train:
+		var t := pick_train
 		pick_train = null
 		picks_left = 0
+		var back := _reopen_setup
+		_reopen_setup = false
 		main.hud.refresh_info()
 		queue_redraw()
+		if back and is_instance_valid(t):
+			main.hud.show_cargo_setup(t)  # Add stop from the setup dialog: go back to it
+		if main.hud.cargo_setup == null and main.setup_train == t:
+			main.end_setup()
 
 
 ## Money spent while sweeping track is shown as one bubble at the end.
@@ -78,8 +98,56 @@ func flush_drag_cost() -> void:
 	_drag_cost = 0
 
 
-func _process(_delta: float) -> void:
+## Brush radius in world units: brush_slow (still mouse) down to brush_fast (at
+## brush_speed_ref screen px/s and above), as a fraction of a cell's centre-to-edge distance.
+## World units scale with the cell, so the brush covers the same part of a hex at every
+## zoom; only the speed is measured on screen.
+func brush_radius() -> float:
+	var k := clampf(mouse_speed / Config.num("input.brush_speed_ref"), 0.0, 1.0)
+	return lerpf(Config.num("input.brush_slow"), Config.num("input.brush_fast"), k) * Hex.TILE_W * 0.5
+
+
+## The cell whose centre is nearest world_pos, if within radius; else NO_CELL (the cursor is
+## in the gap between centres, so nothing is taken).
+static func drag_target(world_pos: Vector2, radius: float) -> Vector2i:
+	var c0 := Hex.from_pixel(world_pos)
+	var best := NO_CELL
+	var best_d := radius
+	for c in [c0] + Hex.neighbors(c0):
+		if not Hex.in_bounds(c):
+			continue
+		var d := world_pos.distance_to(Hex.center(c))
+		if d <= best_d:
+			best = c
+			best_d = d
+	return best
+
+
+## Whether the active tool drags with the brush.
+func _brushes() -> bool:
+	return tool == Tool.TRACK or tool == Tool.BULLDOZE
+
+
+func _update_speed(delta: float) -> void:
+	var p := get_viewport().get_mouse_position()
+	_mouse_moved += p.distance_to(_mouse_screen)
+	_mouse_screen = p
+	if delta <= 0.0:
+		return
+	var inst := _mouse_moved / delta
+	_mouse_moved = 0.0
+	var tau := maxf(Config.num("input.brush_smoothing"), 0.001)
+	mouse_speed += (inst - mouse_speed) * (1.0 - exp(-delta / tau))
+
+
+func _process(delta: float) -> void:
+	_update_speed(delta)
 	var h := Hex.from_pixel(get_global_mouse_position())
+	if dragging and _brushes():
+		# While brushing, the highlight follows what the brush would take (or stays on the
+		# last cell taken while the cursor is between centres).
+		var t := drag_target(get_global_mouse_position(), brush_radius())
+		h = t if t != NO_CELL else _drag_last
 	if h != hover:
 		hover = h
 		queue_redraw()
@@ -87,9 +155,17 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 	var preview := tool != Tool.SELECT and not pick_train and Hex.in_bounds(hover)
 	var was_shown := ghost.visible
-	ghost.update_for(tool if preview else Tool.SELECT, hover, preview and _hover_valid())
+	ghost.update_for(tool if preview else Tool.SELECT, hover, preview and _hover_valid(), drag_from())
 	if ghost.visible != was_shown:
 		queue_redraw()
+
+
+## Tab cycles the game speed. Handled here, before the GUI, so it never moves keyboard focus
+## between HUD buttons (ui_focus_next) even when a button has focus.
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_TAB:
+		get_viewport().set_input_as_handled()
+		main.cycle_speed()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -104,7 +180,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			on_right_click()
 	elif event is InputEventMouseMotion and dragging:
-		_on_drag(Hex.from_pixel(get_global_mouse_position()))
+		_on_drag(drag_target(get_global_mouse_position(), brush_radius()))
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_1: toggle_tool(Tool.TRACK)
@@ -176,21 +252,26 @@ func _pick_station(c: Vector2i) -> void:
 		return
 	picks_left -= 1
 	if picks_left <= 0:
-		# Route stops chosen: walk the player through each new stop's cargo.
+		# Stops chosen: the setup dialog shows every stop of the route with its cargo.
 		var t := pick_train
 		pick_train = null
-		main.hud.show_cargo_setup(t, range(_pick_first, t.stops.size()))
+		_reopen_setup = false
+		main.hud.show_cargo_setup(t)
+		if main.hud.cargo_setup == null and main.setup_train == t:
+			main.end_setup()  # nothing to ask (pass-through stops)
 	main.hud.refresh_info()
 	queue_redraw()
 
 
+## A drag reached cell c (the brush target; NO_CELL between centres does nothing). Track
+## fills the gap from the last cell with a straight line; Bulldoze takes only c.
 func _on_drag(c: Vector2i) -> void:
-	if c == _drag_last or not Hex.in_bounds(c):
+	if c == NO_CELL or c == _drag_last or not Hex.in_bounds(c):
 		return
 	if tool == Tool.TRACK:
 		var line := Hex.line(_drag_last, c)
 		for i in range(1, line.size()):
-			if not main.place_track(line[i]):
+			if not main.place_track(line[i], line[i - 1]):
 				dragging = false
 				flush_drag_cost()
 				return
@@ -205,7 +286,7 @@ func _on_drag(c: Vector2i) -> void:
 func _hover_valid() -> bool:
 	match tool:
 		Tool.TRACK: return main.network.has(hover) or main.world.can_hold_track(hover)
-		Tool.STATION: return main.network.has(hover) and not main.stations.has(hover)
+		Tool.STATION: return not main.stations.has(hover) and (main.network.has(hover) or main.world.can_hold_track(hover))
 		Tool.TRAIN: return main.network.has(hover)
 		Tool.SIGN: return not main.network.connected_dirs(hover).is_empty()
 		Tool.BULLDOZE: return main.network.has(hover) or main.stations.has(hover)
@@ -242,7 +323,9 @@ func _draw() -> void:
 	var text := ""
 	match tool:
 		Tool.TRACK:
-			if valid and not main.network.has(hover):
+			if valid and _joins(hover):
+				text = "Connect track"
+			elif valid and not main.network.has(hover):
 				var cost: int = main.world.track_cost(hover)
 				match main.world.terrain_at(hover):
 					GameData.Terrain.FOREST: text = "Clear forest $%d" % cost
@@ -251,8 +334,8 @@ func _draw() -> void:
 					_: text = "$%d" % cost
 		Tool.STATION:
 			if valid:
+				text = station_cost_text(hover)
 				var town: Town = main.world.town_near(hover)
-				text = "$%d  %s" % [Config.integer("costs.station"), ("serves " + town.name) if town else "interchange / waypoint"]
 				if town:
 					for tc in town.tiles:
 						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.9)), Color(0.4, 0.9, 1.0), 3.0)
@@ -268,6 +351,28 @@ func _draw() -> void:
 		var pos := center + Vector2(-60, -52)
 		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), 6, Color.BLACK)
 		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), Color.WHITE)
+
+
+## The tile a track drag would link the hovered tile to (the last tile laid), or NO_CELL
+## when not dragging track.
+func drag_from() -> Vector2i:
+	return _drag_last if dragging and tool == Tool.TRACK else NO_CELL
+
+
+## Whether dragging onto existing track at c would join it to the drag's last tile (free).
+func _joins(c: Vector2i) -> bool:
+	var from := drag_from()
+	return main.network.has(c) and main.network.has(from) and Hex.dir_between(from, c) >= 0 \
+		and not main.network.has_edge(from, c)
+
+
+## Station hover cost: "$Y" on track, "Track $X + Station $Y = $Z" on a bare tile.
+func station_cost_text(c: Vector2i) -> String:
+	var st := Config.integer("costs.station")
+	if main.network.has(c):
+		return "$%d" % st
+	var tr: int = main.world.track_cost(c)
+	return "Track $%d + Station $%d = $%d" % [tr, st, tr + st]
 
 
 ## What bulldozing c would do, in the order Main.bulldoze removes things.

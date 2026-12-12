@@ -101,6 +101,13 @@ static func line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 	return out
 
 
+## Compass point (E, NE, N, NW, W, SW, S, SE) from cell a toward cell b, as seen on screen.
+static func compass(a: Vector2i, b: Vector2i) -> String:
+	var v := center(b) - center(a)
+	var i := posmod(int(round(atan2(-v.y, v.x) / (PI / 4.0))), 8)
+	return ["E", "NE", "N", "NW", "W", "SW", "S", "SE"][i]
+
+
 static func corners(c: Vector2, scale: float = 1.0) -> PackedVector2Array:
 	var hw := TILE_W * 0.5 * scale
 	var hh := TILE_H * 0.5 * scale

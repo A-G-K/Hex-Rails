@@ -1,9 +1,14 @@
 class_name TownLabel
 extends PanelContainer
 ## Floating panel over a town: name, level stars, and each resource it makes or
-## wants with a live number (units waiting / units wanted) next to the icon.
+## wants with a live number (units waiting / units wanted) next to the icon. Towns that
+## appeared at the last year end carry a gold "NEW" tag next to the name (set_new).
+
+const NEW_COLOR := Color(1.0, 0.82, 0.3)
 
 var town: Town
+## Shows the "NEW" tag; Main sets it for the towns added at the last year end.
+var is_new := false
 var _numbers := {}   # "make:<res>" / "want:<res>" -> Label
 var _box: VBoxContainer
 var _scale := 1.0
@@ -30,11 +35,29 @@ func rebuild() -> void:
 		_box.remove_child(ch)
 		ch.queue_free()
 	_numbers.clear()
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.alignment = BoxContainer.ALIGNMENT_CENTER
+	head.add_theme_constant_override("separation", UiKit.gap(4))
+	_box.add_child(head)
+	if is_new:
+		var tag := Label.new()
+		tag.name = "NewTag"
+		tag.text = "NEW"
+		tag.add_theme_font_size_override("font_size", UiKit.size(14))
+		tag.add_theme_color_override("font_color", Color(0.12, 0.09, 0.02))
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = NEW_COLOR
+		sb.set_corner_radius_all(5)
+		sb.content_margin_left = UiKit.gap(2)
+		sb.content_margin_right = UiKit.gap(2)
+		tag.add_theme_stylebox_override("normal", sb)
+		head.add_child(tag)
 	var title := Label.new()
 	title.text = town.name + ("  " + "★".repeat(town.level - 1) if town.level > 1 else "")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", UiKit.size(22))
-	_box.add_child(title)
+	head.add_child(title)
 	_box.add_child(_row("Makes", "make", town.production.keys(), Color(0.6, 1.0, 0.6)))
 	_box.add_child(_row("Wants", "want", town.demand.keys(), Color(1.0, 0.8, 0.45)))
 	refresh()
@@ -73,6 +96,16 @@ func refresh() -> void:
 		var l: Label = _numbers.get("want:%d" % r)
 		if l:
 			l.text = str(town.wanted(r))
+
+
+func set_new(v: bool) -> void:
+	if v != is_new:
+		is_new = v
+		rebuild()
+
+
+func has_new_tag() -> bool:
+	return is_new and find_child("NewTag", true, false) != null
 
 
 func set_zoom_scale(s: float) -> void:

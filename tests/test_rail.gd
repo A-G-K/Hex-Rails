@@ -17,10 +17,12 @@ func _initialize() -> void:
 	main.economy.money = 1000000
 	main.economy.year_time = -1.0e6  # keep the tax popup out of these tests
 	_track_checks()
+	_linking_checks()
 	await _sign_checks()
 	await _route_checks()
 	await _interchange_checks()
 	_drop_semantics_checks()
+	await _pass_exchange_checks()
 	await _passing_checks()
 	await _chord_checks()
 	_facing_checks()
@@ -29,10 +31,12 @@ func _initialize() -> void:
 
 func _track_checks() -> void:
 	var line: Array = U.straight_land(main, 3)
+	var prev := TrackNetwork.NO_CELL
 	for c in line:
-		var predicted: int = main.network.predict_mask(c)
-		main.place_track(c)
+		var predicted: int = main.network.predict_mask(c, prev)
+		main.place_track(c, prev)
 		U.check(main.network.masks[c] == predicted, "predict_mask (build preview) matches the links the tile got")
+		prev = c
 	U.check(main.network.predict_mask(line[1]) == main.network.masks[line[1]], "predict_mask of an existing tile is its mask")
 	# The sign preview direction is the one placing/flipping actually sets.
 	for i in 3:
@@ -43,7 +47,7 @@ func _track_checks() -> void:
 	U.check(not main.network.signs.has(line[1]) and main.network.has(line[1]), "bulldoze removed the test sign only")
 	U.check(main.network.next_sign_dir(Vector2i(-4, -4)) == -1, "no sign direction off track")
 	U.check(main.network.has_edge(line[0], line[1]) and main.network.has_edge(line[1], line[2]) \
-		and main.network.has_edge(line[1], line[0]), "clicked tiles auto-connect to neighbouring track both ways")
+		and main.network.has_edge(line[1], line[0]), "dragged tiles link to the previous tile both ways")
 	# Ocean track
 	var shore := Vector2i(-1, -1)
 	var sea := Vector2i(-1, -1)
@@ -59,7 +63,7 @@ func _track_checks() -> void:
 			break
 	main.place_track(shore)
 	var m: int = main.economy.money
-	U.check(main.place_track(sea), "track can be built on ocean")
+	U.check(main.place_track(sea, shore), "track can be built on ocean")
 	U.check(m - main.economy.money == Config.integer("costs.track") + Config.integer("costs.ocean_track"),
 		"ocean track costs extra (%s)" % GameData.format_money(m - main.economy.money))
 	U.check(main.network.tile(sea).base == TrackTile.Base.WATER and main.network.has_edge(shore, sea), "ocean tile is drawn as a pier and connects")
@@ -72,11 +76,71 @@ func _track_checks() -> void:
 	U.check(not main.place_track(mtn) and main.economy.money == m, "mountains still refuse track")
 
 
+## Track links only where the player drags: side-by-side lines stay apart until joined.
+func _linking_checks() -> void:
+	var rows: Array = U.parallel_rows(main, 4)
+	U.check(rows.size() == 2, "found room for two side-by-side lines")
+	if rows.size() != 2:
+		return
+	var a: Array = rows[0]
+	var b: Array = rows[1]
+	var net: TrackNetwork = main.network
+	U.check(net.predict_mask(a[0]) == 0, "predict_mask without from: a clicked tile gets no links")
+	main.place_track(a[0])
+	main.place_track(b[0])
+	U.check(net.has(a[0]) and net.has(b[0]) and net.masks[a[0]] == 0 and net.masks[b[0]] == 0,
+		"side-by-side clicked tiles don't link")
+	var want: int = net.predict_mask(a[1], a[0])
+	U.check(want == 1 << Hex.dir_between(a[1], a[0]), "predict_mask with from: only the link back to from")
+	main.place_track(a[1], a[0])
+	U.check(net.masks[a[1]] == want and net.has_edge(a[0], a[1]) and net.has_edge(a[1], a[0]),
+		"a tile laid from a neighbour links to it, both ways")
+	U.check(net.connected_dirs(a[1]).size() == 1, "...and to no other neighbouring track")
+	U.build_path(main, a)
+	U.build_path(main, b)
+	var touching := false
+	for p in a:
+		for q in b:
+			touching = touching or net.has_edge(p, q)
+	U.check(not touching, "two lines laid side by side don't link")
+	U.check(net.find_path(a[0], b[-1]).is_empty(), "no route between the side-by-side lines")
+	U.check(net.predict_mask(b[1], a[1]) == net.masks[b[1]] | (1 << Hex.dir_between(b[1], a[1])),
+		"predict_mask of existing track with from: its links plus the join")
+	var m: int = main.economy.money
+	U.check(main.place_track(b[1], a[1]) and net.has_edge(a[1], b[1]) and net.has_edge(b[1], a[1]),
+		"dragging from one line onto the other joins them")
+	U.check(main.economy.money == m, "joining existing track is free")
+	U.check(not net.find_path(a[0], b[-1]).is_empty(), "joined lines have a route")
+	U.check(not net.link(a[1], b[1]), "link refuses tiles already linked")
+	U.check(not net.link(a[0], a[-1]), "link refuses tiles that aren't neighbours")
+	var bare := Vector2i(-1, -1)
+	for n in Hex.neighbors(a[-1]):
+		if not net.has(n) and main.world.can_hold_track(n) and main.world.town_near(n) == null:
+			bare = n
+			break
+	if bare.x >= 0:
+		var st: Station = main.place_station(bare)
+		U.check(st != null and net.has(bare) and net.masks[bare] == 0, "a station on bare land lays an unlinked tile")
+
+
 func _sign_checks() -> void:
 	var ring: Array = U.find_ring(main)
 	U.check(ring.size() == 6, "found space for a loop")
-	for c in ring:
-		main.place_track(c)
+	# Rotate the ring so ring[0] has room for a dead-end spur: a buildable neighbour whose
+	# only neighbouring track (ring or earlier tests) will be ring[0].
+	var spur := Vector2i(-1, -1)
+	for k in ring.size():
+		for n in Hex.neighbors(ring[k]):
+			var lonely := Hex.neighbors(n).all(func(q): return q == ring[k] or (q not in ring and not main.network.has(q)))
+			if n not in ring and lonely and main.world.can_hold_track(n) and not main.network.has(n):
+				spur = n
+				break
+		if spur.x >= 0:
+			ring = ring.slice(k) + ring.slice(0, k)
+			break
+	U.check(spur.x >= 0, "found room for a dead-end spur")
+	U.build_path(main, ring)
+	main.place_track(ring[0], ring[-1])  # close the loop
 	var r0: Vector2i = ring[0]
 	# Two connections: clicking flips between them.
 	var m: int = main.economy.money
@@ -87,14 +151,17 @@ func _sign_checks() -> void:
 	var d2: int = main.network.signs[r0]
 	main.place_sign(r0)
 	U.check(d1 != d2 and main.network.signs[r0] == d1, "with 2 tracks, clicking flips between them")
+	var sign_node: TrackSign = main.network._sign_nodes[r0]
+	var has_sprite := false
+	for ch in sign_node.get_children():
+		if ch is Sprite2D:
+			has_sprite = true
+	U.check(not has_sprite, "the signal is drawn in code, with no arrow Sprite2D child")
+	var exit_v: Vector2 = Hex.center(Hex.neighbor(r0, main.network.signs[r0])) - Hex.center(r0)
+	U.check(is_equal_approx(sign_node.arrow_angle(), exit_v.angle()), "the signal's arrow points at the exit neighbour after a flip")
 	U.check(main.economy.money == m - Config.integer("costs.sign"), "flipping a sign is free")
 	# Add a spur so r0 has three directions: clicking cycles through all of them.
-	var spur := Vector2i(-1, -1)
-	for n in Hex.neighbors(r0):
-		if n not in ring and main.world.is_land(n) and Hex.distance(n, ring[3]) == 3:
-			spur = n
-			break
-	main.place_track(spur)
+	main.place_track(spur, r0)
 	var seen := {}
 	for i in 3:
 		main.place_sign(r0)
@@ -176,6 +243,10 @@ func _route_checks() -> void:
 	main.controller._pick_station(sa.cell)
 	main.controller._pick_station(sb.cell)
 	U.check(t.stops.size() == 2 and main.controller.pick_train == null, "two station clicks set A and B, then picking ends")
+	var setup: RouteCargoDialog = main.hud.cargo_setup
+	U.check(setup != null and setup.row_count() == 2 and setup.row(0) != null and setup.row(1) != null,
+		"after picking, one setup screen lists both stops")
+	main.hud.close_cargo_setup()
 	U.check(not main.add_stop(t, sb), "the same station can't be the next stop")
 	# Waypoint in the middle: insert as a stopover by rebuilding the list A, W, B.
 	main.remove_stop(t, 1)
@@ -187,15 +258,53 @@ func _route_checks() -> void:
 	# Nothing is set up automatically: new stops start with empty lists.
 	U.check(t.stop_resources(0, Train.PICKUP).is_empty() and t.stop_resources(2, Train.DROPOFF).is_empty() and t.picks_up_nothing(),
 		"new stops start with empty pick-up and drop-off lists")
-	U.check(t.stop_resources(1, Train.PICKUP).is_empty(), "a pass-through stop has no cargo lists")
+	U.check(t.stop_resources(1, Train.PICKUP).is_empty(), "a pass-through stop starts with empty lists too")
 	# The cargo list only offers goods that make sense (Train.pickup_options / dropoff_options).
 	U.check(a.production.keys().all(func(x): return x in t.pickup_options(0)) and r in t.cargo_options(0),
 		"stop A offers every good its town makes for pick up")
 	U.check(t.dropoff_options(2).is_empty(), "with nothing picked up anywhere, stop B offers nothing to drop off")
-	U.check(t.pickup_options(1).is_empty() and t.cargo_options(1).is_empty(), "a pass-through stop offers no cargo")
+	var w_goods := Train.station_goods(sw)
+	U.check(w_goods.keys().all(func(x): return sw.town == null or not sw.town.production.has(x) or x in t.pickup_options(1)),
+		"a pass-through stop offers cargo like a stop (its town's goods for pick up)")
+	var a_has := Train.station_goods(sa)
+	var rest_has := Train.station_goods(sb)  # the other stations on the route: B and the waypoint
+	rest_has.merge(Train.station_goods(sw))
+	var shared: Array = t.shared_goods(0)
+	U.check(r in shared and shared.all(func(x): return a_has.has(x) and rest_has.has(x)),
+		"stop A lists only goods A and another route station both make or want (%s)" % str(shared))
+	U.check(a_has.keys().all(func(x): return rest_has.has(x) == (x in shared)), "every shared good is listed, none other")
+	var w_shared: Array = t.shared_goods(1)
+	U.check(w_shared.all(func(x): return w_goods.has(x)), "a pass-through stop lists its shared goods like a stop (%s)" % str(w_shared))
+	# The setup screen's rows (RouteCargoDialog helpers): route-relevant pick-ups with how many
+	# wait there (0 too), drop-offs marked "wanted" where the town wants them.
+	var pg: Array = RouteCargoDialog.pickup_goods(t, 0)
+	U.check(r in pg and pg.all(func(x): return x in t.pickup_options(0) and rest_has.has(x)),
+		"setup row A: pick-ups are A's options that another stop makes, wants or stores (%s)" % str(pg))
+	a.stock[r] = 0.0
+	U.check(RouteCargoDialog.pickup_count(t, 0, r) == 0, "the pick-up count is 0 when nothing waits")
+	a.stock[r] = 7.0
+	U.check(RouteCargoDialog.pickup_count(t, 0, r) == 7, "the pick-up count is the town's stock (7)")
+	U.check(RouteCargoDialog.pickup_goods(t, 1).all(func(x): return x in t.pickup_options(1)),
+		"a pass-through row lists its pick-up options like a stop")
+	b.demand[r] = 5.0
+	U.check(r in RouteCargoDialog.dropoff_goods(t, 2) and RouteCargoDialog.is_wanted(t, 2, r),
+		"B lists %s to drop off (A makes it) and marks it wanted" % GameData.res_name(r))
+	b.demand[r] = 0.0
+	U.check(not RouteCargoDialog.is_wanted(t, 2, r), "no 'wanted' mark once B wants none")
+	var all_res: Array = range(GameData.res_count())
+	U.check(RouteCargoDialog.row_goods(t, 0, Train.PICKUP) == all_res and RouteCargoDialog.row_goods(t, 2, Train.DROPOFF) == all_res
+		if RouteCargoDialog.SHOW_ALL_GOODS else RouteCargoDialog.row_goods(t, 0, Train.PICKUP) == RouteCargoDialog.pickup_goods(t, 0),
+		"setup rows show every resource for now (SHOW_ALL_GOODS), in index order")
+	U.check(not RouteCargoDialog.SHOW_ALL_GOODS or (RouteCargoDialog.row_goods(t, 1, Train.PICKUP) == all_res and RouteCargoDialog.row_goods(t, 1, Train.DROPOFF) == all_res),
+		"a pass-through row shows every resource too (it exchanges cargo while rolling through)")
 	a.stock[r] = 60.0
 	b.demand[r] = 25.0
 	b.demand_cap[r] = 200.0
+	# Fill B's storage with another good, so the load checks below count only what B's town
+	# wants (free storage at a drop-off station also counts, checked further down).
+	var filler: int = (r + 1) % GameData.res_count()
+	Cargo.add(sb.storage, filler, sb.storage_space(), sb.cell)
+	U.check(sb.storage_space() == 0, "B's storage is full for the load checks")
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 60)
 	U.check(t.cargo_count() == 0, "with nothing chosen the train carries nothing, despite supply and demand")
 	# Pick up r at A but drop it nowhere: still nothing (no later stop takes it).
@@ -214,7 +323,11 @@ func _route_checks() -> void:
 	t.stop_index = 0
 	t.state = Train.State.MOVING
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 5)
-	U.check(t.cargo_count() == 0, "no load when the drop-off town doesn't want it")
+	U.check(t.cargo_count() == 0, "no load when the drop-off town doesn't want it and its storage is full")
+	# Free storage at the drop-off station counts as room to deliver into.
+	Cargo.take(sb.storage, filler, 30)
+	U.check(main.logistics.downstream_want(t, 0, r) == 30, "downstream want counts B's free storage (30, town wants 0)")
+	Cargo.add(sb.storage, filler, sb.storage_space(), sb.cell)
 	b.demand[r] = 20.0
 	a.stock[r] = 60.0
 	t.stop_index = 0
@@ -248,6 +361,7 @@ func _route_checks() -> void:
 	var expect := int(round(loaded * GameData.price(r) * GameData.distance_bonus(sa.cell, sb.cell)))
 	U.check(earned == expect, "sale pays price x distance bonus (%d, expected %d)" % [earned, expect])
 	U.check(sb.is_bobbing(), "station bobs when goods are dropped off")
+	Cargo.take(sb.storage, filler, Cargo.total(sb.storage, filler))
 	# Deleting stops
 	main.remove_stop(t, 1)
 	U.check(t.stops.size() == 2 and t.stops[1]["station"] == sb, "deleting a stop keeps the rest in order")
@@ -258,6 +372,7 @@ func _route_checks() -> void:
 	main.sell_train(t)
 	route["sa"] = sa
 	route["sb"] = sb
+	route["sw"] = sw
 	_route = route
 
 
@@ -289,7 +404,7 @@ func _interchange_checks() -> void:
 					break
 			if nxt.x < 0:
 				break
-			main.place_track(nxt)
+			main.place_track(nxt, c)
 			c = nxt
 			if main.world.town_near(c) == null:
 				depot_cell = c
@@ -359,14 +474,24 @@ func _drop_semantics_checks() -> void:
 	main.controller.cancel_pick()
 	main.add_stop(t, sb)
 	main.add_stop(t, sa)
-	# Drop-off at a town: sell what it wants, keep the rest aboard (nothing stored there).
+	# Drop-off at a town: sell what it wants, store the rest at the station (up to the cap).
 	main.toggle_stop_resource(t, 0, Train.DROPOFF, r)
 	b.demand[r] = 10.0
 	b.demand_rate[r] = 0.0
 	t.cargo = [{"res": r, "n": 25, "origin": sa.cell}]
 	var stored_before := Cargo.total(sb.storage, r)
 	main.logistics.handle_stop(t, 0)
-	U.check(Cargo.total(t.cargo, r) == 15 and Cargo.total(sb.storage, r) == stored_before, "drop-off at a town sells 10 and keeps the unsold 15 aboard")
+	U.check(Cargo.total(t.cargo, r) == 0 and Cargo.total(sb.storage, r) == stored_before + 15, "drop-off at a town sells 10 and stores the unsold 15 at the station")
+	# Storage full: the rest stays aboard.
+	var filler: int = (r + 1) % GameData.res_count()
+	Cargo.add(sb.storage, filler, sb.storage_space() - 5, sb.cell)
+	b.demand[r] = 0.0
+	t.cargo = [{"res": r, "n": 12, "origin": sa.cell}]
+	main.logistics.handle_stop(t, 0)
+	U.check(sb.storage_space() == 0 and Cargo.total(t.cargo, r) == 7, "storage fills only up to its cap; the other 7 stay aboard")
+	Cargo.take(sb.storage, filler, Cargo.total(sb.storage, filler))
+	Cargo.take(sb.storage, r, Cargo.total(sb.storage, r))
+	t.cargo = [{"res": r, "n": 15, "origin": sa.cell}]
 	# Not on this stop's drop-off list (only on the other stop's): kept, even though the town wants it.
 	main.toggle_stop_resource(t, 0, Train.DROPOFF, r)
 	main.toggle_stop_resource(t, 1, Train.DROPOFF, r)
@@ -376,11 +501,60 @@ func _drop_semantics_checks() -> void:
 	main.sell_train(t)
 
 
+## A PASS stop exchanges cargo instantly as the train rolls through: it drops off what
+## its list says (sold if the town wants it, else stored) without braking or waiting.
+func _pass_exchange_checks() -> void:
+	var sa: Station = _route["sa"]
+	var sb: Station = _route["sb"]
+	var sw: Station = _route["sw"]
+	var r: int = _route["res"]
+	var a: Town = _route["from"]
+	for lot in sw.storage.duplicate():
+		Cargo.take(sw.storage, lot["res"], lot["n"])
+	if sw.town:
+		sw.town.demand[r] = 0.0
+		sw.town.demand_rate[r] = 0.0
+	var t: Train = main.place_train(_route["path"][1])
+	main.controller.cancel_pick()
+	main.hud.close_cargo_setup()
+	main.add_stop(t, sa)
+	main.add_stop(t, sw)
+	main.add_stop(t, sb)
+	while t.stops[0]["mode"] != Train.StopMode.STOP:
+		main.cycle_stop_mode(t, 0)
+	while t.stops[1]["mode"] != Train.StopMode.PASS:
+		main.cycle_stop_mode(t, 1)
+	while t.stops[2]["mode"] != Train.StopMode.STOP:
+		main.cycle_stop_mode(t, 2)
+	main.toggle_stop_resource(t, 0, Train.PICKUP, r)
+	main.toggle_stop_resource(t, 1, Train.DROPOFF, r)
+	U.check(t.stop_resources(1, Train.DROPOFF) == [r], "a pass-through stop keeps its drop-off list")
+	U.check(main.logistics.downstream_want(t, 0, r) > 0, "a pass-through drop-off counts as somewhere to deliver")
+	a.stock[r] = 60.0
+	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 60)
+	var loaded := Cargo.total(t.cargo, r)
+	U.check(loaded > 0, "the train loads %d %s for the pass-through stop" % [loaded, GameData.res_name(r)])
+	var stopped_at_w := [false]
+	var min_speed := [INF]
+	await U.run_until(self, func():
+		if t.cell == sw.cell and t.state == Train.State.LOADING:
+			stopped_at_w[0] = true
+		if t.position.distance_to(sw.position) < 20.0:
+			min_speed[0] = minf(min_speed[0], t.speed)
+		return t.stop_index == 2, 60 * 60)
+	U.check(not stopped_at_w[0] and min_speed[0] > 20.0, "it rolls through the pass-through stop without stopping (min speed %.0f)" % min_speed[0])
+	U.check(Cargo.total(t.cargo, r) == 0 and Cargo.total(sw.storage, r) == loaded,
+		"...and drops all %d into the station's storage on the way (%d stored)" % [loaded, Cargo.total(sw.storage, r)])
+	U.check(sw.storage.all(func(l): return l["origin"] == sa.cell), "stored goods keep their pickup point")
+	main.sell_train(t)
+	for lot in sw.storage.duplicate():
+		Cargo.take(sw.storage, lot["res"], lot["n"])
+
+
 func _passing_checks() -> void:
 	var line: Array = U.straight_land(main, 12)
 	U.check(line.size() == 12, "found a straight line for the passing test")
-	for c in line:
-		main.place_track(c)
+	U.build_path(main, line)
 	var s0: Station = main.place_station(line[0])
 	var s1: Station = main.place_station(line[-1])
 	var x: Train = main.place_train(line[1])
@@ -431,8 +605,7 @@ func _chord_checks() -> void:
 	U.check(v.size() == 8, "found a free vertical run")
 	if v.size() != 8:
 		return
-	for c in v:
-		main.place_track(c)
+	U.build_path(main, v)
 	var xs := []
 	for c in v.slice(1, v.size() - 1):
 		xs.append(main.network.anchor(c).x)
@@ -461,8 +634,7 @@ func _chord_checks() -> void:
 	# A 30° run (E, NE, E, NE...) is one straight line too.
 	var d: Array = U.find_run(main, [0, 1], 9)
 	if d.size() == 9:
-		for c in d:
-			main.place_track(c)
+		U.build_path(main, d)
 		var a: Vector2 = main.network.anchor(d[1])
 		var b: Vector2 = main.network.anchor(d[-2])
 		var n := (b - a).orthogonal().normalized()
@@ -476,8 +648,7 @@ func _chord_checks() -> void:
 		var r: Array = U.find_run(main, dirs, 7)
 		if r.size() != 7:
 			continue
-		for c in r:
-			main.place_track(c)
+		U.build_path(main, r)
 		var s0: Station = main.place_station(r[0])
 		var s1: Station = main.place_station(r[-1])
 		var tr: Train = main.place_train(r[1])

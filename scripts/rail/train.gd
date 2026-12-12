@@ -1,9 +1,11 @@
 class_name Train
 extends Node2D
-## A train running a looped list of route stops. Each stop either STOPs (and moves
-## cargo) or PASSes through (waypoint). A stopping stop has two resource lists:
+## A train running a looped list of route stops. Each stop either STOPs (brakes, moves
+## cargo, waits) or PASSes through (moves the same cargo instantly as it rolls through,
+## without braking or waiting). Every stop has two resource lists:
 ##   pickup  - what to load here (only if a later stop will take it)
-##   dropoff - what to unload here (sold to the town if it wants it, else stored)
+##   dropoff - what to unload here (sold to the town as far as it wants it; the rest is
+##             stored at the station up to its cap)
 ## The player fills both lists by hand in the train panel; new stops start empty, so a
 ## train carries nothing until told what to pick up.
 ## Cargo handling happens in Logistics; this script moves and animates the train.
@@ -192,10 +194,7 @@ func cycle_stop_mode(i: int) -> void:
 
 ## Resources a stop picks up / drops off right now (kind is PICKUP or DROPOFF).
 func stop_resources(i: int, kind: String) -> Array:
-	var stop: Dictionary = stops[i]
-	if stop["mode"] == StopMode.PASS:
-		return []
-	return stop[kind].keys()
+	return stops[i][kind].keys()
 
 
 ## True when no stop picks anything up (the train will run empty).
@@ -217,12 +216,10 @@ func toggle_stop_resource(i: int, kind: String, r: int) -> void:
 
 ## Goods stop i can load: its town's products, goods stored at its station, goods any
 ## other stop (of any train) drops off at that station, plus whatever is already on
-## its pick-up list. Sorted by resource index. Empty for a pass-through stop.
+## its pick-up list. Sorted by resource index. Pass-through stops have the same options.
 func pickup_options(i: int) -> Array:
 	var stop: Dictionary = stops[i]
 	var out := {}
-	if stop["mode"] == StopMode.PASS:
-		return []
 	var st: Station = stop["station"]
 	if st.town:
 		for r in st.town.production:
@@ -245,8 +242,6 @@ func pickup_options(i: int) -> Array:
 func dropoff_options(i: int) -> Array:
 	var stop: Dictionary = stops[i]
 	var out := {}
-	if stop["mode"] == StopMode.PASS:
-		return []
 	for j in stops.size():
 		if j != i:
 			for r in stop_resources(j, PICKUP):
@@ -255,6 +250,41 @@ func dropoff_options(i: int) -> Array:
 		out[lot["res"]] = true
 	for r in stop[DROPOFF]:
 		out[r] = true
+	return _sorted_keys(out)
+
+
+## Goods a station "has": what its town makes or wants, and what is stored there.
+static func station_goods(st: Station) -> Dictionary:
+	var out := {}
+	if st.town:
+		for r in st.town.production:
+			out[r] = true
+		for r in st.town.demand:
+			out[r] = true
+	for lot in st.storage:
+		out[lot["res"]] = true
+	return out
+
+
+## The goods the cargo lists show for stop i: those this station has (made, wanted or
+## stored) that another station on the route also has, plus anything already ticked
+## here or on board, so it can be unticked. Pass-through stops are treated the same.
+func shared_goods(i: int) -> Array:
+	var here: Station = stops[i]["station"]
+	var mine := station_goods(here)
+	var others := {}
+	for j in stops.size():
+		if stops[j]["station"] != here:
+			others.merge(station_goods(stops[j]["station"]))
+	var out := {}
+	for r in mine:
+		if others.has(r):
+			out[r] = true
+	for kind in [PICKUP, DROPOFF]:
+		for r in stops[i][kind]:
+			out[r] = true
+	for lot in cargo:
+		out[lot["res"]] = true
 	return _sorted_keys(out)
 
 
@@ -404,6 +434,9 @@ func _pick_next() -> bool:
 		var st: Station = stop["station"]
 		if cell == st.cell:
 			if stop["mode"] == StopMode.PASS and guard < stops.size():
+				# Rolling through: move cargo instantly, no braking, no wait.
+				world.logistics.handle_stop(self, stop_index)
+				update_cars()
 				_advance_stop()
 				continue
 			_arrive()

@@ -10,10 +10,26 @@ static func check(cond: bool, msg: String) -> void:
 	print(("ok: " if cond else "FAIL: ") + msg)
 
 
-static func start_game(tree: SceneTree):
+## Starts a game. The real game begins with towns.start_count towns and adds more each
+## year; most suites need a full map to find routes, so by default this adds towns up to
+## map.town_count straight away. Pass extra_towns = 0 for the real start.
+## Starts a game. The year clock is started at once (as if a train had been placed) unless
+## clock_waits is true, which keeps the real start's wait for the first train.
+static func start_game(tree: SceneTree, extra_towns := -1, clock_waits := false):
 	var main = load("res://scenes/main.tscn").instantiate()
 	tree.root.add_child(main)
 	tree.current_scene = main
+	# Main's _ready (which creates economy and world) is deferred when a node is added from
+	# SceneTree._initialize, so the setup waits for it; callers await process_frame anyway.
+	var setup := func():
+		if not clock_waits:
+			main.economy.clock_started = true
+		var n: int = extra_towns if extra_towns >= 0 else Config.integer("map.town_count") - main.world.towns.size()
+		main.spawn_towns(n)
+	if main.is_node_ready():
+		setup.call()
+	else:
+		main.ready.connect(setup, CONNECT_ONE_SHOT)
 	return main
 
 
@@ -74,9 +90,32 @@ static func find_trade_route(main, max_d := 14, min_len := 5) -> Dictionary:
 	return best
 
 
+## Lay track along path as a drag would: each tile linked to the one before it.
 static func build_path(main, path: Array) -> void:
+	var prev := TrackNetwork.NO_CELL
 	for c in path:
-		main.place_track(c)
+		main.place_track(c, prev)
+		prev = c
+
+
+## Two horizontal rows of n free buildable tiles, the second directly below the first (so
+## every tile touches the other row), away from towns, with no track on or next to them.
+static func parallel_rows(main, n: int) -> Array:
+	for y in range(8, Hex.H - 9):
+		for x in range(8, Hex.W - n - 8):
+			var a := Hex.line(Vector2i(x, y), Vector2i(x + n - 1, y))
+			var b := Hex.line(Vector2i(x, y + 1), Vector2i(x + n - 1, y + 1))
+			var ok := true
+			for c in a + b:
+				ok = ok and main.world.is_land(c) and main.world.can_hold_track(c) \
+					and main.world.town_near(c) == null and not main.stations.has(c)
+				for q in Hex.neighbors(c) + [c]:
+					ok = ok and not main.network.has(q)
+				if not ok:
+					break
+			if ok:
+				return [a, b]
+	return []
 
 
 ## A straight row of n free land tiles away from towns and track.

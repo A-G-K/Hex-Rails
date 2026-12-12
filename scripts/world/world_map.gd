@@ -27,6 +27,7 @@ var elevation := PackedFloat32Array()
 var rivers := {}      # Vector2i -> bitmask of river flow directions
 var towns: Array[Town] = []
 var town_at := {}     # Vector2i -> Town
+var used_names := {}  # town name -> true, so towns added later get new names
 var layer: TileMapLayer
 ## Set by the owner: returns false for tiles that hold track or a station (towns won't grow there).
 var is_tile_free: Callable = func(_c: Vector2i) -> bool: return true
@@ -125,6 +126,18 @@ func town_near(c: Vector2i) -> Town:
 			if d <= radius and d < best_d:
 				best = t
 				best_d = d
+	return best
+
+
+## The town whose centre is closest to c (ignoring `except`), or null.
+func nearest_town(c: Vector2i, except: Town = null) -> Town:
+	var best: Town = null
+	var best_d := 1 << 30
+	for t in towns:
+		var d := Hex.distance(c, t.center)
+		if t != except and d < best_d:
+			best = t
+			best_d = d
 	return best
 
 

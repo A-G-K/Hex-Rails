@@ -97,8 +97,10 @@ func _add_interchange() -> void:
 	while walk != sa.cell:
 		spur.push_front(walk)
 		walk = prev[walk]
+	var from: Vector2i = sa.cell
 	for tile in spur:
-		main.place_track(tile)
+		main.place_track(tile, from)
+		from = tile
 	_depot = main.place_station(c)
 	U.check(_depot != null and _depot.town == null, "depot built away from towns")
 	var r: int = a.production.keys()[0]
@@ -158,7 +160,7 @@ func _add_ocean_track() -> void:
 	for c in main.network.masks.keys():
 		for n in Hex.neighbors(c):
 			if main.world.terrain_at(n) == GameData.Terrain.WATER and not main.network.has(n):
-				U.check(main.place_track(n), "ocean track added next to the network")
+				U.check(main.place_track(n, c), "ocean track added next to the network")
 				return
 
 

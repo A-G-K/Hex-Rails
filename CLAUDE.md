@@ -26,13 +26,19 @@ Follow these steps for every change request, in this order.
      and new tests
 
    Read `IMPLEMENTATION.md`, `WORK.md` and the affected code first, so the plan is accurate.
+   **Draft the plan in a forked subagent** (`Agent`, `subagent_type: "fork"`, background) that reads the docs
+   and code and returns the plan. The main agent stays free to talk with the user; if another request
+   arrives meanwhile, it starts a separate planning fork for it. The main agent checks each draft before
+   presenting it.
    **Skip the plan only** when the request says so in words like "do this right now" or "do this without
    plan". In that case, go straight to step 2 without waiting for confirmation.
 2. **Execute only after explicit approval.** Start once the user replies with words like "proceed",
    "go ahead", "continue" or "yes". Anything else, such as questions, comments or a changed request,
    means revise the plan and ask for confirmation again.
-   - Split the task across subagents when it divides cleanly, for example by layer (see "Parallel agents").
-     Give each one the approved plan, its own files, and the "Rules" section. For different features that don't overlap with each other for example, they can be divided into subagents. Don't split small tasks.
+   - **Always do the work in forked subagents** (`Agent`, `subagent_type: "fork"`, which run in the
+     background): one fork for a small task, or one per layer or feature when it splits (see "Parallel agents").
+     Give each one the approved plan, its own files, and the "Rules" section. The shared-file ownership and
+     non-overlap rules in "Parallel agents" still apply.
    - Implement in the right place (see "Rules"). Finish with the import check
      (`godot --headless --path . --quit`) so parse errors are caught. This is a parse check, not a test run.
 3. **Update the docs.** Update `IMPLEMENTATION.md` (Scripts table, node tree, flows, config description,
@@ -62,12 +68,14 @@ scripts/
   world/             world_map, world_gen, town, town_label
   rail/              track_network (+ track_bob.gdshader), track_tile, track_sign, station, train, train_views, cargo, logistics
   economy/           economy
-  ui/                hud, ui_kit, tool_icon, speed_bar, train_panel, cargo_list, pick_banner, route_cargo_dialog, tool_cursor, station_panel, finance_panel, finance_chart, year_dialog
+  ui/                hud, ui_kit, tool_icon, speed_bar, train_panel, cargo_list, pick_banner, route_cargo_dialog, cargo_icon_toggle, train_list, tool_cursor, station_panel, finance_panel, finance_chart, year_dialog, new_towns_dialog
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
   fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
 tests/               SceneTree tests + test_util.gd helpers + bot.gd scripted player + snapshot.sh
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
+builds/              exported games, e.g. builds/windows/HexRails.exe (git-ignored, .gdignore'd)
+export_presets.cfg   export presets ("Windows Desktop")
 ```
 
 It's a git repo: commit only when the user agrees (step 5 of the process). `.godot/` is the import cache; never edit it.
@@ -81,7 +89,7 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
   stays still. `Economy`, `Logistics` and `Town` are `RefCounted`.
 - **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `place_train`,
   `place_sign`, `bulldoze`, `add_stop`, `remove_stop`, `cycle_stop_mode`, `toggle_stop_resource`,
-  `sell_train`, selection, `toggle_finances`, `continue_after_year`, `restart`). Input, panels, the bot and
+  `sell_train`, `focus_train`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns`, `cycle_speed`, `restart`). Input, panels, the bot and
   the tests all call them. Never put game rules in UI or input code.
 - **Untyped back-references to Main** (`Train.world`, `BuildController.main`, `Hud.main`, `TrainPanel.main`,
   `StationPanel.main`) are not checked at parse time. Renaming a Main member fails only at runtime,
@@ -103,7 +111,7 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
   its `texture` or `flip_h` directly. Headless there's no renderer, so tests there see the 2D fallback (mirror
   rule); 3D frames are only checked in `test_input`. A new train or carriage sprite needs a `.glb` of the
   same name in `assets/trains/models/`.
-- **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`, `ScreenBob`) run while paused.
+- **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`, `NewTownsDialog`, `ScreenBob`) run while paused.
 - **Signals:**
   - `Town.changed` → TownLabel
   - `Town.grew` → WorldMap (adds buildings where `is_tile_free`) and Main (toast, sound)
@@ -117,7 +125,7 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
   - A cargo lot is `{res, n, origin}`, always handled through `Cargo.*`. `origin` drives the distance bonus
     across interchanges.
   - A train stop is `{station, mode STOP|PASS, pickup:{res:true}, dropoff:{res:true}}`. Read it via
-    `train.stop_resources(i, Train.PICKUP|DROPOFF)`.
+    `train.stop_resources(i, Train.PICKUP|DROPOFF)` (PASS stops' lists are active too).
   - Track mutations must go through `TrackNetwork._touch()`, which invalidates the path cache.
   - Money only moves through `Economy.spend/refund/earn/pay_year_end`, which keeps stats and the graph
     consistent. `test_all` checks this every frame.
@@ -148,8 +156,8 @@ The per-script responsibilities are in IMPLEMENTATION.md's Scripts table.
      hold no reference, so the texture is freed and renders as a flat white box. Keep it in a member or const.
    - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd`:** `FinancesButton`, `CloseFinances`,
-   `AddRoute`, `CancelPick`, `CancelPickBanner`, `SetupNext`, `SetupBack`, `SetupSkip`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`, `<pickup|dropoff>_<stop>_<res>`,
-   `DialogButton`, the toolbar buttons `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the
+   `AddStop`, `OpenSetup` (temporary), `TrainList`, `TrainListToggle`, `TrainRow<n>`, `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`, `<pickup|dropoff>_<stop>_<res>`,
+   `DialogButton`, `NewTownsOK`, `ControlsHelp`, the toolbar buttons `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the
    speed buttons `Speed0`, `Speed1`, `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate `.import` files.
 6. **Maps are random** (`randomize()`, no seed). Tests must search for suitable sites (`U.find_trade_route`,
@@ -199,7 +207,8 @@ by default; see "Container setup" in the global CLAUDE.md, and `mkdir -p` the `S
 
 **Writing tests:**
 - Use `extends SceneTree`, `const U := preload("res://tests/test_util.gd")`, then `main = U.start_game(self)`
-  and `await process_frame`.
+  and `await process_frame` (always, before touching `main`: Main's `_ready` runs only once the main loop starts). `start_game` starts the year clock (pass `clock_waits = true` as its third argument to keep the real wait-for-first-train start) and fills the map up to `map.town_count` towns (the real game starts with 3
+  and adds more each year); use `U.start_game(self, 0)` to test the real start.
 - Check with `U.check(cond, "msg")` and end with `U.finish(self)`.
 - Set `main.economy.money = 1000000` and `main.economy.year_time = -1.0e6` to keep the year dialog away.
 - Advance time with `await U.run_until(self, func(): return cond, max_frames)`.
@@ -231,7 +240,7 @@ by default; see "Container setup" in the global CLAUDE.md, and `mkdir -p` the `S
   - a `test_input` step
 - **New info panel:** a `VBoxContainer` in `ui/` built with `UiKit`, with `refresh() -> bool`, shown via
   `hud.show_info(...)`. Check its top-right placement in screenshots.
-- **Cargo rules:** they live entirely in `Logistics.handle_stop`, in the order drop off → stash unwanted → pick up.
+- **Cargo rules:** they live entirely in `Logistics.handle_stop`, in the order drop off → stash unwanted → pick up. Unsold drop-offs go into the station's storage (up to the cap) at every station. STOP stops run it on arrival and wait; PASS stops run it instantly as the train passes, without stopping.
   Behaviour is pinned by `test_rail` (`_drop_semantics_checks`, `_interchange_checks`) and `test_edge`.
 
 ## Parallel agents
@@ -248,7 +257,18 @@ Each of these shared files gets **one owner at a time**: `main.gd`, `config.json
 `test_input.gd`, `IMPLEMENTATION.md`, `WORK.md`. Use `isolation: "worktree"` or strictly non-overlapping file
 sets, because uncommitted work in shared files can't be recovered.
 
+- **Shared files don't block parallel work.** If two tasks need the same shared file (e.g. `test_input.gd`),
+  they can still run at the same time: the fork that owns the file edits it; the other fork edits only its
+  own files and returns its changes to the shared file as a ready-to-paste snippet, which the main agent
+  applies after the owner finishes. A small follow-up request that touches a file a running fork owns is
+  sent to that fork (`SendMessage`) instead of starting a second one. Worktrees aren't a fallback while the
+  working copy has uncommitted changes, since a worktree starts from the last commit and would miss them.
+
+- Every task is forked (steps 1 and 2). The main agent coordinates and reviews; it doesn't edit game code
+  itself.
 - Subagents only work on an already-approved plan (step 2). They don't ask the user for confirmation.
+- Check a fork's result (read the diff, re-run the import check) before reporting it; don't relay its
+  message blindly.
 - The main agent does step 3 (docs) itself after the subagents finish, so the doc edits don't collide.
 - The main agent also does steps 5 and 6: it asks about modifications and a commit, then about tests.
 
@@ -323,6 +343,23 @@ Give this to the test subagent word for word, with the run path and the suites t
 >    - the exact commands used
 >
 >    End with the patch path.
+
+## Building
+
+Export the Windows game (one self-contained .exe, the game data embedded):
+
+```bash
+godot --headless --path . --export-release "Windows Desktop" builds/windows/HexRails.exe
+```
+
+- Needs the Godot 4.7.2 export templates in `~/.local/share/godot/export_templates/4.7.2.stable/`
+  (from the official `Godot_v4.7.2-stable_export_templates.tpz` on the Godot GitHub releases page; only
+  `version.txt` and `windows_*_x86_64*.exe` are needed). They're outside `/workspace`, so they're lost when
+  the container is rebuilt; ask before downloading them again (about 1.3 GB).
+- The preset includes `*.json` (for `data/config.json`) and excludes `tests/*`.
+- From Linux the .exe keeps Godot's default icon and version info (`application/modify_resources=false`;
+  changing them needs rcedit on Windows).
+- Quick check without Windows: `godot --headless --main-pack builds/windows/HexRails.exe --quit-after 300`.
 
 ## Known drift (as of 2026-12-08)
 

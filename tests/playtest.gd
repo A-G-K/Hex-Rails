@@ -17,6 +17,8 @@ func _initialize() -> void:
 	await process_frame
 	var bot = Bot.new()
 	bot.setup(main)
+	if style == "idle":
+		main.economy.clock_started = true  # idle never places a train, so the clock would wait forever
 	Engine.time_scale = TIME_SCALE
 	var think := 0.0
 	var first_income := -1.0

@@ -1,36 +1,21 @@
 class_name SpeedBar
-extends PanelContainer
-## Bottom-right game speed control: pause plus one button per config speed.steps
-## (1×, 2×, 4×). Buttons are named "Speed<n>" (Speed0 = pause). A click asks Main to
-## set_speed(); show_speed() then lights exactly the active button from Main.speed.
+extends HBoxContainer
+## Game speed buttons inside the Hud's bottom strip: pause plus one button per config
+## speed.steps (1×, 2×, 4×). Buttons are named "Speed<n>" (Speed0 = pause). A click asks
+## Main to set_speed(); show_speed() then lights exactly the active button from Main.speed
+## (the pause button lights orange). No text label: the tooltips say what each does.
 
 const BUTTON_SIZE := Vector2(64, 64)
 const PAUSED_COLOR := Color(1.0, 0.7, 0.35)
 
 var main
 var _buttons := {}  # float speed -> Button
-var _status: Label
+var _speed := 1.0
 
 
 func _init(m) -> void:
 	main = m
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.1, 0.14, 0.88)
-	sb.set_corner_radius_all(10)
-	sb.set_content_margin_all(UiKit.gap(10))
-	sb.border_color = Color(1, 1, 1, 0.12)
-	sb.set_border_width_all(1)
-	add_theme_stylebox_override("panel", sb)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", UiKit.gap(6))
-	add_child(vb)
-	_status = UiKit.label("", 16, UiKit.TEXT_2)
-	_status.name = "SpeedStatus"
-	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(_status)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", UiKit.gap(6))
-	vb.add_child(hb)
+	add_theme_constant_override("separation", UiKit.gap(2))
 	var steps: Array = [0.0]
 	for st in Config.value("speed.steps"):
 		steps.append(float(st))
@@ -40,17 +25,17 @@ func _init(m) -> void:
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = BUTTON_SIZE
-		b.tooltip_text = "Pause [Space]" if s == 0.0 else "Speed %d×" % int(s)
+		b.tooltip_text = UiKit.tip("Pause [Space]" if s == 0.0 else "Speed %d× [Tab: next speed]" % int(s))
 		var on := StyleBoxFlat.new()
-		on.bg_color = Color(0.2, 0.45, 0.75, 0.9)
+		on.bg_color = Color(0.55, 0.35, 0.12, 0.9) if s == 0.0 else Color(0.2, 0.45, 0.75, 0.9)
 		on.set_corner_radius_all(8)
-		on.border_color = Color(0.55, 0.85, 1.0)
+		on.border_color = PAUSED_COLOR if s == 0.0 else Color(0.55, 0.85, 1.0)
 		on.set_border_width_all(2)
 		b.add_theme_stylebox_override("pressed", on)
 		b.add_theme_stylebox_override("hover_pressed", on)
 		b.add_child(SpeedIcon.new(s, steps.find(s)))
 		b.pressed.connect(func(): main.set_speed(s))
-		hb.add_child(b)
+		add_child(b)
 		_buttons[s] = b
 
 
@@ -58,16 +43,11 @@ static func button_name(s: float) -> String:
 	return "Speed%d" % int(s)
 
 
-## Light the button for speed s (and only it) and update the status line.
+## Light the button for speed s (and only it).
 func show_speed(s: float) -> void:
+	_speed = s
 	for k in _buttons:
 		_buttons[k].set_pressed_no_signal(k == s)
-	if s == 0.0:
-		_status.text = "Paused"
-		_status.add_theme_color_override("font_color", PAUSED_COLOR)
-	else:
-		_status.text = "Speed %d×" % int(s)
-		_status.add_theme_color_override("font_color", UiKit.TEXT_2)
 
 
 ## Speeds whose buttons are shown pressed (tests: exactly one).
@@ -79,8 +59,9 @@ func lit_speeds() -> Array[float]:
 	return out
 
 
+## "Paused" or "Speed 2×" (no label shows it; for tests and tooltips).
 func status_text() -> String:
-	return _status.text
+	return "Paused" if _speed == 0.0 else "Speed %d×" % int(_speed)
 
 
 ## A speed button's picture, drawn in code: two bars for pause, else 1, 2 or 3

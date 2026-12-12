@@ -6,7 +6,7 @@ extends Control
 
 const PUFF := "res://assets/fx/puff.png"
 const KEY_COLOR := Color(1.0, 0.9, 0.45)
-const KEY_FONT := 17
+const KEY_FONT := 13  # small enough for the 64 px buttons
 
 var tool := 0
 var key_text := ""
@@ -25,7 +25,7 @@ func _init(t: int, key: String) -> void:
 	match t:
 		BuildController.Tool.STATION: _tex_main = load(Station.TEXTURE)
 		BuildController.Tool.TRAIN: _tex_main = load(Train.SPRITES[1])
-		BuildController.Tool.SIGN: _tex_main = load(TrackSign.TEXTURE)
+		BuildController.Tool.SIGN: _tex_main = TrackSign.ARROW
 		BuildController.Tool.BULLDOZE: _tex_main = load(PUFF)
 
 
@@ -46,10 +46,9 @@ func _draw() -> void:
 			var ft := TrainViews.frame(Train.SPRITES[1], Vector2(-1, 0.6))
 			_tex(ft if ft else _tex_main, c + (Vector2(0, s * 0.08) if ft else Vector2.ZERO), s * 0.8)
 		BuildController.Tool.SIGN:
-			var r := s * 0.3
-			draw_circle(c, r, TrackSign.BG)
-			draw_arc(c, r, 0, TAU, 24, TrackSign.RING, 2.0)
-			_tex(_tex_main, c, r * 1.5, TrackSign.RING)
+			# The railway signal, foot at the bottom, its arrow pointing east as an example.
+			var k := s * 0.8 / TrackSign.HEIGHT
+			TrackSign.draw_signal(self, c + Vector2(0, TrackSign.HEIGHT * k * 0.5), Vector2.RIGHT, k)
 		BuildController.Tool.BULLDOZE:
 			_tex(_tex_main, c, s * 0.66, Color(0.85, 0.78, 0.68))
 			var a := s * 0.2
@@ -58,7 +57,7 @@ func _draw() -> void:
 				draw_line(line[0], line[1], Color(1.0, 0.3, 0.28), 4.0)
 	if key_text != "":
 		var font := ThemeDB.fallback_font
-		var pos := Vector2(7, 6 + UiKit.size(KEY_FONT))
+		var pos := Vector2(5, 2 + UiKit.size(KEY_FONT))
 		draw_string_outline(font, pos, key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(KEY_FONT), 5, Color.BLACK)
 		draw_string(font, pos, key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(KEY_FONT), KEY_COLOR)
 

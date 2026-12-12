@@ -1,29 +1,38 @@
 class_name Hud
 extends CanvasLayer
 ## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
-## icon toolbar with help text (bottom), info panel host (right), toasts and dialogs,
+## one flat bottom strip (tool buttons, a "?" controls-help button and the speed buttons; every
+## explanation lives in tooltips), info panel host (right), toasts and dialogs,
 ## the stop-picking banner (PickBanner), the cargo setup dialog after picking stops
 ## (RouteCargoDialog, left) and the bulldoze frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
-## Panels themselves live in TrainPanel, StationPanel, FinancePanel and YearDialog.
+## Panels themselves live in TrainPanel, StationPanel, FinancePanel, YearDialog and NewTownsDialog.
 
 var main  # Main node
 
 var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
+var new_towns_dialog: NewTownsDialog  # after the year report, when towns appeared
 var info_content: Control  # the TrainPanel / StationPanel currently shown
 var pick_banner: PickBanner
 var cargo_setup: RouteCargoDialog  # open cargo setup dialog, or null
+var train_list: TrainList  # bottom-left list of every train (above the bottom strip)
+const SETUP_MAX_WIDTH := 1500.0   # the train setup dialog's widest size
 var tool_cursor: ToolCursor
 
 var _money_label: Label
-var _year_label: Label
-var _tax_label: Label
-var _rise_label: Label
+var _year_label: Label  # "Year 3" (small, always shown at the top of the year panel)
+var _tax_label: Label   # "Tax due in 1:42" (big, coloured by urgency)
+var _earn_label: Label        # "Earn ~$2,400" (white; "Earn estimating…" early; hidden while the clock waits)
+var _tax_amount_label: Label  # "Tax $1,800": the whole year-end charge (tax + upkeep), always red
+var _profit_label: Label      # "▲ +$600" green / "▼ -$300" red: this year's projected earnings minus the tax
+var _estimate_seps: Array[Label] = []  # the "·" before Tax and before the verdict
 var _year_bar: ProgressBar
+var _year_fill: StyleBoxFlat
+var _hourglass: TextureRect
+var _year_panel: PanelContainer
 var _tool_buttons := {}  # BuildController.Tool -> Button (no button for SELECT)
-var _hint_label: Label
 var _toast: Label
 var _toast_tween: Tween
 var _info: PanelContainer
@@ -33,12 +42,23 @@ var speed_bar: SpeedBar
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
 const TOOL_NAMES := ["Select", "Track", "Station", "Train", "Sign", "Bulldoze"]
-const TOOL_BUTTON_SIZE := Vector2(88, 88)
-const HINT_FONT := 18
-const HINT_WIDTH := 800.0
+const TOOL_BUTTON_SIZE := Vector2(64, 64)
+const HELP_BUTTON_SIZE := Vector2(48, 64)
+const MONEY_FONT := 24  # design size of the money in the bottom strip
 const TOAST_WIDTH := 640.0
-const TOAST_TOP := 170.0  # just under the year panel
-const SETUP_TOP := 130.0  # the cargo setup dialog's top, under the money panel
+const YEAR_BAR_COLOR := Color(1.0, 0.85, 0.2)  # the year's time bar (top centre)
+const WAIT_COLOR := Color(0.8, 0.85, 0.95)       # "Year starts when your first train runs" (clock waiting)
+const WAIT_BAR_COLOR := Color(0.5, 0.52, 0.58)   # the year bar while the clock waits
+const WAIT_TEXT := "Year starts when your first train runs"
+const TAX_OK_COLOR := Color(1, 1, 1)               # countdown with time to spare
+const TAX_WARN_COLOR := Color(1.0, 0.85, 0.2)      # last ui.tax_warn_seconds
+const TAX_DANGER_COLOR := Color(1.0, 0.45, 0.4)    # can't pay the tax, or the last ui.tax_alarm_seconds
+const MONEY_OK_COLOR := Color(0.55, 1.0, 0.55)    # money covers the tax; the ▲ verdict
+const TAX_AMOUNT_COLOR := Color(1.0, 0.45, 0.4)    # "Tax $1,800" in the estimate line (always red)
+const EARN_COLOR := Color(1, 1, 1)
+const ESTIMATE_SEP_COLOR := Color(0.6, 0.65, 0.75)
+const TAX_FONT := 26
+const LINE_FONT := 18  # the estimate line and the waiting note
 
 
 ## Node name of a toolbar button, e.g. "Tool_Track" (tests click buttons by name).
@@ -59,22 +79,45 @@ static func toolbar_tools() -> Array[int]:
 	return out
 
 
+## What a tool does, for its button's tooltip (SELECT: what a click does with no tool,
+## shown first in the "?" tooltip). Costs come from the config.
 func tool_hint(t: int) -> String:
 	match t:
 		BuildController.Tool.SELECT:
-			return "Click a train to edit its route and cargo, or a town/station to see its trade. Pick a tool below to build."
+			return "Click a train, town or station to see it; pick a tool to build."
 		BuildController.Tool.TRACK:
-			return "Track: click tiles - track joins nearby track by itself. $%d/tile · forest +$%d · river bridge +$%d · ocean +$%d." % [
+			return "Drag to lay track; drag onto other track to join it. $%d/tile · forest +$%d · river bridge +$%d · ocean +$%d." % [
 				Config.integer("costs.track"), Config.integer("costs.forest_clear"),
 				Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
 		BuildController.Tool.STATION:
-			return "Station ($%d): place on track. Near a town it trades; anywhere else it is an interchange or waypoint." % Config.integer("costs.station")
+			return "$%d. Place on track, or on open land to lay the track too. Near a town it trades; elsewhere it is an interchange or waypoint." % Config.integer("costs.station")
 		BuildController.Tool.TRAIN:
-			return "Train ($%d): place on track, then click stations for stops A and B." % Config.integer("costs.train")
+			return "$%d. Place on track, then click stations for stops A and B." % Config.integer("costs.train")
 		BuildController.Tool.SIGN:
-			return "Sign ($%d): click a track tile to make it one-way - trains may only leave the tile the way the arrow points. Click the sign again to flip it through every track direction." % Config.integer("costs.sign")
+			return "$%d. Click a track tile to make it one-way: trains only leave the way the arrow points. Click again to turn it." % Config.integer("costs.sign")
 		_:
-			return "Bulldoze: removes a station, then a sign, then track (%d%% refund). Right-click to stop." % int(Config.num("refund_rate") * 100)
+			return "Removes a station, then a sign, then track (%d%% refund). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
+
+
+## Tooltip of a tool button: "Track [1]: what it does and costs".
+func tool_tooltip(t: int) -> String:
+	return UiKit.tip("%s [%d]: %s\n(click again to put it away)" % [TOOL_NAMES[t], tool_key(t), tool_hint(t)])
+
+
+## The "?" button's tooltip: the no-tool hint, then one control per line.
+func controls_help_text() -> String:
+	return UiKit.tip("\n".join([
+		tool_hint(BuildController.Tool.SELECT),
+		"",
+		"WASD / arrows / middle-drag: move the map",
+		"Wheel: zoom",
+		"1-5: tools (press again to put away)",
+		"Esc / right-click: put the tool away",
+		"Right-click with nothing selected: bulldoze",
+		"Space: pause",
+		"Tab: speed",
+		"F: finances",
+	]))
 
 
 func _ready() -> void:
@@ -87,11 +130,12 @@ func _ready() -> void:
 	add_child(root)
 	tool_cursor = ToolCursor.new(main)
 	root.add_child(tool_cursor)  # first, so every panel draws over its frame
-	_build_money()
 	_build_year()
 	_build_toolbar()
-	_build_speed_bar()
 	_build_info()
+	train_list = TrainList.new(main)
+	root.add_child(train_list)
+	train_list.resized.connect(relayout_train_list)
 	_build_toast()
 	pick_banner = PickBanner.new(main)
 	pick_banner.name = "PickBanner"
@@ -105,76 +149,125 @@ func _ready() -> void:
 	update_top()
 
 
-func _build_money() -> void:
-	var p := UiKit.panel()
-	p.position = Vector2(12, 12)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", UiKit.gap(8))
-	p.add_child(hb)
+## Left end of the bottom strip: coin, money (green if the year-end tax is covered, red if
+## not; see update_top) and a compact Finances button (F; the tooltip says what it opens).
+func _build_money(row: HBoxContainer) -> void:
 	var coin := TextureRect.new()
 	coin.texture = load("res://assets/icons/dollar.png")
 	coin.modulate = Color(1.0, 0.85, 0.25)
 	coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	coin.custom_minimum_size = Vector2(36, 36)
-	hb.add_child(coin)
-	_money_label = UiKit.label("", 30)
-	_money_label.custom_minimum_size.x = 150
-	hb.add_child(_money_label)
-	var fin := UiKit.button("Finances [F]", func(): main.toggle_finances())
+	coin.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	coin.custom_minimum_size = Vector2(32, 32)
+	coin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	coin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(coin)
+	_money_label = UiKit.label("", MONEY_FONT)
+	_money_label.name = "Money"
+	_money_label.custom_minimum_size.x = 120
+	_money_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_money_label)
+	var fin := UiKit.button("Finances", func(): main.toggle_finances())
 	fin.name = "FinancesButton"
-	hb.add_child(fin)
-	root.add_child(p)
+	fin.focus_mode = Control.FOCUS_NONE
+	fin.custom_minimum_size.y = TOOL_BUTTON_SIZE.y
+	fin.tooltip_text = UiKit.tip("Finances [F]: income, spending and the money graph.")
+	row.add_child(fin)
 
 
+## Top-centre tracker, kept short: a small "Year 3" on top, a big "Tax due in 1:42" (white,
+## yellow near the end, red and pulsing when it can't be paid or time is nearly up), the
+## year bar, and one estimate line "Earn ~$2,400 · Tax $1,800 · ▲ +$600" (projected earnings
+## this year, the year-end tax (tax + upkeep) in red, and whether the year makes money). The
+## breakdown, earning rate, year-end money and next year's rise are in the tooltip.
 func _build_year() -> void:
 	var p := UiKit.panel()
+	p.mouse_filter = Control.MOUSE_FILTER_STOP  # so the tooltip shows
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", UiKit.gap(2))
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(vb)
-	var yhb := HBoxContainer.new()
-	yhb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_child(yhb)
+	_year_label = UiKit.label("", 16, Color(0.8, 0.85, 0.95))  # smaller than LINE_FONT and TAX_FONT
+	_year_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_year_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_year_label)
+	var thb := HBoxContainer.new()
+	thb.alignment = BoxContainer.ALIGNMENT_CENTER
+	thb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(thb)
 	var hg := TextureRect.new()
 	hg.texture = load("res://assets/icons/hourglass.png")
 	hg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hg.custom_minimum_size = Vector2(28, 28)
-	yhb.add_child(hg)
-	_year_label = UiKit.label("", 26)
-	yhb.add_child(_year_label)
+	hg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thb.add_child(hg)
+	_hourglass = hg
+	_tax_label = UiKit.label("", TAX_FONT)
+	thb.add_child(_tax_label)
 	_year_bar = ProgressBar.new()
 	_year_bar.custom_minimum_size = Vector2(340, 10)
 	_year_bar.show_percentage = false
+	_year_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_year_fill = StyleBoxFlat.new()
+	_year_fill.bg_color = YEAR_BAR_COLOR
+	_year_fill.set_corner_radius_all(3)
+	_year_bar.add_theme_stylebox_override("fill", _year_fill)
 	vb.add_child(_year_bar)
-	_tax_label = UiKit.label("", 15)
-	_tax_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(_tax_label)
-	_rise_label = UiKit.label("", 14, Color(1.0, 0.72, 0.55))
-	_rise_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(_rise_label)
+	var bhb := HBoxContainer.new()
+	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
+	bhb.add_theme_constant_override("separation", UiKit.gap(2))
+	bhb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(bhb)
+	bhb.name = "EstimateLine"
+	bhb.add_theme_constant_override("separation", UiKit.gap(4))
+	_earn_label = UiKit.label("", LINE_FONT, EARN_COLOR)
+	_earn_label.name = "EarnEstimate"
+	bhb.add_child(_earn_label)
+	bhb.add_child(_estimate_sep())
+	_tax_amount_label = UiKit.label("", LINE_FONT, TAX_AMOUNT_COLOR)
+	_tax_amount_label.name = "TaxAmount"
+	bhb.add_child(_tax_amount_label)
+	bhb.add_child(_estimate_sep())
+	_profit_label = UiKit.label("", LINE_FONT, MONEY_OK_COLOR)
+	_profit_label.name = "ProfitEstimate"
+	bhb.add_child(_profit_label)
+	for l in [_earn_label, _tax_amount_label, _profit_label]:
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(p)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 12)
+	_year_panel = p
 
 
+func _estimate_sep() -> Label:
+	var l := UiKit.label("·", LINE_FONT, ESTIMATE_SEP_COLOR)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_estimate_seps.append(l)
+	return l
+
+
+## Screen y just under the year panel: the top of the toast, pick banner, info panel and
+## cargo setup dialog, so none of them covers the year/tax tracker (its height follows UiKit.PAD).
+func below_year() -> float:
+	return _year_panel.get_global_rect().end.y + UiKit.gap(8)
+
+
+## The bottom strip, one row: tool buttons | "?" | speed buttons. No text in the bar:
+## each button explains itself in its tooltip.
 func _build_toolbar() -> void:
 	var bar := UiKit.panel()
-	var bvb := VBoxContainer.new()
-	bar.add_child(bvb)
-	_hint_label = UiKit.label("", HINT_FONT, Color(0.85, 0.9, 1.0))
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_hint_label.custom_minimum_size.x = HINT_WIDTH
-	bvb.add_child(_hint_label)
 	var bhb := HBoxContainer.new()
 	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bhb.add_theme_constant_override("separation", UiKit.gap(10))
-	bvb.add_child(bhb)
+	bhb.add_theme_constant_override("separation", UiKit.gap(4))
+	bar.add_child(bhb)
+	_build_money(bhb)
+	bhb.add_child(VSeparator.new())
 	# No ButtonGroup: a click only asks the controller to toggle its tool, and set_tool()
 	# then sets every button from controller.tool, so at most one is ever lit.
 	for i in toolbar_tools():
 		var b := Button.new()
 		b.name = tool_button_name(i)
-		b.tooltip_text = UiKit.tip("%s [%d] (click again to put it away)" % [TOOL_NAMES[i], tool_key(i)])
+		b.tooltip_text = tool_tooltip(i)
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = TOOL_BUTTON_SIZE
@@ -189,33 +282,32 @@ func _build_toolbar() -> void:
 		b.pressed.connect(func(): main.controller.toggle_tool(i))
 		bhb.add_child(b)
 		_tool_buttons[i] = b
-	# Controls help, inside the bar so the wide toolbar can't cover it.
-	var help := UiKit.label("WASD / arrows / middle-drag: move   Wheel: zoom   Right-click: bulldoze / put tool away   Esc: put tool away   Space: pause   F: finances", 14, UiKit.TEXT_2)
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.custom_minimum_size.x = HINT_WIDTH
+	bhb.add_child(VSeparator.new())
+	# Controls help: a "?" whose tooltip lists the keys.
+	var help := Button.new()
 	help.name = "ControlsHelp"
-	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bvb.add_child(help)
+	help.text = "?"
+	help.focus_mode = Control.FOCUS_NONE
+	help.custom_minimum_size = HELP_BUTTON_SIZE
+	help.add_theme_font_size_override("font_size", UiKit.size(22))
+	help.mouse_default_cursor_shape = Control.CURSOR_HELP
+	help.tooltip_text = controls_help_text()
+	bhb.add_child(help)
+	bhb.add_child(VSeparator.new())
+	speed_bar = SpeedBar.new(main)
+	speed_bar.name = "SpeedBar"
+	bhb.add_child(speed_bar)
 	root.add_child(bar)
 	_toolbar = bar
-	# The hint's line count changes the bar's height after the text is set (containers
-	# re-sort deferred), so re-fit the info panel once the bar has actually resized.
 	bar.resized.connect(func():
 		if _info and _info.visible:
-			relayout_info())
+			relayout_info()
+		if cargo_setup:
+			relayout_cargo_setup()
+		relayout_train_list())
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)
-
-
-func _build_speed_bar() -> void:
-	speed_bar = SpeedBar.new(main)
-	speed_bar.name = "SpeedBar"
-	root.add_child(speed_bar)
-	speed_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	speed_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	speed_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
 
 
 ## Show the simulation speed on the speed bar (0 = paused).
@@ -249,29 +341,111 @@ func _build_toast() -> void:
 
 func update_top() -> void:
 	var eco: Economy = main.economy
-	var due: int = eco.tax() + main.upkeep_now()
+	var tax: int = eco.tax()
+	var upkeep: int = main.upkeep_now()
+	var due: int = tax + upkeep
+	var can_pay: bool = eco.money >= due
 	_money_label.text = GameData.format_money(eco.money)
-	_money_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.55) if eco.money >= due else Color(1.0, 0.5, 0.45))
-	_year_label.text = "Year %d" % eco.year
+	_money_label.add_theme_color_override("font_color", MONEY_OK_COLOR if can_pay else TAX_DANGER_COLOR)
 	_year_bar.max_value = eco.year_seconds()
-	_year_bar.value = eco.year_time
-	var left := maxf(0.0, eco.year_seconds() - eco.year_time)
-	_tax_label.text = "Tax due in %d:%02d  ·  est. %s (tax %s + upkeep %s)" % [
-		int(left) / 60, int(left) % 60, GameData.format_money(due), GameData.format_money(eco.tax()),
-		GameData.format_money(main.upkeep_now())]
+	if not eco.clock_started:
+		# Waiting for the first train: a small grey note instead of the countdown.
+		_set_tax_font(LINE_FONT)
+		_tax_label.text = WAIT_TEXT
+		_tax_label.add_theme_color_override("font_color", WAIT_COLOR)
+		_tax_label.modulate.a = 1.0
+		_hourglass.modulate.a = 0.4
+		_year_bar.value = 0.0
+		_year_fill.bg_color = WAIT_BAR_COLOR
+	else:
+		_set_tax_font(TAX_FONT)
+		_hourglass.modulate.a = 1.0
+		_year_bar.value = eco.year_time
+		var left := maxf(0.0, eco.year_seconds() - eco.year_time)
+		_tax_label.text = "Tax due in %d:%02d" % [int(left) / 60, int(left) % 60]
+		var col := TAX_OK_COLOR
+		var alarm: bool = left <= Config.num("ui.tax_alarm_seconds")
+		if not can_pay or alarm:
+			col = TAX_DANGER_COLOR
+		elif left <= Config.num("ui.tax_warn_seconds"):
+			col = TAX_WARN_COLOR
+		_tax_label.add_theme_color_override("font_color", col)
+		# Pulse in the last seconds (real time, so it also shows while paused).
+		_tax_label.modulate.a = 0.55 + 0.45 * absf(cos(Time.get_ticks_msec() * 0.005)) if alarm else 1.0
+		_year_fill.bg_color = YEAR_BAR_COLOR if can_pay else TAX_DANGER_COLOR
+	_update_estimate(eco, due)
+	_year_label.text = "Year %d" % eco.year
 	var up_pct := (Config.num("upkeep.growth_per_year") - 1.0) * 100.0
-	_rise_label.text = "Next year: tax rises +%s to %s · upkeep +%.0f%%" % [
-		GameData.format_money(eco.tax_rise()), GameData.format_money(GameData.tax_for_year(eco.year + 1)), up_pct]
+	var tip_text := "Tax at year end: %s (tax %s + upkeep %s)." % [GameData.format_money(due),
+		GameData.format_money(tax), GameData.format_money(upkeep)]
+	if eco.clock_started and eco.estimate_ready():
+		tip_text += "\nEarning ~%s/min (last %d s).\nAt year end you'd have ~%s after tax." % [
+			GameData.format_money(roundi(eco.income_rate() * 60.0)), int(Config.num("economy.estimate_window_seconds")),
+			GameData.format_money(eco.projected_money(due))]
+	if not can_pay:
+		tip_text += "\nYour money doesn't cover the tax right now."
+	tip_text += "\nNext year: tax rises +%s to %s, upkeep +%.0f%%." % [GameData.format_money(eco.tax_rise()),
+		GameData.format_money(GameData.tax_for_year(eco.year + 1)), up_pct]
+	var tip := UiKit.tip(tip_text)
+	if _year_panel.tooltip_text != tip:
+		_year_panel.tooltip_text = tip
+
+
+## The estimate line: "Earn ~$X · Tax $Y · ▲ +$Z" (or ▼ -$Z in red). "Earn estimating…"
+## until economy.estimate_min_seconds of clock time; only "Tax $Y" while the clock waits.
+func _update_estimate(eco: Economy, due: int) -> void:
+	_tax_amount_label.text = "Tax " + GameData.format_money(due)
+	var running := eco.clock_started
+	var est_ready := running and eco.estimate_ready()
+	_earn_label.visible = running
+	_estimate_seps[0].visible = running
+	_estimate_seps[1].visible = est_ready
+	_profit_label.visible = est_ready
+	if not running:
+		return
+	if not est_ready:
+		_earn_label.text = "Earn estimating…"
+		return
+	_earn_label.text = "Earn ~" + GameData.format_money(eco.projected_income())
+	var profit := eco.projected_profit(due)
+	if profit >= 0:
+		_profit_label.text = "▲ +" + GameData.format_money(profit)
+		_profit_label.add_theme_color_override("font_color", MONEY_OK_COLOR)
+	else:
+		_profit_label.text = "▼ " + GameData.format_money(profit)
+		_profit_label.add_theme_color_override("font_color", TAX_DANGER_COLOR)
+
+
+## The estimate line's texts, for tests: [earn, tax, verdict] ("" for a hidden part).
+func estimate_texts() -> Array:
+	return [_earn_label.text if _earn_label.visible else "", _tax_amount_label.text,
+		_profit_label.text if _profit_label.visible else ""]
+
+
+## The verdict's colour (MONEY_OK_COLOR when the year makes money, TAX_DANGER_COLOR when not).
+func profit_color() -> Color:
+	return _profit_label.get_theme_color("font_color")
+
+
+## The countdown's colour right now (tests: white, yellow when warned, red when it can't be paid,
+## WAIT_COLOR grey while the clock waits for the first train).
+func tax_color() -> Color:
+	return _tax_label.get_theme_color("font_color")
+
+
+## The countdown row's font size (design size; UiKit.size adds the boost). Only touches the
+## theme when it changes.
+func _set_tax_font(design: int) -> void:
+	var px := UiKit.size(design)
+	if _tax_label.get_theme_font_size("font_size") != px:
+		_tax_label.add_theme_font_size_override("font_size", px)
 
 
 ## Show tool t as active: the toolbar is redrawn entirely from t (none lit for SELECT).
 func set_tool(t: int) -> void:
 	for i in _tool_buttons:
 		_tool_buttons[i].set_pressed_no_signal(i == t)
-	_hint_label.text = tool_hint(t)
 	tool_cursor.show_for(t)
-	if _info.visible:
-		relayout_info()  # the hint's line count changes the toolbar's height
 
 
 ## Tools whose buttons are currently shown pressed (tests: at most one).
@@ -283,10 +457,6 @@ func lit_tools() -> Array[int]:
 	return out
 
 
-func hint_text() -> String:
-	return _hint_label.text
-
-
 func toast(text: String, duration: float = 3.0) -> void:
 	_toast.text = text
 	_toast.offset_left = 0
@@ -294,7 +464,7 @@ func toast(text: String, duration: float = 3.0) -> void:
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_toast.size = Vector2.ZERO
 	# Below the stop-picking banner while it is up.
-	var top := TOAST_TOP
+	var top := below_year()
 	if pick_banner and pick_banner.visible:
 		top = pick_banner.get_global_rect().end.y + UiKit.gap(8)
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, int(top))
@@ -340,12 +510,13 @@ func _place_info() -> void:
 	var vp := root.get_viewport_rect().size
 	var want := info_content.get_combined_minimum_size()
 	# End the panel above the toolbar: the toolbar is wide enough to reach under it.
-	var room := _toolbar.get_global_rect().position.y - 12.0 - 130.0 - _info.get_theme_stylebox("panel").get_minimum_size().y
+	var top := below_year()
+	var room := _toolbar.get_global_rect().position.y - 12.0 - top - _info.get_theme_stylebox("panel").get_minimum_size().y
 	_info_scroll.custom_minimum_size = Vector2(want.x + 14, minf(want.y, minf(vp.y - 260, room)))
 	_info.size = Vector2.ZERO
 	_info.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_info.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	_info.offset_top = 130
+	_info.offset_top = top
 
 
 ## Re-layout after the panel's content changed size (e.g. a stop was added).
@@ -355,6 +526,7 @@ func relayout_info() -> void:
 
 func refresh_info() -> void:
 	refresh_pick_banner()
+	refresh_train_list()
 	if cargo_setup and not cargo_setup.refresh():
 		close_cargo_setup()
 	if _info.visible and info_content and info_content.has_method("refresh"):
@@ -364,6 +536,32 @@ func refresh_info() -> void:
 		finance_panel.refresh()
 
 
+# ---------------------------------------------------------------- train list
+
+func refresh_train_list() -> void:
+	if train_list:
+		train_list.refresh()
+		if train_list.visible:
+			relayout_train_list()  # rows may have grown or shrunk
+
+
+func relayout_train_list() -> void:
+	_place_train_list.call_deferred()
+
+
+## Flush in the screen's bottom-left corner (left and bottom edges). It overlaps the left end
+## of the centred bottom strip and draws over it (added after the toolbar).
+func _place_train_list() -> void:
+	if not train_list or not _toolbar:
+		return
+	var sz := train_list.get_combined_minimum_size()
+	if train_list.size != sz:
+		train_list.size = sz  # also shrinks it after a collapse or a removed row
+	var pos := Vector2(0.0, roundf(root.get_viewport_rect().size.y - sz.y))
+	if train_list.position != pos:
+		train_list.position = pos
+
+
 # ---------------------------------------------------------------- stop picking
 
 ## Show/hide and re-word the banner for BuildController's current pick.
@@ -371,58 +569,68 @@ func refresh_pick_banner() -> void:
 	var was := pick_banner.visible
 	pick_banner.refresh()
 	if pick_banner.visible:
-		# Centred in the space left of the info panel (the train panel is open while picking).
+		# Centred on screen; when a panel is open (Add stop) centred in the space left of it.
 		pick_banner.size = Vector2.ZERO
 		pick_banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		var vp := root.get_viewport_rect().size
 		var right := _info.get_global_rect().position.x - 12.0 if _info.visible else vp.x
 		var w := pick_banner.get_combined_minimum_size().x
-		pick_banner.position = Vector2(maxf(12.0, (right - w) * 0.5), TOAST_TOP)
+		pick_banner.position = Vector2(maxf(12.0, (right - w) * 0.5), below_year())
 	if was != pick_banner.visible and _toast.modulate.a > 0.01:
 		toast(_toast.text)  # move the toast clear of the banner
 
 
-## Open the cargo setup dialog for train t's stops (indices). Replaces any open one;
-## does nothing if every one of those stops passes through.
-func show_cargo_setup(t: Train, stop_indices: Array) -> void:
-	close_cargo_setup()
-	var d := RouteCargoDialog.new(main, t, stop_indices)
+## Open the train setup dialog for train t (every stop of its route). Replaces any open
+## one; does nothing if every stop passes through.
+func show_cargo_setup(t: Train) -> void:
+	close_cargo_setup(false)
+	var d := RouteCargoDialog.new(main, t)
 	if not d.has_steps():
 		d.free()
 		return
 	cargo_setup = d
 	root.add_child(d)
+	relayout_cargo_setup()  # centre it between the year panel and the toolbar
 	# Close the train panel's own cargo lists so each toggle exists only once on screen.
 	if info_content is TrainPanel and info_content.train == t and info_content.editing >= 0:
 		info_content.editing = -1
 		info_content.rebuild_stops()
 
 
-func close_cargo_setup() -> void:
+## Close the setup dialog. end_setup false keeps the train in setup (Add stop picks a
+## station and the dialog comes back).
+func close_cargo_setup(end_setup := true) -> void:
 	if cargo_setup:
+		var t := cargo_setup.train
 		root.remove_child(cargo_setup)
 		cargo_setup.queue_free()
 		cargo_setup = null
+		if end_setup and main.setup_train == t:
+			main.end_setup()
 
 
 func relayout_cargo_setup() -> void:
 	_place_cargo_setup.call_deferred()
 
 
-## Left edge under the money panel, ending above the toolbar (which reaches under it).
+## Centred on screen between the year panel and the toolbar (it ends above the toolbar),
+## up to 90% of the screen wide (capped at SETUP_MAX_WIDTH).
 func _place_cargo_setup() -> void:
-	if not cargo_setup:
-		return
-	var room := _toolbar.get_global_rect().position.y - 12.0 - SETUP_TOP
-	cargo_setup.fit(room)
-	cargo_setup.size = Vector2.ZERO
-	cargo_setup.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 12)
-	cargo_setup.position.y = SETUP_TOP
-	# A second pass once the list has its final height.
-	await get_tree().process_frame
-	if cargo_setup:
-		cargo_setup.fit(room)
+	for pass_n in 2:  # a second pass once the list has its final height
+		if not cargo_setup:
+			return
+		var top := below_year()
+		var room := _toolbar.get_global_rect().position.y - 12.0 - top
+		var vw := root.get_viewport_rect().size.x
+		cargo_setup.fit(minf(vw * 0.9, SETUP_MAX_WIDTH) - 40.0, room)
 		cargo_setup.size = Vector2.ZERO
+		cargo_setup.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		var sz := cargo_setup.get_combined_minimum_size()
+		var vp := root.get_viewport_rect().size
+		cargo_setup.size = sz
+		cargo_setup.position = Vector2(roundf((vp.x - sz.x) * 0.5), roundf(top + maxf(0.0, (room - sz.y) * 0.5)))
+		if pass_n == 0:
+			await get_tree().process_frame
 
 
 # ---------------------------------------------------------------- dialogs
@@ -437,6 +645,20 @@ func close_year_dialog() -> void:
 	if dialog:
 		dialog.queue_free()
 		dialog = null
+
+
+## The "new towns" dialog shown after Continue (game still paused); OK calls main.close_new_towns.
+func show_new_towns(towns: Array) -> void:
+	close_new_towns_dialog()
+	new_towns_dialog = NewTownsDialog.new()
+	new_towns_dialog.setup(towns, main)
+	add_child(new_towns_dialog)
+
+
+func close_new_towns_dialog() -> void:
+	if new_towns_dialog:
+		new_towns_dialog.queue_free()
+		new_towns_dialog = null
 
 
 func toggle_finances() -> void:

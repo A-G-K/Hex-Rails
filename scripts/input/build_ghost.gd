@@ -1,8 +1,9 @@
 class_name BuildGhost
 extends CanvasGroup
 ## Hologram preview of what the active build tool would do on the hovered tile: the new
-## track tile with the links it would make (including half-rails on the neighbouring
-## track it joins), a station, a train, the sign direction the next click sets, or, for
+## track tile with the link it would make (only to the tile a drag came from; a click
+## lays an unlinked tile), or an existing tile a drag would join, plus the neighbour it
+## links to as it will look, a station, a train, the sign direction the next click sets, or, for
 ## Bulldoze, a red hologram of what would be removed. Drawn as a CanvasGroup so
 ## overlapping pieces blend as one shape, then recoloured by hologram.gdshader.
 ## BuildController calls update_for() every frame; it only redraws when something changed.
@@ -26,7 +27,6 @@ var _shape: Node2D
 # the callback returns (draw calls hold no reference) and renders as a white box.
 var _station_tex: Texture2D
 var _train_tex: Texture2D
-var _arrow_tex: Texture2D
 var _key := ""
 var _mat: ShaderMaterial
 
@@ -34,7 +34,6 @@ var _mat: ShaderMaterial
 func _ready() -> void:
 	_station_tex = load(Station.TEXTURE)
 	_train_tex = load(Train.SPRITES[0])
-	_arrow_tex = load(TrackSign.TEXTURE)
 	_mat = ShaderMaterial.new()
 	_mat.shader = SHADER
 	material = _mat
@@ -45,7 +44,8 @@ func _ready() -> void:
 
 
 ## Work out the preview for `tool` on cell `c` (valid = the tool may act there).
-func update_for(tool: int, c: Vector2i, valid: bool) -> void:
+## from = the tile a track drag came from (BuildController.drag_from), or (-1, -1).
+func update_for(tool: int, c: Vector2i, valid: bool, from := Vector2i(-1, -1)) -> void:
 	var k := Kind.NONE
 	var d: Array[int] = []
 	var sd := -1
@@ -53,11 +53,15 @@ func update_for(tool: int, c: Vector2i, valid: bool) -> void:
 		var net: TrackNetwork = main.network
 		match tool:
 			BuildController.Tool.TRACK:
-				if not net.has(c):
+				var joins := net.has(c) and net.has(from) and Hex.dir_between(c, from) >= 0 \
+					and not net.has_edge(c, from)
+				if not net.has(c) or joins:
 					k = Kind.TRACK
-					d = TrackTile.mask_dirs(net.predict_mask(c))
+					d = TrackTile.mask_dirs(net.predict_mask(c, from))
 			BuildController.Tool.STATION:
 				k = Kind.STATION
+				if not net.has(c):
+					d = TrackTile.mask_dirs(net.predict_mask(c))  # the unlinked track laid with it
 			BuildController.Tool.TRAIN:
 				k = Kind.TRAIN
 				d = net.connected_dirs(c)
@@ -97,14 +101,18 @@ func _draw_shape() -> void:
 			var base := TrackTile.base_for(main.world.terrain_at(cell))
 			TrackTile.draw_rails(_shape, at, dirs, base)
 			if kind == Kind.TRACK:
-				# Each neighbour as it will look with the new link (a run may straighten
-				# into a chord), so the join is visible before clicking.
+				# The neighbour it newly links to, as it will look (a run may straighten
+				# into a chord), so the join is visible before releasing.
 				for d in dirs:
 					var n := Hex.neighbor(cell, d)
+					if main.network.has_edge(cell, n):
+						continue  # already linked: drawn as it is
 					var nb: TrackTile.Base = main.network.tile(n).base if main.network.tile(n) else TrackTile.Base.GROUND
 					var nm: int = main.network.masks.get(n, 0) | (1 << ((d + 3) % 6))
 					TrackTile.draw_rails(_shape, Hex.center(n), TrackTile.mask_dirs(nm), nb)
 		Kind.STATION, Kind.REMOVE_STATION:
+			if kind == Kind.STATION and not main.network.has(cell):
+				TrackTile.draw_rails(_shape, at, dirs, TrackTile.base_for(main.world.terrain_at(cell)))
 			var tex := _station_tex
 			var size := tex.get_size() * Station.SPRITE_SCALE
 			_shape.draw_texture_rect(tex, Rect2(at + Station.SPRITE_OFFSET - size * 0.5, size), false)
@@ -127,11 +135,4 @@ func _draw_shape() -> void:
 			if sign_dir < 0:
 				return
 			var v := TrackTile.dir_offset(sign_dir)
-			var p := at + v.normalized() * 22.0
-			_shape.draw_circle(p, 16.0, TrackSign.BG)
-			_shape.draw_arc(p, 16.0, 0, TAU, 24, TrackSign.RING, 2.0)
-			var tex := _arrow_tex
-			var size := tex.get_size() * TrackSign.SCALE
-			_shape.draw_set_transform(p, v.angle(), Vector2.ONE)
-			_shape.draw_texture_rect(tex, Rect2(-size * 0.5, size), false, TrackSign.RING)
-			_shape.draw_set_transform(Vector2.ZERO)
+			TrackSign.draw_signal(_shape, at + v.normalized() * TrackSign.OFFSET, v)

@@ -114,9 +114,11 @@ func build_best_route() -> bool:
 	if best.is_empty():
 		return false
 	var path: Array[Vector2i] = best["path"]
+	var prev := TrackNetwork.NO_CELL
 	for c in path:
-		if not main.place_track(c):
+		if not main.place_track(c, prev):  # linked to the tile before, like a drag
 			return false
+		prev = c
 		land.set_point_weight_scale(Hex.id(c), 0.05)
 	main.controller.flush_drag_cost()
 	for t: Town in [best["a"], best["b"]]:

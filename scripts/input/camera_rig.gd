@@ -12,6 +12,8 @@ const MAX_ZOOM := 1.6
 ## True while the middle mouse button is held (dragging the map).
 var middle_dragging := false
 
+var _focus_tween: Tween
+
 
 func _ready() -> void:
 	var binds := {
@@ -31,6 +33,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	var move := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if move != Vector2.ZERO:
+		if focusing():
+			_focus_tween.kill()
 		position += move * PAN_SPEED * delta / zoom.x
 		clamp_to_map()
 
@@ -43,6 +47,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE):
 			middle_dragging = false  # released outside the window
 			return
+		if focusing():
+			_focus_tween.kill()
 		# The map follows the cursor: move the camera opposite to the mouse, in world units.
 		position -= event.relative / zoom.x
 		clamp_to_map()
@@ -70,5 +76,31 @@ func set_zoom_level(z: float) -> void:
 	zoom_changed.emit(z)
 
 
+## Glide to world_pos (clamped to the map) over camera.focus_seconds of real time; the
+## zoom stays. Keys or a middle drag during the glide take over from it.
+func focus_on(world_pos: Vector2) -> void:
+	if _focus_tween:
+		_focus_tween.kill()
+	var target := world_pos.clamp(Vector2.ZERO, map_limit())
+	var secs := Config.num("camera.focus_seconds")
+	if secs <= 0.0 or not is_inside_tree():
+		position = target
+		return
+	_focus_tween = create_tween()
+	_focus_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_focus_tween.set_ignore_time_scale(true)
+	_focus_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_focus_tween.tween_property(self, "position", target, secs)
+
+
+## True while focus_on is gliding.
+func focusing() -> bool:
+	return _focus_tween != null and _focus_tween.is_running()
+
+
+func map_limit() -> Vector2:
+	return Vector2(Hex.W * Hex.TILE_W + 60, Hex.H * Hex.ROW_H + 35)
+
+
 func clamp_to_map() -> void:
-	position = position.clamp(Vector2.ZERO, Vector2(Hex.W * Hex.TILE_W + 60, Hex.H * Hex.ROW_H + 35))
+	position = position.clamp(Vector2.ZERO, map_limit())

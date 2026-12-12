@@ -1,10 +1,11 @@
 class_name Logistics
 extends RefCounted
-## What happens when a train stops at a station (PASS stops never get here):
+## What happens when a train reaches one of its stations. A STOP stop runs this on
+## arrival and then waits; a PASS stop runs it instantly as the train rolls through.
 ##
 ## 1. Drop off: cargo on this stop's drop-off list is sold to the local town as far
-##    as it wants it (unsold goods stay aboard). At a station away from towns it is
-##    put into the station's storage instead (an interchange).
+##    as it wants it; the rest is put into the station's storage, up to its cap (an
+##    interchange). Anything over the cap stays aboard. Townless stations store it all.
 ## 2. Stash: cargo that no stop on the route drops off is left here (back into the
 ##    town's stock if it came from here, otherwise into storage) so it can't clog.
 ## 3. Pick up: resources on this stop's pick-up list are loaded if a later stop will
@@ -38,7 +39,8 @@ func downstream_want(t: Train, idx: int, r: int) -> int:
 		var town: Town = s["station"].town
 		if town == null:
 			return t.capacity  # a depot stores whatever we bring
-		total += town.wanted(r)
+		# The town buys what it wants; the rest can go into the station's free storage.
+		total += town.wanted(r) + maxi(s["station"].storage_space(), 0)
 	return total
 
 
@@ -54,7 +56,7 @@ func _drop_off(t: Train, st: Station, idx: int) -> bool:
 	var drop := t.stop_resources(idx, Train.DROPOFF)
 	if drop.is_empty():
 		return false
-	var store_rest := st.town == null
+	var store_rest := true  # unsold goods go into storage at any station
 	var earned := 0
 	var units := 0
 	var stored := {}

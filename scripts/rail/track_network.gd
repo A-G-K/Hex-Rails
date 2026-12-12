@@ -1,12 +1,15 @@
 class_name TrackNetwork
 extends Node2D
 ## All track on the map: which tiles connect to which, one-way signs, and routing.
+## Tiles never link up on their own: a new tile links only to the tile it was dragged from,
+## so track can run side by side; link() joins two existing tiles.
 ## Owns a TrackTile node per tile and a TrackSign per sign. The tiles sit in a CanvasGroup
 ## with track_bob.gdshader, so the rails sag under trains and spring back behind them.
 
 const BOB_SHADER := preload("res://scripts/rail/track_bob.gdshader")
 const MAX_CARS := 64   # must match MAX_CARS in the shader
 const MAX_WAKES := 32  # must match MAX_WAKES in the shader
+const NO_CELL := Vector2i(-1, -1)
 
 var map: WorldMap
 ## Set by the owner: returns a PackedVector2Array of world positions of every locomotive
@@ -53,8 +56,9 @@ func tile(c: Vector2i) -> TrackTile:
 	return _tiles.get(c)
 
 
-## Add track to a tile (already paid for) and link it to every neighbouring track tile.
-func add_tile(c: Vector2i) -> void:
+## Add track to a tile (already paid for). It links only to `from` (the tile the player
+## dragged from) when that is a neighbouring track tile; otherwise it has no links.
+func add_tile(c: Vector2i, from := NO_CELL) -> void:
 	if masks.has(c):
 		return
 	map.clear_forest(c)
@@ -64,14 +68,27 @@ func add_tile(c: Vector2i) -> void:
 	_tile_layer.add_child(t)
 	_tiles[c] = t
 	masks[c] = 0
-	for d in 6:
-		var n := Hex.neighbor(c, d)
-		if masks.has(n):
-			masks[c] |= 1 << d
-			masks[n] |= 1 << ((d + 3) % 6)
-			_tiles[n].set_mask(masks[n])
+	var d := Hex.dir_between(c, from)
+	if d >= 0 and masks.has(from):
+		masks[c] |= 1 << d
+		masks[from] |= 1 << ((d + 3) % 6)
+		_tiles[from].set_mask(masks[from])
 	t.set_mask(masks[c])
 	_touch()
+
+
+## Link two neighbouring track tiles both ways. False if either has no track, they
+## aren't neighbours, or they are already linked.
+func link(a: Vector2i, b: Vector2i) -> bool:
+	var d := Hex.dir_between(a, b)
+	if d < 0 or not masks.has(a) or not masks.has(b) or has_edge(a, b):
+		return false
+	masks[a] |= 1 << d
+	masks[b] |= 1 << ((d + 3) % 6)
+	_tiles[a].set_mask(masks[a])
+	_tiles[b].set_mask(masks[b])
+	_touch()
+	return true
 
 
 func remove_tile(c: Vector2i) -> void:
@@ -185,15 +202,13 @@ func next_sign_dir(c: Vector2i) -> int:
 	return dirs[0]
 
 
-## The connection mask a new tile at c would get from add_tile (one bit per neighbouring
-## track tile). For an existing tile, its current mask.
-func predict_mask(c: Vector2i) -> int:
-	if masks.has(c):
-		return masks[c]
-	var m := 0
-	for d in 6:
-		if masks.has(Hex.neighbor(c, d)):
-			m |= 1 << d
+## The connection mask c would have after add_tile(c, from) or, for an existing tile,
+## after link(from, c): only the link to `from` (a neighbouring track tile) is added.
+func predict_mask(c: Vector2i, from := NO_CELL) -> int:
+	var m: int = masks.get(c, 0)
+	var d := Hex.dir_between(c, from)
+	if d >= 0 and masks.has(from):
+		m |= 1 << d
 	return m
 
 

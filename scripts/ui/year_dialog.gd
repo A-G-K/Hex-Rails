@@ -2,6 +2,7 @@ class_name YearDialog
 extends Control
 ## End-of-year report shown while the game is paused: profits, expenditures,
 ## what's due, and next year's tax. Offers Continue, or a new game when bankrupt.
+## Lists the towns that appeared this year (rep["new_towns"], one line each).
 
 
 func setup(rep: Dictionary, lost: bool, main) -> void:
@@ -73,6 +74,14 @@ func setup(rep: Dictionary, lost: bool, main) -> void:
 			GameData.format_money(GameData.tax_for_year(rep["year"] + 1) - rep["tax"]),
 			(Config.num("upkeep.growth_per_year") - 1.0) * 100.0]
 	vb.add_child(msg)
+	var towns: Array = rep.get("new_towns", [])
+	if not lost and not towns.is_empty():
+		var nt := UiKit.label("New town%s: %s" % ["" if towns.size() == 1 else "s", ", ".join(PackedStringArray(towns))],
+			16, TownLabel.NEW_COLOR)
+		nt.name = "NewTowns"
+		nt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nt.autowrap_mode = TextServer.AUTOWRAP_WORD
+		vb.add_child(nt)
 	var btn := Button.new()
 	btn.name = "DialogButton"
 	btn.custom_minimum_size = Vector2(0, 48)

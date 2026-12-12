@@ -56,6 +56,23 @@ static func tax_for_year(year: int) -> int:
 	return int(round(Config.num("tax.base") * pow(Config.num("tax.growth_per_year"), year - 1) / 10.0)) * 10
 
 
+## How many towns appear at a year end: one per towns.income_per_town of all-time delivery
+## income, minus the towns already added, held to [towns.min_per_year, towns.max_per_year]
+## and to the map.town_count cap (current = towns on the map now).
+static func towns_due(total_income: int, added: int, current: int) -> int:
+	var by_income := int(floor(total_income / Config.num("towns.income_per_town"))) - added
+	var n := clampi(by_income, Config.integer("towns.min_per_year"), Config.integer("towns.max_per_year"))
+	return clampi(n, 0, maxi(0, Config.integer("map.town_count") - current))
+
+
+## Distance (hexes) from its nearest town at which a new town should appear, for a roll u
+## in [0, 1): skewed toward towns.min_distance by towns.near_bias.
+static func town_distance(u: float) -> int:
+	var lo := Config.num("towns.min_distance")
+	var hi := Config.num("towns.max_distance")
+	return int(round(lo + (hi - lo) * pow(clampf(u, 0.0, 1.0), Config.num("towns.near_bias"))))
+
+
 static func upkeep_multiplier(year: int) -> float:
 	return pow(Config.num("upkeep.growth_per_year"), year - 1)
 

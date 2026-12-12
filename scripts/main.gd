@@ -18,6 +18,13 @@ var stations := {}  # Vector2i -> Station
 var trains: Array[Train] = []
 var town_labels: Array[TownLabel] = []
 var selected_train: Train
+## Towns added since the start (at year ends, or by tests); feeds GameData.towns_due.
+var towns_added := 0
+## Towns added at the last year end, announced when the player presses Continue.
+var new_towns: Array[Town] = []
+## Train being set up (stop picking, then the cargo dialog), after placing it or Add
+## route. It stays selected but its panel is hidden until end_setup().
+var setup_train: Train
 ## Simulation speed: 0 = paused, else one of config speed.steps. See sim_delta().
 var speed := 1.0
 
@@ -28,6 +35,7 @@ var _next_train_number := 1
 var _label_timer := 0.0
 var _info_timer := 0.0
 var _speed_before_pause := 1.0
+var restarting := false  # set by restart(): the old scene must not simulate before it is freed
 
 
 func _ready() -> void:
@@ -75,17 +83,14 @@ func _ready() -> void:
 			pts.append_array(t.car_points())
 		return pts
 	WorldGen.generate(world)
-	for town in world.towns:
-		var label := TownLabel.new(town)
-		_label_layer.add_child(label)
-		town_labels.append(label)
-		town.grew.connect(_on_town_grew.bind(town))
 	camera.zoom_changed.connect(_on_zoom)
+	for town in world.towns:
+		_add_town_label(town)
 
 	hud = Hud.new()
 	hud.main = self
 	add_child(hud)
-	_focus_start_town()
+	_focus_start_towns()
 
 
 func _layer() -> Node2D:
@@ -94,14 +99,75 @@ func _layer() -> Node2D:
 	return n
 
 
-func _focus_start_town() -> void:
-	var mid := Vector2i(Hex.W / 2, Hex.H / 2)
-	var best: Town = null
+func _add_town_label(town: Town) -> TownLabel:
+	var label := TownLabel.new(town)
+	_label_layer.add_child(label)
+	label.set_zoom_scale(clampf(0.8 / camera.zoom.x, 1.0, 4.0))
+	town_labels.append(label)
+	town.grew.connect(_on_town_grew.bind(town))
+	return label
+
+
+func label_for(town: Town) -> TownLabel:
+	for label in town_labels:
+		if label.town == town:
+			return label
+	return null
+
+
+## Screen bands kept for the HUD when framing the starting towns (top bars, toolbar).
+const FOCUS_TOP := 200.0
+const FOCUS_BOTTOM := 260.0
+const FOCUS_SIDE := 60.0
+
+
+## Centres the camera on the starting towns and zooms out until all of them, with the
+## labels above them, fit between the top bars and the toolbar.
+func _focus_start_towns() -> void:
+	if world.towns.is_empty():
+		camera.position = Hex.center(Vector2i(Hex.W / 2, Hex.H / 2))
+		camera.set_zoom_level(0.6)
+		return
+	var box := Rect2(Hex.center(world.towns[0].center), Vector2.ZERO)
 	for t in world.towns:
-		if best == null or Hex.distance(t.center, mid) < Hex.distance(best.center, mid):
-			best = t
-	camera.position = Hex.center(best.center) if best else Hex.center(mid)
-	camera.set_zoom_level(0.6)
+		box = box.expand(Hex.center(t.center))
+	box = box.grow_individual(Hex.TILE_W * 1.5, Hex.ROW_H * 2.5, Hex.TILE_W * 1.5, Hex.ROW_H)  # label above each town
+	var vp := get_viewport().get_visible_rect().size
+	var band := Vector2(vp.x - 2.0 * FOCUS_SIDE, vp.y - FOCUS_TOP - FOCUS_BOTTOM)
+	var z := clampf(minf(band.x / box.size.x, band.y / box.size.y), CameraRig.MIN_ZOOM + 0.02, 0.8)
+	camera.set_zoom_level(z)
+	# Put the towns in the middle of the band, which sits a little above the screen centre.
+	camera.position = box.get_center() + Vector2(0.0, vp.y * 0.5 - (FOCUS_TOP + band.y * 0.5)) / z
+	camera.clamp_to_map()
+
+
+## Adds up to n towns (see WorldGen.add_towns), with labels, away from stations.
+## Returns the towns made.
+func spawn_towns(n: int) -> Array[Town]:
+	var made := WorldGen.add_towns(world, n, stations.keys())
+	for t in made:
+		_add_town_label(t)
+	towns_added += made.size()
+	return made
+
+
+## "Oakford: 11 tiles NE of Millton" for the year report.
+func town_description(t: Town) -> String:
+	var near := world.nearest_town(t.center, t)
+	if near == null:
+		return t.name
+	return "%s: %d tiles %s of %s" % [t.name, Hex.distance(near.center, t.center), Hex.compass(near.center, t.center), near.name]
+
+
+## The heading of the new-towns dialog shown after the year-end report ("" for none).
+static func new_towns_message(towns: Array) -> String:
+	if towns.is_empty():
+		return ""
+	var names := PackedStringArray(towns.map(func(t: Town) -> String: return t.name))
+	var list := names[0] if names.size() == 1 else ", ".join(names.slice(0, -1)) + " and " + names[-1]
+	if names.size() == 1:
+		return "Due to your success, a new town has appeared: %s." % list
+	return "Due to your success, %d new towns have appeared: %s." % [names.size(), list]
 
 
 func _on_zoom(z: float) -> void:
@@ -122,10 +188,12 @@ func _on_town_grew(step: Dictionary, town: Town) -> void:
 ## Everything that simulates (towns, economy and year clock, trains) must use this;
 ## camera, input, UI and effects keep real time so they work while paused.
 func sim_delta(delta: float) -> float:
-	return delta * speed
+	return 0.0 if restarting else delta * speed
 
 
 func _process(real_delta: float) -> void:
+	if restarting:
+		return  # restart() unpaused the tree; the reload happens at the end of this frame
 	var delta := sim_delta(real_delta)
 	for town in world.towns:
 		town.tick(delta)
@@ -134,7 +202,7 @@ func _process(real_delta: float) -> void:
 		_label_timer = 0.5
 		for label in town_labels:
 			label.refresh()
-	if economy.advance(delta):
+	if economy.clock_started and economy.advance(delta):
 		_end_year()
 	hud.update_top()
 	_info_timer -= real_delta
@@ -162,18 +230,56 @@ func _end_year() -> void:
 	sfx.play("year")
 	var paid := economy.pay_year_end(tax, upkeep)
 	rep["money_after"] = economy.money if paid else economy.money - rep["due"]
+	for label in town_labels:
+		label.set_new(false)
+	new_towns = []
+	if not paid:
+		hud.close_new_towns_dialog()  # a lost year never shows (or keeps) the new-towns dialog
+	if paid:
+		new_towns = spawn_towns(GameData.towns_due(int(economy.totals["income"]), towns_added, world.towns.size()))
+		for t in new_towns:
+			label_for(t).set_new(true)
+	rep["new_towns"] = new_towns.map(town_description)
 	rep["totals"] = economy.totals.duplicate()
 	hud.show_year_dialog(rep, not paid)
 
 
 func continue_after_year() -> void:
+	if economy.game_over:
+		# A lost game has no next year: never resume or show new towns, start over instead.
+		new_towns = []
+		restart()
+		return
 	sfx.play("close")
 	hud.close_year_dialog()
 	economy.start_next_year()
+	if new_towns.is_empty():
+		get_tree().paused = false
+		return
+	hud.show_new_towns(new_towns)  # stays paused until OK (close_new_towns)
+
+
+## OK on the new-towns dialog: close it, resume play and mark each new town on the map.
+func close_new_towns() -> void:
+	if hud.new_towns_dialog == null:
+		return
+	if economy.game_over:
+		hud.close_new_towns_dialog()
+		new_towns = []
+		return
+	sfx.play("close")
+	hud.close_new_towns_dialog()
 	get_tree().paused = false
+	for t in new_towns:
+		fx.bubble(Hex.center(t.center), "New town!", TownLabel.NEW_COLOR, 22)
+	new_towns = []
 
 
 func restart() -> void:
+	restarting = true
+	new_towns = []
+	hud.close_year_dialog()
+	hud.close_new_towns_dialog()
 	get_tree().paused = false
 	get_tree().reload_current_scene()
 
@@ -195,6 +301,18 @@ func set_speed(s: float) -> bool:
 ## Space: pause, or resume at the speed used before pausing.
 func toggle_pause() -> void:
 	set_speed(_speed_before_pause if speed == 0.0 else 0.0)
+
+
+## Tab: the next speed in speed.steps after the current one, wrapping (1 → 2 → 4 → 1). When
+## paused it resumes at the step after the speed used before pausing.
+func cycle_speed() -> void:
+	var steps: Array = Config.value("speed.steps")
+	var cur := speed if speed > 0.0 else _speed_before_pause
+	var i := 0
+	for k in steps.size():
+		if is_equal_approx(float(steps[k]), cur):
+			i = k
+	set_speed(float(steps[(i + 1) % steps.size()]))
 
 
 func is_sim_paused() -> bool:
@@ -229,9 +347,14 @@ func _refund_of(cost_key: String) -> int:
 
 # ---------------------------------------------------------------- building
 
-## Lay track on one tile; it links up with neighbouring track automatically.
-func place_track(c: Vector2i) -> bool:
+## Lay track on one tile. It links only to `from` (the tile the player dragged from, if
+## it is a neighbouring track tile), so track laid side by side stays apart. If c already
+## has track and `from` is an unlinked neighbour, the two are joined for free.
+func place_track(c: Vector2i, from := TrackNetwork.NO_CELL) -> bool:
 	if network.has(c):
+		if network.link(from, c):
+			screen_bob.pulse(Hex.center(c))
+			sfx.play("build")
 		return true
 	if not world.can_hold_track(c):
 		hud.toast("Track can't be built on mountains or towns.")
@@ -241,28 +364,39 @@ func place_track(c: Vector2i) -> bool:
 	if not try_spend(cost, Hex.center(c), false):
 		return false
 	controller.add_drag_cost(cost, Hex.center(c))
-	network.add_tile(c)
+	network.add_tile(c, from)
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("build")
 	return true
 
 
-## Build two adjacent tiles (they auto-connect). Used by scripted play and tests.
+## Build two adjacent tiles and link them (as a drag from a to b would).
 func build_edge(a: Vector2i, b: Vector2i) -> bool:
-	return Hex.dir_between(a, b) >= 0 and place_track(a) and place_track(b)
+	return Hex.dir_between(a, b) >= 0 and place_track(a) and place_track(b, a)
 
 
+## Cost of a station on c: the station, plus the track under it if there is none yet.
+func station_cost(c: Vector2i) -> int:
+	return Config.integer("costs.station") + (0 if network.has(c) else world.track_cost(c))
+
+
+## Build a station on c. On a tile without track it lays the track first (both paid
+## together, so it never builds just the track); that tile starts unlinked, like a
+## clicked track tile, until track is dragged into it.
 func place_station(c: Vector2i) -> Station:
-	if not network.has(c):
-		hud.toast("Stations must be placed on a track tile.")
-		sfx.play("error")
-		return null
 	if stations.has(c):
 		hud.toast("There is already a station here.")
 		sfx.play("error")
 		return null
-	if not try_spend(Config.integer("costs.station"), Hex.center(c)):
+	var needs_track := not network.has(c)
+	if needs_track and not world.can_hold_track(c):
+		hud.toast("Stations can't be built on mountains or towns.")
+		sfx.play("error")
 		return null
+	if not try_spend(station_cost(c), Hex.center(c)):
+		return null
+	if needs_track:
+		network.add_tile(c)
 	var town := world.town_near(c)
 	var base := town.name if town else "Depot"
 	var station_name := base
@@ -276,10 +410,6 @@ func place_station(c: Vector2i) -> Station:
 	stations[c] = st
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
-	if town:
-		hud.toast("%s now serves %s." % [st.display_name, town.name], 2.5)
-	else:
-		hud.toast("%s isn't near a town: use it as an interchange (Drop off) or a waypoint." % st.display_name, 4.0)
 	return st
 
 
@@ -297,11 +427,13 @@ func place_train(c: Vector2i) -> Train:
 	t.cell = c
 	_train_layer.add_child(t)
 	trains.append(t)
+	economy.clock_started = true  # the year (and tax) clock starts with the first train
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
 	controller.set_tool(BuildController.Tool.SELECT)
-	select_train(t)
-	controller.begin_stop_pick(t, 2)  # the Hud's PickBanner asks for stops A and B
+	deselect()
+	sfx.play("select")
+	controller.begin_stop_pick(t, 2)  # begin_setup; the Hud's PickBanner asks for stops A and B
 	return t
 
 
@@ -409,12 +541,49 @@ func _after_route_change() -> void:
 
 # ---------------------------------------------------------------- selection
 
+## Start setting up train t (BuildController.begin_stop_pick): select it (its stops are
+## outlined) and hide its panel, so the centred banner and cargo dialog have the screen.
+func begin_setup(t: Train) -> void:
+	if selected_train and selected_train != t and is_instance_valid(selected_train):
+		selected_train.selected = false
+	selected_train = t
+	t.selected = true
+	setup_train = t
+	# Deferred: Add stop's own button lives in the panel being hidden.
+	(func():
+		if setup_train == t:
+			hud.hide_info()).call_deferred()
+
+
+## Setup of a train is over (cargo dialog closed, or picking cancelled or
+## ended with nothing to ask): show its panel if it is still selected.
+func end_setup() -> void:
+	var t := setup_train
+	setup_train = null
+	if t and is_instance_valid(t) and selected_train == t and not hud.info_visible():
+		select_train(t)
+
+
 func select_train(t: Train) -> void:
 	deselect()
 	selected_train = t
 	t.selected = true
 	hud.show_info(TrainPanel.new(self, t))
 	sfx.play("select")
+
+
+## The train list's click: glide the camera to train t and open its panel. Refused while a
+## train is being set up (stop picking or the setup screen).
+func focus_train(t: Train) -> bool:
+	if t == null or not is_instance_valid(t) or not trains.has(t):
+		return false
+	if setup_train or controller.pick_train:
+		hud.toast("Finish setting up the train first.")
+		sfx.play("error")
+		return false
+	camera.focus_on(t.position)
+	select_train(t)
+	return true
 
 
 func select_station_or_town(town: Town, st: Station) -> void:

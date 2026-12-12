@@ -1,5 +1,6 @@
 class_name WorldGen
-## Procedural generation: noise terrain with a coastline, downhill rivers, then towns.
+## Procedural generation: noise terrain with a coastline, downhill rivers, then the starting
+## towns near the centre. add_towns places more towns later (at year ends).
 
 const T := GameData.Terrain
 const NAME_PREFIX := ["Ash", "Bright", "Cold", "Deep", "East", "Fair", "Green", "High", "Iron", "Kings", "Lake", "Mill",
@@ -11,7 +12,7 @@ const NAME_SUFFIX := ["ford", "ton", "field", "bury", "wood", "dale", "port", "h
 static func generate(map: WorldMap) -> void:
 	_terrain(map)
 	_rivers(map)
-	_towns(map)
+	_start_towns(map)
 	map.redraw_rivers()
 
 
@@ -99,47 +100,128 @@ static func _rivers(map: WorldMap) -> void:
 		made += 1
 
 
-static func _towns(map: WorldMap) -> void:
-	var candidates: Array[Vector2i] = []
-	for y in range(4, Hex.H - 4):
-		for x in range(4, Hex.W - 4):
-			var c := Vector2i(x, y)
-			if not map.is_land(c):
-				continue
-			var land := 0
-			for n in Hex.neighbors(c):
-				if map.is_land(n):
-					land += 1
-			if land >= 5:
-				candidates.append(c)
-	candidates.shuffle()
-	var used_names := {}
+## The starting towns: towns.start_count of them within towns.start_radius of the map centre
+## (the radius widens if the centre is mostly water), with at least one trade pair.
+static func _start_towns(map: WorldMap) -> void:
+	var mid := Vector2i(Hex.W / 2, Hex.H / 2)
+	var count := Config.integer("towns.start_count")
 	var spacing := Config.integer("map.town_min_spacing")
-	for c in candidates:
-		if map.towns.size() >= Config.integer("map.town_count"):
+	var picked: Array[Vector2i] = []
+	var radius := Config.integer("towns.start_radius")
+	while radius <= maxi(Hex.W, Hex.H):
+		var cands: Array[Vector2i] = []
+		for y in range(mid.y - radius, mid.y + radius + 1):
+			for x in range(mid.x - radius, mid.x + radius + 1):
+				var c := Vector2i(x, y)
+				if Hex.distance(c, mid) <= radius and _site_ok(map, c):
+					cands.append(c)
+		# Greedy picks can paint themselves into a corner: try a few shuffles.
+		for attempt in 20:
+			cands.shuffle()
+			picked.clear()
+			for c in cands:
+				if picked.size() >= count:
+					break
+				if picked.all(func(o: Vector2i) -> bool: return Hex.distance(c, o) >= spacing):
+					picked.append(c)
+			if picked.size() >= count:
+				break
+		if picked.size() >= count:
 			break
-		var ok := true
-		for other in map.towns:
-			if Hex.distance(c, other.center) < spacing:
-				ok = false
-				break
-		if not ok:
+		radius += 4
+	var made: Array[Town] = []
+	for c in picked:
+		made.append(_make_town(map, c))
+	for attempt in 30:
+		if has_trade_pair(made):
+			break
+		for t in made:
+			t.setup_economy()
+
+
+## True if some town makes a good that another town wants.
+static func has_trade_pair(towns: Array) -> bool:
+	for a: Town in towns:
+		for b: Town in towns:
+			if a != b and a.production.keys().any(func(r) -> bool: return b.demand.has(r)):
+				return true
+	return false
+
+
+## Adds up to n towns, each about GameData.town_distance hexes from its nearest town (usually
+## close), at least map.town_min_spacing from every town and towns.station_clearance from the
+## given station cells, never on track or stations. Returns the towns made (fewer than n if the
+## map has no room left).
+static func add_towns(map: WorldMap, n: int, stations: Array = []) -> Array[Town]:
+	var made: Array[Town] = []
+	if n <= 0:
+		return made
+	var spacing := Config.integer("map.town_min_spacing")
+	var clearance := Config.integer("towns.station_clearance")
+	var sites: Array[Vector2i] = []
+	var near := PackedInt32Array()  # distance from each site to its nearest town centre
+	for i in map.terrain.size():
+		var c := Hex.cell(i)
+		if not _site_ok(map, c) or stations.any(func(s: Vector2i) -> bool: return Hex.distance(c, s) < clearance):
 			continue
-		var town := Town.new()
-		town.center = c
-		town.name = _unique_name(used_names)
-		var tiles: Array[Vector2i] = [c]
-		var ns := Hex.neighbors(c)
-		ns.shuffle()
-		var extra := 2 + randi() % 3
-		for n in ns:
-			if extra == 0:
+		var d := 1 << 30
+		for t in map.towns:
+			d = mini(d, Hex.distance(c, t.center))
+		sites.append(c)
+		near.append(d)
+	for k in n:
+		var want := GameData.town_distance(randf())
+		var chosen := Vector2i(-1, -1)
+		# Look within 1 hex of the wanted distance, widening until something fits.
+		for tol in [1, 3, 6, 12, 1 << 20]:
+			var fits: Array[int] = []
+			for i in sites.size():
+				if near[i] >= spacing and absi(near[i] - want) <= tol:
+					fits.append(i)
+			if not fits.is_empty():
+				chosen = sites[fits.pick_random()]
 				break
-			if map.is_land(n):
-				tiles.append(n)
-				extra -= 1
-		map.add_town(town, tiles, WorldMap.SRC_TOWN_CENTER.pick_random())
-		town.setup_economy()
+		if chosen.x < 0 or not _site_ok(map, chosen):
+			break
+		var town := _make_town(map, chosen)
+		made.append(town)
+		for i in sites.size():
+			near[i] = mini(near[i], Hex.distance(sites[i], chosen))
+	return made
+
+
+## A town centre can go here: inland land (5+ land neighbours), away from the map edge,
+## not a town tile and free of track and stations.
+static func _site_ok(map: WorldMap, c: Vector2i) -> bool:
+	if c.x < 4 or c.y < 4 or c.x >= Hex.W - 4 or c.y >= Hex.H - 4:
+		return false
+	if not map.is_land(c) or map.town_at.has(c) or not map.is_tile_free.call(c):
+		return false
+	var land := 0
+	for nb in Hex.neighbors(c):
+		if map.is_land(nb):
+			land += 1
+	return land >= 5
+
+
+## Builds a town on c plus 2-4 free land neighbours and rolls its tier 1 economy.
+static func _make_town(map: WorldMap, c: Vector2i) -> Town:
+	var town := Town.new()
+	town.center = c
+	town.name = _unique_name(map.used_names)
+	var tiles: Array[Vector2i] = [c]
+	var ns := Hex.neighbors(c)
+	ns.shuffle()
+	var extra := 2 + randi() % 3
+	for nb in ns:
+		if extra == 0:
+			break
+		if map.is_land(nb) and not map.town_at.has(nb) and map.is_tile_free.call(nb):
+			tiles.append(nb)
+			extra -= 1
+	map.add_town(town, tiles, WorldMap.SRC_TOWN_CENTER.pick_random())
+	town.setup_economy()
+	return town
 
 
 static func _unique_name(used: Dictionary) -> String:

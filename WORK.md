@@ -574,3 +574,490 @@ Five requests in one change.
     - the panel's Cargo list
     - badge counts
     - new screenshots: `bulldoze_mode_cursor`, `cargo_setup_stop_A`, `cargo_setup_stop_B`
+
+## 2026-12-08: test run 2026-12-08_082130_8dec0aa-dirty, fixes applied
+
+Snapshot of the right-click bulldoze / banner / cargo dialog change, before it was committed. All suites passed except one intermittent `test_rail` failure. Balance: greedy and steady survive 8 years, the one-train bot goes bankrupt in year 7 (expected tax pressure); no balance changes.
+
+- **Test fix** (`tests/test_rail.gd`, `_sign_checks`): the "dead-end spur" was sometimes next to another ring tile, so it wasn't a dead end. The ring is now rotated so ring[0] has a buildable neighbour that touches no other track.
+- **Game fix** (`scripts/ui/hud.gd`): with `UiKit.PAD` 8 the year panel is ~189 px tall, so the fixed tops (toast 170, info panel 130) covered it. Added `Hud.below_year()`, now used by the toast, pick banner, info panel (top and room) and, in the change below, the cargo setup dialog. `TOAST_TOP` and `SETUP_TOP` removed. Merged by hand: `git apply --3way` refused because `hud.gd` had changed since the snapshot.
+- **Test fix** (`tests/test_input.gd`, `look_at_cells`): the band top is now `maxf(300, hud.below_year() + 150)`, so station clicks don't land on the banner.
+- Still open from that report: the small `UiKit.button` text (Sell, Close) is left as is.
+
+## 2026-12-08: station lays its own track, quicker centred train setup, all route goods selectable
+
+Three requests in one change.
+
+1. **Station on open land** (`main.gd`, `input/build_controller.gd`, `input/build_ghost.gd`, `ui/hud.gd`)
+   - `Main.place_station` lays the track first on a tile without track. `Main.station_cost(c)` = `costs.station` + `world.track_cost(c)` if needed, spent in one `try_spend`, so it never builds just the track. Refused on mountains and towns.
+   - The Station tool's hover is valid on any tile that can hold track. The text is now only the cost (`BuildController.station_cost_text`): "$Y" on track, "Track $X + Station $Y = $Z" on a bare tile. The "serves <town>" / "interchange / waypoint" text is gone (town tiles are still outlined), and so are the toasts after placing a station.
+   - The hologram draws the predicted track under the station on a bare tile.
+   - The toolbar hint says the track is laid too.
+2. **Train setup** (`main.gd`, `input/build_controller.gd`, `ui/hud.gd`, `ui/route_cargo_dialog.gd`)
+   - `place_train` selects the train (stops outlined) without opening its panel and sets `Main.setup_train`. `Main.end_setup()` opens the panel when the cargo dialog closes, picking is cancelled (`cancel_pick`), or there's nothing to ask.
+   - The PickBanner is centred (it only shifts left when a panel is open, i.e. Add route).
+   - RouteCargoDialog is now centred (horizontally, and vertically between `below_year()` and the toolbar) and asks one question per step, with only that step's toggle.
+   - Switching a good on moves straight to the next step (CargoList `on_choice`, deferred). Next/Done is gone (`SetupNext` removed); **Nothing here →** (`SetupNothing`) skips, Back keeps choices, Close (`SetupSkip`) ends early.
+   - Step order: drop off then pick up per new stop, holding a drop-off step while nothing is picked up elsewhere. A new train asks pick up A → drop off B → pick up B → drop off A (only if B picks something). Add route asks drop off then pick up at the new stop.
+3. **Every route good selectable** (`rail/train.gd`, `ui/cargo_list.gd`)
+   - `Train.route_goods()`: goods any station on the route has (town products, storage, any train's drop-offs there), plus cargo aboard and anything ticked.
+   - `Train.goods_for_stop(i, kind)` orders them with the likely choices first (`pickup_options` / `dropoff_options`).
+   - CargoList lists them all and never disables a toggle; the tooltips are neutral.
+- **Tests:**
+  - `test_edge`: a station on open land charges track + station, the hover text, refused on mountain/town, short of money builds nothing. The old "station off track refused" check is now "train off track refused".
+  - `test_rail`: `route_goods` covers both towns' products, and the `goods_for_stop` ordering.
+  - `test_input`: the station hover is only the cost; the panel is hidden during setup and opens after; the banner and dialog are centred and below the year panel; no Next button; pick-up-only rows covering all route goods; a click moves to B's drop-off, Back, Nothing here, B's drop-off, B's pick-up, then auto-close with "Route ready"; both panel toggles enabled; after Add route the panel stays open.
+  - Screenshots renamed: `cargo_setup_pickup_A`, `cargo_setup_dropoff_B`.
+
+## 2026-12-08: three starting towns, new towns every year
+
+The map no longer starts with 30 towns. The game starts with **3 towns near the centre**, and each
+paid year end adds more, based on all-time delivery income. Approved plan, plus a notice after the
+year-end dialog ("Due to your success, …").
+
+- **Config** (`data/config.json`): new `towns` block: `start_count` 3, `start_radius` 12,
+  `income_per_town` 3000, `min_per_year` 1, `max_per_year` 3, `min_distance` 9, `max_distance` 28,
+  `near_bias` 2.5, `station_clearance` 5, `notice_seconds` 6 (with `_notes`). `map.town_count` (30)
+  is now the cap on towns, no longer the number generated (`map._notes` says so).
+- **Start** (`world/world_gen.gd`): `_towns` → `_start_towns`: picks `start_count` town sites within
+  `start_radius` of the centre, at least `map.town_min_spacing` apart (20 shuffles of a greedy pick;
+  the radius grows by 4 if the centre doesn't fit them), then re-rolls the towns' goods (up to 30
+  times) until `has_trade_pair` (one town makes something another wants), so a first route always exists.
+  `Town.setup_economy` now clears the town's goods first so it can re-roll.
+- **Camera** (`main.gd`): `_focus_start_town` → `_focus_start_towns`: frames all starting towns, with
+  their labels, in the screen band between the top bars and the toolbar (`FOCUS_TOP` 200,
+  `FOCUS_BOTTOM` 260, `FOCUS_SIDE` 60 px), zoom between `CameraRig.MIN_ZOOM + 0.02` and 0.8.
+- **How many** (`core/game_data.gd`): `towns_due(total_income, added, current)` =
+  `floor(income / income_per_town) − added`, held to `[min_per_year, max_per_year]` and to
+  `map.town_count − current`. Towns added by the yearly minimum also count in `added`, so they use up
+  income credit. Money spent doesn't matter, only delivery income (`economy.totals.income`).
+- **Where** (`world/world_gen.gd`): `add_towns(map, n, stations)`: each town rolls
+  `GameData.town_distance(randf())` = `min + (max − min) · u^near_bias` (median ≈ 11 hexes) and goes on a random site
+  that far (±1, widening to ±3, 6, 12, any) from its **nearest town centre**, so the map grows outward from the
+  existing towns. Sites (`_site_ok`): land with 5+ land neighbours, 4+ from the map edge, not a town tile, no
+  track or station (`is_tile_free`), at least `town_min_spacing` from every town. Also at least
+  `station_clearance` (5) from every station, which is more than `trade.station_town_radius` + 1: a station's town is
+  fixed when it is placed, so a town appearing next to a depot would otherwise sit next to a station that
+  doesn't serve it. Nearest-town distances are kept per site and updated per new town (one pass over the map
+  per call, not per town). Town creation is shared in `_make_town` (extra tiles also avoid track and town tiles);
+  names stay unique across the game through `WorldMap.used_names`.
+- **Year end** (`main.gd`): `_end_year` clears last year's NEW tags, then, only if the bill was paid,
+  `new_towns = spawn_towns(towns_due(...))` and tags their labels NEW. `rep["new_towns"]` is a list of
+  `town_description(t)` ("Oakford: 11 tiles NE of Millton", using `WorldMap.nearest_town` and the new
+  `Hex.compass`). `spawn_towns(n)` (also used by tests) adds the towns, their labels
+  (`_add_town_label`, shared with the start, sets the label zoom scale) and counts `towns_added`.
+  `label_for(town)` finds a town's label.
+- **Notice** (`main.gd`): `continue_after_year` shows `new_towns_message(new_towns)` as a toast for
+  `towns.notice_seconds`: "Due to your success, a new town has appeared: Oakford." /
+  "Due to your success, 2 new towns have appeared: Oakford and Pinebrook." and a gold "New town!" bubble
+  over each, then empties `new_towns` so it shows once. No notice when bankrupt or nothing appeared.
+- **Year dialog** (`ui/year_dialog.gd`): a gold wrapped line `NewTowns` ("New towns: …") above the
+  Continue button; not shown when bankrupt.
+- **Town label** (`world/town_label.gd`): gold "NEW" tag (`NewTag`, `NEW_COLOR`) left of the name while
+  `is_new` (`set_new`, `has_new_tag`); the title row is now an HBox.
+- **Tests:**
+  - `test_util.start_game(tree, extra_towns := -1)`: by default fills the map to `map.town_count` with
+    `main.spawn_towns`, so the existing suites still find routes; pass 0 for the real start. `playtest.gd`
+    starts the scene directly, so balance runs see the real 3-town start.
+  - `test_game` now starts with 0 extra towns: start checks (3 towns, within the radius, spaced, a trade pair,
+    labels, all on screen), `towns_due` (min, per-income, subtracting added, max, cap), `town_distance` range and
+    median below the midpoint, `Hex.compass` for the 6 directions plus N/S, the notice wording (none, one, two,
+    three towns), then `_spawn_checks` fills the map past a station (not on track, spacing, station clearance,
+    unique names, description) before the old generation checks. `_economy_checks` moved before the spawn checks
+    because those spend money. New config keys are in `_config_checks`.
+  - `test_edge` year end: with room raised (`Config.data` edited, restored after), a paid year end adds towns by income,
+    the report lists them, NEW tags, clear of stations; after Continue the toast is the notice, shown once; the next
+    year clears the tags and still adds `min_per_year`; bankrupt adds none.
+  - `test_input`: the report's `NewTowns` line and Continue on screen; after clicking Continue the notice is on screen,
+    ≥ 19 px and clear of the info panel; the new town's label shows NEW (screenshots `year_dialog`, `new_towns_notice`,
+    `new_town_label`); the fresh game after "Start a new game" has 3 towns, all on screen below the top bars
+    (`start_towns`).
+- **Balance:** not tuned yet. Fewer towns early means fewer routes in year 1; run `playtest.gd` with
+  several bots to check `income_per_town` and the tax curve.
+
+## 2026-12-08: yellow year time bar
+
+Asked for "right away" (no plan step).
+- `scripts/ui/hud.gd`: the year progress bar (top centre, `_year_bar`) gets a yellow fill stylebox, `Hud.YEAR_BAR_COLOR` = (1.0, 0.85, 0.2), corner radius 3. Previously it used Godot's default fill.
+- No test added; it's purely cosmetic and shows in every `test_input` screenshot.
+
+## 2026-12-08: panel hidden during any setup, one setup step per station, only shared goods listed
+
+- **Panel hidden during any setup** (`main.gd`, `input/build_controller.gd`, `ui/train_panel.gd`)
+  - `BuildController.begin_stop_pick` now calls `Main.begin_setup(train)`, which selects the train (stops outlined), sets `setup_train` and hides the info panel. The hide is deferred, because Add route's button is inside that panel.
+  - Covers both placing a train and Add route. `Main.end_setup()` brings the panel back after Cancel, after picking ends with nothing to ask, or when the dialog closes.
+  - With the panel never visible while picking, its **Cancel adding** button (`CancelPick`) and the pick hint label were removed; the PickBanner's Cancel is the way out. CLAUDE.md control names updated.
+  - `place_train` no longer sets up selection itself.
+- **One step per station** (`ui/route_cargo_dialog.gd`)
+  - Each new STOP stop is one step ("Step 1 of 2", "Stop A: name", "What should the train do here? ↑ Pick up or ↓ Drop off").
+  - The CargoList shows both toggles per row, and switching either on moves to the next station.
+  - Replaces the pick-up/drop-off steps and the held drop-off / revisit logic (`current_kind`, `_held`, `_picked_elsewhere` removed).
+- **Only shared goods** (`rail/train.gd`, `ui/cargo_list.gd`)
+  - `Train.station_goods(st)`: what a station's town makes or wants, plus what's stored there.
+  - `Train.shared_goods(i)`: goods this station has that another station on the route also has, plus anything ticked at the stop or on board (so it can be unticked); empty for PASS.
+  - CargoList (dialog and panel) lists exactly these; toggles stay enabled.
+  - Replaces `route_goods` / `goods_for_stop` from the previous change.
+- **Tests:**
+  - `test_rail`: `shared_goods` lists only, and all, goods A shares with the other route stations (B and the waypoint); PASS lists nothing.
+  - `test_input`:
+    - the dialog has both side-by-side toggles per row
+    - rows match `shared_goods`, and A-only goods aren't listed
+    - a click moves to stop B; Back, Nothing here, then a drop-off at B auto-closes the dialog and the panel opens
+    - Add route hides the panel, the banner is centred, there's no `CancelPick`, and the panel is back after Cancel and after Close
+  - Screenshots: `cargo_setup_stop_A`, `cargo_setup_stop_B`, `adding_route`.
+
+## 2026-12-12: Windows build
+
+- Downloaded the official Godot 4.7.2 export templates (`Godot_v4.7.2-stable_export_templates.tpz`, 1.28 GB, from the Godot GitHub releases; user approved). Its `version.txt` reads `4.7.2.stable`. Only `version.txt` and the four `windows_*_x86_64*.exe` templates were copied, unmodified, into `~/.local/share/godot/export_templates/4.7.2.stable/` (outside the repo; lost on container rebuild).
+- New `export_presets.cfg` with one preset, "Windows Desktop":
+
+  | Setting | Value |
+  |---|---|
+  | architecture | x86_64 |
+  | `embed_pck` | true (one .exe) |
+  | `s3tc_bptc` | on |
+  | `include_filter` | `*.json` |
+  | `exclude_filter` | `tests/*` |
+  | `modify_resources` | false (no rcedit on Linux, so default icon) |
+  | product name | "Hex Rails" |
+  | output | `builds/windows/HexRails.exe` |
+
+- New `builds/` folder with `.gdignore` (Godot never imports it) and a `.gitignore` entry (builds aren't committed).
+- Built from the working copy as of this date, including the uncommitted setup-dialog / shared-goods / yellow year bar changes. Export exit 0, no errors or warnings; 205 files packed, including `data/config.json`; nothing from `tests/`, `test-subagent/` or `builds/`. `HexRails.exe` is 110 MB (PE "MZ" header).
+- Smoke test: `godot --headless --main-pack builds/windows/HexRails.exe --quit-after 300` ran with no errors. The .exe itself wasn't run (no Windows here).
+- CLAUDE.md: layout (`builds/`, `export_presets.cfg`) and a "Building" section. IMPLEMENTATION.md: the export note in Configuration.
+- The planned "bulldoze removes trains" change was not started (the user asked for the build only).
+
+## 2026-12-12: always fork tasks into subagents (workflow)
+
+Doc-only change to `CLAUDE.md`, at the user's request, so planning and implementation run in parallel
+with the conversation:
+
+- Process step 1: plans are drafted in a background forked subagent; a new request during that gets its
+  own planning fork; the main agent checks drafts before presenting them.
+- Process step 2: "split across subagents when it divides cleanly … don't split small tasks" →
+  "always do the work in forked subagents" (one fork for small tasks, one per layer/feature otherwise),
+  keeping the shared-file ownership and non-overlap rules.
+- Parallel agents: the main agent coordinates and reviews and doesn't edit game code itself; it checks a
+  fork's diff and import check before reporting.
+
+No code, IMPLEMENTATION.md or test changes; no tests needed.
+
+## 2026-12-12: track links only where dragged (side-by-side track)
+
+Track used to link to every neighbouring track tile when placed, so parallel lines merged into one
+wide junction. Now tiles link only along a drag; joining existing track is free (user decision).
+
+- `rail/track_network.gd`: `NO_CELL`; `add_tile(c, from := NO_CELL)` links only to `from` (was: every
+  neighbour with track); new `link(a, b) -> bool`; `predict_mask(c, from := NO_CELL)` = current mask
+  (0 for a new tile) plus the bit toward `from`.
+- `main.gd`: `place_track(c, from)`: new tile → charged, `add_tile(c, from)`; existing tile with an
+  unlinked neighbouring `from` → `network.link`, free, screen bob + "build" sound. `build_edge(a, b)`
+  = `place_track(a) and place_track(b, a)`. A station on bare land lays an unlinked tile.
+- `input/build_controller.gd`: `_on_drag` passes `line[i - 1]` as `from`; `drag_from()`, `_joins(c)`;
+  hover text "Connect track" when a drag would join existing track (rarely seen: tiles build as soon as
+  the cursor enters them).
+- `input/build_ghost.gd`: `update_for(tool, c, valid, from)`; a click's hologram is a lone tile, a drag's
+  links to `from`; neighbour previews only for the new link.
+- Tests: `test_util.build_path` links each tile to the previous one; new `U.parallel_rows(main, n)`
+  (two rows directly above each other, clear of track and towns). Every connected-line loop in
+  `test_game`, `test_rail`, `test_edge`, `test_all` and `tests/bot.gd` now passes the previous cell
+  (test_rail closes its ring explicitly; spur, depot branch, shore→sea, the cut rebuild and the
+  vertical-run branch link to the tile they come from). New `test_rail::_linking_checks`; test_edge
+  hologram checks for click vs drag; test_input: `drag_cells` helper, lone-tile hologram (shot
+  `track_ghost_lone` replaces `track_ghost_joins`), parallel lines by real drag (shots `parallel_track`,
+  `parallel_track_joined`).
+- No config changes. Tests not yet run.
+
+## 2026-12-12: concise top money/tax bar
+
+The top-centre year panel was four rows of small text; it is now short and puts the deadline first.
+
+- `ui/hud.gd` (`_build_year`, `update_top`):
+  - "Year 3" row (26) + "Tax due in 1:42  ·  est. $1,800 (tax $1,500 + upkeep $300)" (15) +
+    "Next year: tax rises +$700 to $2,200 · upkeep +5%" (14, orange) → hourglass + "Tax due in 1:42" (26),
+    the year bar, "Bill $1,800  ·  Year 3" (18; "Bill"/"· Year 3" light grey, amount green/red).
+  - Countdown colour: white (`TAX_OK_COLOR`), yellow (`TAX_WARN_COLOR` 1, 0.85, 0.2) in the last
+    `ui.tax_warn_seconds`, red (`TAX_DANGER_COLOR` 1, 0.45, 0.4) in the last `ui.tax_alarm_seconds` or when
+    money < bill; pulses (alpha 0.55–1, real time) in the alarm window. Year bar fill red when broke; the
+    money label's red is now the same colour. `tax_color()` for tests.
+  - Breakdown and next year's rise moved to the panel tooltip ("Bill: tax $X + upkeep $Y.\nNext year: …");
+    the panel catches the mouse (children pass it) so the tooltip shows. `_rise_label` removed.
+- `data/config.json`: new `ui` section: `tax_warn_seconds` 30, `tax_alarm_seconds` 10 (+ `_notes`).
+- `tests/test_input.gd`: the `_rise_label` check → tooltip check; new checks for the countdown text, bill
+  line, panel height < 130 px, white/yellow/red countdown and red bar when broke; shots `top_bar`,
+  `top_bar_broke`. Written by the HUD fork as a snippet and applied by the main agent after the track fork
+  released test_input.gd. Tests not yet run.
+
+## 2026-12-12: 2–3 new towns every year, new-towns dialog
+
+- `data/config.json`: `towns.min_per_year` 1 → 2 (`max_per_year` stays 3; both configurable), so every
+  paid year adds 2–3 towns (still capped by `map.town_count` and free sites; none when bankrupt).
+  `towns.notice_seconds` (6) removed with the toast; `_notes` updated.
+- New `ui/new_towns_dialog.gd` (`NewTownsDialog`): after Continue on the year report, while still paused:
+  "New towns!", the `new_towns_message` heading (`NewTownsHeading`), one row per town (name, "11 tiles NE
+  of Millton", Makes/Wants icons with tooltips), OK `NewTownsOK`. The dim backdrop eats clicks.
+- `main.gd`: `continue_after_year` opens it when `new_towns` is non-empty (else resumes as before); new
+  `close_new_towns()` closes it, resumes, plays the "New town!" bubbles, clears `new_towns` (no-op when
+  not open). `restart` closes both dialogs. The "Due to your success…" toast is gone.
+- `ui/hud.gd`: `new_towns_dialog`, `show_new_towns(towns)`, `close_new_towns_dialog()`.
+- Year panel (user request, done without a plan): a small centred "Year 3" (font 16) is now the panel's
+  first row; the bill row is just "Bill $1,800" (was "Bill $1,800 · Year 3").
+- Tests: test_game drops `notice_seconds` from the config list, checks min ≥ 2 ≤ max; test_edge checks
+  the dialog after Continue (paused, rows, no toast, clock frozen), OK resumes, second close is a no-op,
+  none when bankrupt; test_input clicks Continue → dialog on screen (shot `new_towns_dialog`, text ≥ 19 px,
+  outside clicks ignored) → `NewTownsOK` resumes (replaces the toast checks and `new_towns_notice` shot);
+  "Year N" above and smaller than the countdown; panel-height limit 130 → 160 px (estimate, confirm from
+  the `top_bar` shot).
+- CLAUDE.md: `NewTownsOK` added to rule 4, `new_towns_dialog` to the layout, `close_new_towns` to the
+  actions, `NewTownsDialog` to the paused-node list.
+- Needed `godot --headless --path . --import` once so the new `class_name` registers. Tests not yet run.
+
+## 2026-12-12: CLAUDE.md note on shared files in parallel forks (workflow)
+
+Doc-only. Parallel agents section: when two tasks need the same shared file, the owning fork edits it and
+the other returns its edits as a snippet the main agent applies afterwards; a small follow-up touching a
+running fork's files is sent to that fork with `SendMessage`; worktrees aren't used while the working copy
+has uncommitted changes (they start from the last commit). No code or tests.
+
+## 2026-12-12: speed-scaled drag brush for Track and Bulldoze; Tab cycles game speed
+
+Track placing was too sensitive: the drag switched cell whenever the cursor crossed a hex border, and
+with drag-only linking every wobble made a stray link.
+
+- `input/build_controller.gd`: `mouse_speed` (screen px/s, exponential smoothing on real time, decays
+  when the mouse stops; `_update_speed` in `_process`); `brush_radius()` = lerp(`brush_slow`, `brush_fast`,
+  clamp(speed / `brush_speed_ref`)) × 60 world px (half a tile, so zoom-independent; only the speed is
+  measured on screen); static `drag_target(world_pos, radius)` checks the cursor cell + 6 neighbours for
+  the nearest centre within the radius, else `NO_CELL`. Drag motion goes through it: Track fills the gap
+  from `_drag_last` with `Hex.line`, Bulldoze takes only the target (no fill-in). Clicks unchanged
+  (nearest cell). While dragging, hover/hologram follow the brush target (stay on the last cell in the
+  gap). `_draw_brush`: faint circle with Track/Bulldoze active, brighter while dragging, red for Bulldoze,
+  plus a ring on the next target. Tab handled in `_input` (marked handled so focused HUD buttons don't
+  swallow it).
+- `main.gd`: new action `cycle_speed()` (next of `speed.steps`, wrapping; from pause resumes one step
+  after the pre-pause speed; via `set_speed`).
+- `ui/hud.gd`: controls help gains "Tab: speed". `ui/speed_bar.gd`: button tooltips "Speed N× [Tab: next
+  speed]".
+- `data/config.json`: new `input` section: `brush_slow` 0.8, `brush_fast` 0.35, `brush_speed_ref` 1500,
+  `brush_smoothing` 0.1 (+ `_notes`). Not added to `test_game::_config_checks`.
+- Tests: test_edge brush radius / `drag_target` / `cycle_speed` checks; test_input wobbly slow drag (one
+  straight row, ≤ 2 links, shot `brush_circle`), wobbly bulldoze drag removes only touched tiles, fast
+  diagonal sweep connected (shot `brush_fast_sweep`), Tab cycling incl. from pause and with Finances
+  focused. `drag_cells` unchanged (centre to centre). CLAUDE.md: `cycle_speed` added to the action list.
+  Tests not yet run.
+
+## 2026-12-12: flat bottom bar, info in tooltips
+
+The bottom area was a hint line (often 2–3 lines), 88 px tool buttons and a wrapping controls line,
+plus a separate speed box bottom-right. Now it is one flat strip of buttons only.
+
+- `ui/hud.gd`: `_build_toolbar` makes one row: 5 tool buttons (`TOOL_BUTTON_SIZE` 88×88 → 64×64), divider,
+  "?" button `ControlsHelp` (`HELP_BUTTON_SIZE` 48×64), divider, the SpeedBar. `tool_tooltip(t)` = "Name [key]:
+  " + `tool_hint(t)` (rewritten short, costs from config; stale "joins nearby track by itself" removed) +
+  "(click again to put it away)". `controls_help_text()` for the ? tooltip: the no-tool hint, then one
+  control per line (WASD/arrows/middle-drag, wheel, 1–5, Esc/right-click, right-click bulldoze, Space, Tab, F).
+  Removed `_hint_label`, `hint_text()`, `HINT_FONT`, `HINT_WIDTH`, `_build_speed_bar()` and the hint relayout
+  in `set_tool`.
+- `ui/speed_bar.gd`: an HBoxContainer inside the strip; no panel, no `SpeedStatus` label; pause lights
+  orange; `status_text()` computed from the speed (tests); tooltips via `UiKit.tip`.
+- `ui/tool_icon.gd`: `KEY_FONT` 17 → 13 and key number repositioned for 64 px buttons.
+- `tests/test_input.gd`: hint checks → tooltip checks (sign tooltip, ? tooltip starts with the no-tool
+  hint); shot `sign_help` dropped; button size checks ≥ 64 and < 80; speed bar "clear of toolbar" → inside
+  the strip; new `_bottom_bar_checks()` (height < 100, no labels, one row within 4 px, every button has a
+  tooltip, ? lists the keys, on screen at 1600×900 and after resizing to 1280×720; shots `bottom_bar`,
+  `bottom_bar_1280`). CLAUDE.md rule 4 gains `ControlsHelp`. Tests not yet run.
+
+## 2026-12-12: new-towns dialog after losing (bug fix, defensive)
+
+User report: the new-towns dialog appeared after losing. The cause could not be reproduced in the current
+code: `_end_year` only adds towns when the bill is paid, and the Bankrupt report's `DialogButton` calls
+`restart`, not `continue_after_year`. One real flaw was found: `restart()` unpaused the tree while the old
+scene lived until the end of the frame, so its `_process` could run another year end (the year sound
+played twice). Fixed defensively on every path:
+
+- `main.gd`: new `restarting` flag set by `restart()`: `_process` returns at once and `sim_delta` is 0;
+  `restart` also clears `new_towns`. `_end_year` closes any new-towns dialog on a lost year.
+  `continue_after_year` on a lost game starts a new game; `close_new_towns` never resumes a lost game.
+- `tests/test_edge.gd`: `_lost_game_checks()` (runs last, since it reloads the scene): Bankrupt button text,
+  stale dialog closed without resuming, `DialogButton` → `new_towns` cleared, both dialogs closed,
+  `restarting` set, no second year end, `sim_delta` 0, then a fresh year-1 game with no dialogs.
+- `tests/test_input.gd`: a real-click lost-game check (Bankrupt → `DialogButton` → fresh game, no
+  new-towns dialog), added with the brush-circle removal.
+- If the user still sees it, ask for the exact steps (it may have been an older build).
+
+## 2026-12-12: brush circle removed (too distracting)
+
+- `input/build_controller.gd`: removed `_draw_brush()` (cursor circle, its drag fill and the next-target
+  ring) and the per-frame redraw it needed with Track/Bulldoze active. Brush mechanics unchanged.
+- `tests/test_input.gd`: shot `brush_circle` → `brush_drag`; the existing end-of-run lost-game click now
+  also checks the fresh game has no new-towns dialog, empty `new_towns`, and no `NewTownsDialog` node a
+  frame later.
+
+## 2026-12-12: year clock waits for the first train
+
+The year and tax clock used to run from the first frame; now it waits until the player places a train.
+
+- `data/config.json`: new `economy` section: `clock_waits_for_train` true (+ `_notes`).
+- `economy/economy.gd`: `clock_started` (= not `clock_waits_for_train` at `_init`); `advance()` unchanged.
+- `main.gd`: `_process` runs the clock/year end only while `economy.clock_started`; `place_train` sets it
+  on success. Selling trains never stops it; `restart` makes a fresh Economy (waits again). Towns tick
+  regardless. Kept the `restarting` guard.
+- `ui/hud.gd`: waiting state in `update_top`: `WAIT_TEXT` "Year starts when your first train runs" at
+  `BILL_FONT` in `WAIT_COLOR` (the "Bill" grey), no pulse, hourglass alpha 0.4, empty grey bar
+  (`WAIT_BAR_COLOR`); `_set_tax_font(design)` swaps between `BILL_FONT` and `TAX_FONT`; `tax_color()`
+  returns `WAIT_COLOR` while waiting.
+- Tests: `test_util.start_game(tree, extra_towns := -1, clock_waits := false)` starts the clock by default;
+  `tests/playtest.gd` starts it for `BOT=idle` (which never places a train, so the run would never end);
+  test_game `_clock_checks` and the config key; test_edge: refused trains don't start the clock;
+  test_input (snippet from the clock fork, applied by the main agent after the brush-circle fork released
+  the file; loop vars renamed `wt`/`wc` to avoid a clash): waiting text grey and smaller (shot
+  `top_bar_waiting`), clock still for 30 frames, real Train-tool placement switches to the countdown.
+- CLAUDE.md "Writing tests": the `start_game` clock argument. Tests not yet run.
+
+## 2026-12-12: money and Finances moved into the bottom bar
+
+- `ui/hud.gd`: the top-left money panel is gone; `_build_money(row)` adds the coin (32 px), money label
+  `Money` (`MONEY_FONT` 24, was 30; min width 150 → 120; colours unchanged) and `FinancesButton` (text
+  "Finances [F]" → "Finances", 64 px tall, tooltip "Finances [F]: income, spending and the money graph.")
+  at the left of the bottom strip, then a divider before the tools. Nothing else was positioned from the
+  old panel. Strip about 1,100–1,150 px wide (to be confirmed by the 1280×720 shot).
+- `tests/test_input.gd` `_bottom_bar_checks`: the money is the strip's only text; one more button; money
+  then Finances left of `Tool_Track`; Finances tooltip; money ≥ 19 px; nothing money-related in the
+  top-left 420×140. Tests not yet run.
+
+## 2026-12-12: Train setup screen shows every stop; "Add route" is now "Add stop"
+
+Asked: one setup screen listing all stops, each row = station, pick-up icons with counts (0 too), drop-off icons marked "wanted"; an Add stop button at the bottom; never call it "Add route".
+
+- `scripts/ui/route_cargo_dialog.gd` rewritten: one row per route stop (`SetupRow<i>`): stop letter + station in the stop colour, "↑ Pick up" `HFlowContainer` (`pickup_flow_<i>`) of icons badged with town stock + station storage, "↓ Drop off" flow (`dropoff_flow_<i>`) badged "wanted" where the town wants the good; PASS stops get a grey "passes through" row. Clicking an icon calls `main.toggle_stop_resource` and stays on the screen; counts refresh live, rebuild deferred when stops/goods change; rows in a ScrollContainer. Bottom: big `SetupAddStop` ("+ Add stop") and `SetupDone` ("Done ✓"). Removed `SetupNothing`, `SetupBack`, `SetupSkip` and the step methods (`current_stop`, `list`, `next`, `back`). Static helpers `pickup_goods`, `dropoff_goods`, `pickup_count`, `is_wanted`; `row_count`, `row`, `toggle`, `finish`, `fit(max_w, max_h)`. Defaults chosen: "all towns" = all stops on the route; drop-off lists goods the route can deliver (drop-off options plus wanted goods another stop makes/stores), "wanted" marks demand.
+- New `scripts/ui/cargo_icon_toggle.gd` (`CargoIconToggle`): 36 px icon + badge toggle, colored_toggle look, named `<kind>_<stop>_<res>`.
+- `hud.gd`: `show_cargo_setup(t)` (no stop list), `close_cargo_setup(end_setup := true)`, `SETUP_MAX_WIDTH` 1500 (width min(90% screen, 1500) − 40). Not re-placed on window resize by itself; tests call `relayout_cargo_setup()`.
+- `build_controller.gd`: `begin_stop_pick(train, count, from_setup := false)`; `_reopen_setup` brings the screen back after a pick or Cancel started from it.
+- `train_panel.gd`: "+ Add route" → "+ Add stop", control `AddRoute` → `AddStop`. Comments in main.gd, hud.gd, ui_kit.gd, cargo_list.gd updated.
+- CLAUDE.md rule 4: `AddRoute`, `SetupNothing`, `SetupBack`, `SetupSkip` → `AddStop`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`; layout lists `cargo_icon_toggle`.
+- Tests: test_rail (two rows after picking two stations; helper checks: counts 0→7, PASS empty, wanted / not wanted), test_edge (Add stop hides, Cancel restores same rows, close ends setup), test_input (rewritten setup checks; shots `cargo_setup_all`, `cargo_setup_1280`, `cargo_setup_add_stop`; `adding_route` → `adding_stop`; panel `AddStop` checks).
+
+## 2026-12-12: The one-way sign looks like a railway signal, arrow kept
+
+Asked: make the sign icon look like a train signal while keeping the arrow.
+
+- `scripts/rail/track_sign.gd`: drawn in code (no Sprite2D child). Shared `static func draw_signal(ci, at, dir_vec, k := 1.0, tint := Color.WHITE)`: dark base plate, grey post (`POST_H` 28), capsule head (`HEAD_W` 26 × `HEAD_H` 42) in `BG` with `RING` outline, lamps `LAMP_R` 9: top lit `LAMP_GO` green with glow holding `arrow.png` (dark `ARROW_TINT`, `ARROW_SIDE` 15) rotated to the exit, bottom dim `LAMP_STOP` red. `HEIGHT` 70 px (~0.5 tile; plan said ~0.6). Foot sits `OFFSET` 22 px toward the exit edge. Only the arrow rotates. Flip pop now tweens `_pop` 1.3 → 1. New `arrow_angle()`. Kept `TEXTURE`, `SCALE`, `BG`, `RING`, `cell`, `dir`, `setup`, `set_dir`; new `ARROW` preload.
+- `scripts/input/build_ghost.gd`: sign / remove-sign preview calls `TrackSign.draw_signal`; removed unused `_arrow_tex`.
+- `scripts/ui/tool_icon.gd`: toolbar icon draws the signal at 80% of the box height, arrow pointing east.
+- No config changes (visual only).
+- Tests: test_rail `_sign_checks` (no Sprite2D child; `arrow_angle()` equals the exit direction after a flip); test_input close-up shot `sign_signal_closeup` (camera zoomed to `CameraRig.MAX_ZOOM` on the junction, then restored).
+
+## 2026-12-12: Fix: train setup screen not placed when it opens
+
+The rewritten RouteCargoDialog only called `relayout_cargo_setup()` after a rebuild, so on first open it was never centred or sized (it sat at the top-left with its icon flows squeezed). `Hud.show_cargo_setup` now calls `relayout_cargo_setup()` after adding it, and the toolbar's `resized` handler re-places it too. There is still no handler for a pure window resize. File: `scripts/ui/hud.gd`. Covered by the existing test_input setup-screen checks (centred, on screen, shots `cargo_setup_all`, `cargo_setup_1280`).
+
+## 2026-12-12: Temporary "Setup screen (temp)" button in the train panel
+
+Asked: a temporary button in the train panel to open the train setup screen.
+
+- `scripts/ui/train_panel.gd`: grey `UiKit.button("Setup screen (temp)")` named `OpenSetup` under Add stop, with a tooltip; deferred `_open_setup()` calls `main.begin_setup(train)` (hides the panel) then `main.hud.show_cargo_setup(train)`; if every stop passes through it toasts "Every stop passes through: nothing to set up." and calls `main.end_setup()`. Ignored while another setup runs. Both pieces are marked `# TEMP: remove when no longer needed`. No main.gd / hud.gd changes: Done/Close already end setup and reopen the panel; Add stop returns to the screen.
+- CLAUDE.md rule 4 lists `OpenSetup` (temporary).
+- Test: test_input snippet (real click opens the centred screen with every stop and hides the panel, shot `setup_from_panel`, Done brings the panel back) to be applied once the train-list work releases test_input.gd.
+
+## 2026-12-12: Train list in the bottom-left; click a train to go to it
+
+Asked: a bottom-left list of every train with its cargo and full route; clicking one focuses the camera on it. Defaults approved: centre once (no follow), hidden with no trains, collapsible (starts expanded), a click also opens the train panel.
+
+- New `scripts/ui/train_list.gd` (`TrainList`, `WIDTH` 430, `ROW_FONT` 14, `ICON_SIZE` 20, `PASS_COLOR`, `ROW_LIT`): header "Trains (n)" + `TrainListToggle`; `TrainListScroll` with `TrainRow<n>` buttons (state, cargo icons with counts or "Empty", load; colour-coded route with ▶ next stop, PASS stops grey). Rows rebuild only when trains/stops/selection change. `_gui_input` accepts wheel events so the camera (which zooms in `_unhandled_input`) never sees them. Row height is computed by `_fit_row` from its lines + margins (wrapping RichText inside a Button); check the `train_list` shots.
+- `hud.gd`: `train_list`, `refresh_train_list()` (from `refresh_info`), `relayout_train_list()` / `_place_train_list()` (x 12, bottom 12 px above the strip; on toolbar resize, own resize, every refresh). Built after the info panel so overlays draw on top.
+- `main.gd`: action `focus_train(t) -> bool` (refused for unknown trains; toast "Finish setting up the train first." + error sound during setup/stop picking; else `camera.focus_on` + `select_train`).
+- `camera_rig.gd`: `focus_on(world_pos)` (sine ease-out tween, real time, works while paused, clamped; keyboard pan / middle drag stop it), `focusing()`, `map_limit()`.
+- Config: `ui.train_list_max_height_frac` 0.4; new `camera` section `focus_seconds` 0.35 (with `_notes`).
+- CLAUDE.md: rule 4 `TrainList`, `TrainListToggle`, `TrainRow<n>`; action list `focus_train`; layout `train_list`.
+- Tests: test_edge `_train_list_checks`; test_input `_train_list_checks` (uses the trains present then, usually 1; shots `train_list`, `train_list_focus`, `train_list_1280`).
+
+## 2026-12-12: Test fix: start_game waits for Main's _ready
+
+The test run (test-subagent/2026-12-12_021425_3079000-dirty, stopped early by the user) showed every suite crashing at `tests/test_util.gd` `start_game`: "Invalid assignment of property or key 'clock_started' ... on a base object of type 'Nil'". Cause: a node added from `SceneTree._initialize` only gets `_ready` once the main loop starts, so `main.economy` / `main.world` are still null right after `add_child`. Today's `start_game` changes (start the clock, fill towns) ran straight after `add_child`. Fix (test only, `tests/test_util.gd`): that setup runs on Main's `ready` signal (`CONNECT_ONE_SHOT`), or at once if Main is already ready; signature unchanged; callers already `await process_frame`. Checked in a throwaway copy: clock started, 30/30 towns. CLAUDE.md "Writing tests" now says to always await a frame before touching `main`.
+
+## 2026-12-12: Top-bar earnings estimate: economy helpers + config
+
+Part of "top bar should show an estimate of earnings, the expected tax and whether we make money" (approved: line `Earn ~$X · Tax $Y · ▲/▼ $Z`, "Tax" replaces "Bill", Tax always red, the amount is tax + upkeep).
+
+- `scripts/economy/economy.gd`: `income_rate()` (income of finance buckets starting within the last `estimate_window_seconds` plus the filling bucket, ÷ time from the earliest included bucket's start to now, so up to window + one 30 s bucket; game time, so pause/speed don't skew it), `year_time_left()`, `projected_income()`, `projected_profit(charge)`, `projected_money(charge)`, `estimate_ready()`.
+- `data/config.json` `economy`: `estimate_window_seconds` 60, `estimate_min_seconds` 20 (+ `_notes`).
+- Tests: test_game `_estimate_checks` and the two keys in `_config_checks`.
+- The HUD line itself is a separate entry (in progress).
+
+## 2026-12-12: Bigger, more visible Bulldoze banner
+
+Asked (no plan): make the red "right-click to stop" Bulldoze bar bigger and more visible.
+
+- `scripts/ui/tool_cursor.gd`: the small one-line tag in the bottom-left (size 18, dark red 0.55/0.1/0.08) is now a two-line banner centred just above the bottom strip (bottom-left is now money + TrainList; top-centre is where toasts, the pick banner and the setup screen start): "BULLDOZE" at `UiKit.size(28)` (drawn twice 1 px apart for weight) over "Right-click to stop" at 18; `BANNER_BG` (0.85, 0.15, 0.1, 0.95), 2 px white border, 10 px corners, from a StyleBoxFlat built once in `_init`; ~78 × 260 px. Screen frame `FRAME_WIDTH` 6 → 10. Frame and banner pulse in real time (`PULSE_SPEED` 4 rad/s, `PULSE_DEPTH` 0.25); redraws every frame while active. New consts `BANNER_BG`, `BANNER_BORDER`, `TITLE`, `HINT`, `TITLE_FONT`, `HINT_FONT`, `PULSE_SPEED`, `PULSE_DEPTH`; new `banner_rect()`. Cursor icon unchanged.
+- Test: test_input after `bulldoze_mode_cursor`: banner on screen, ≥ 60 px tall, centred, between the year panel and the strip; shot `bulldoze_banner` (applied once test_input.gd is free).
+
+## 2026-12-12: Top-bar earnings estimate: the HUD line ("Bill" → "Tax")
+
+- `scripts/ui/hud.gd`: the "Bill $X" row is now `EstimateLine` (`LINE_FONT` 18, renamed from `BILL_FONT`): `EarnEstimate` "Earn ~$X" (white `EARN_COLOR`; "Earn estimating…" before `estimate_ready`) · `TaxAmount` "Tax $X" (tax + upkeep, always red `TAX_AMOUNT_COLOR` (1, 0.45, 0.4)) · `ProfitEstimate` "▲ +$X" green / "▼ -$X" red from `projected_profit(due)`. While the clock waits only Tax shows. Tooltip: tax split, "Earning ~$X/min (last 60 s)", "At year end you'd have ~$Y after tax", a can't-cover warning, next year's rise. Renames: `_bill_label` → `_tax_amount_label`, `BILL_OK_COLOR` → `MONEY_OK_COLOR`, `BILL_FONT` → `LINE_FONT`; "bill" → "tax" in user-facing text. New `_update_estimate`, `_estimate_sep`, `estimate_texts()`, `profit_color()`. Countdown, year bar and bottom money colours unchanged.
+- Tests: test_input `_estimate_line_checks` (shots `top_bar_estimate`, `top_bar_estimate_1280`, `top_bar_estimate_loss`); the old Bill check now expects "Tax $".
+
+## 2026-12-12: Train list flush in the bottom-left corner
+
+Asked: make the bottom-left train list sit in the corner with no gap.
+- `hud.gd` `_place_train_list`: position `(12, toolbar_top − 12 − h)` → `(0, toolbar_top − h)`.
+- `train_list.gd`: panel corner radius 8 on all corners → 0 except top-right (8); border width → 0. Content margin unchanged.
+- test_input `_train_list_checks`: left edge 0 and bottom on the strip's top (±1 px) at 1600×900 and 1280×720, and no overlap with money / `FinancesButton` at both sizes.
+
+## 2026-12-12: Train list touches the screen bottom; 16 px padding
+
+Asked: no gap between the train list and the bottom of the screen, with ~16 px padding. Only the list moves.
+- `hud.gd` `_place_train_list`: `(0, toolbar_top − h)` → `(0, viewport_height − h)`. It already draws above the strip (added after the toolbar), so it covers the strip's left end (money / Finances) where they meet; the user accepted that (collapse with ▾).
+- `train_list.gd`: content margin `UiKit.gap(6)` (10 px) → `UiKit.gap(12)` (16 px).
+- test_input `_train_list_checks`: left 0 and bottom on the viewport bottom (±1 px) at both sizes; the money/Finances no-overlap checks removed; new checks that the list draws after the toolbar and its top stays below `below_year()`.
+
+## 2026-12-12: ASCII arrows in UI text (exported build font)
+
+Asked: use ASCII arrows; the Unicode ones break in the exported build (the default font lacks the glyphs).
+- `hud.gd`: verdict "▲ +$X" / "▼ -$X" → "^ +$X" / "v -$X" (colours unchanged).
+- `train_list.gd`: "→ B" → "-> B"; route joiner " → " → " -> "; next stop "▶" → "> "; collapse "▾"/"▴" → "v"/"^".
+- `train_panel.gd`: `KIND_ARROWS` ↑/↓ → "^"/"v"; stop delete "✕" → "x"; Cargo button "Cargo ▴/▾" → "Cargo ^/v".
+- `route_cargo_dialog.gd`: "↑ Pick up"/"↓ Drop off" → "^ Pick up"/"v Drop off"; hint text likewise; "Done ✓" → "Done".
+- `cargo_list.gd`: toggles "^ Pick up"/"v Drop off". Comments in `ui_kit.gd`, `main.gd` and the above also cleaned (the new check scans comments too). `·`, `…`, `−` left as they are.
+- Tests: test_input estimate checks expect "^ +$"/"v -$"; test_edge train-list check expects "> " + letter; new test_game `_ascii_ui_checks` (glyphs written as `\u` escapes in `BAD_GLYPHS`; also asserts > 20 scripts scanned).
+
+## 2026-12-12: Setup screen shows every resource (for now)
+
+Asked: for now show all resource icons in the train setup screen, so players can drop things off at any station.
+- `route_cargo_dialog.gd`: `const SHOW_ALL_GOODS := true` and `static func row_goods(t, i, kind)` (all resources in index order while on; else `pickup_goods` / `dropoff_goods`; PASS stops empty); `_row` and `_layout_key` use it. Badges unchanged. `Train.toggle_stop_resource` accepts any resource, so every icon toggles.
+- Note found while checking: `Logistics._drop_off` at a station with a town only unloads what the town accepts; the rest stays on the train (only townless stations store the rest). So "drop anywhere" doesn't yet put unwanted goods into a town station's storage. A rule change was proposed to the user.
+- Tests: test_rail `row_goods` checks; test_input both flows hold `res_count()` icons; "every icon inside the dialog" relaxed to the dialog's width (rows can scroll vertically).
+
+## 2026-12-12: Pass-through stops swap cargo; unsold drop-offs are stored at any station
+
+Asked: drop things off at any station, and "when passing through a station, trains should be able to drop off / on any resource". Defaults approved: PASS exchanges instantly without stopping; unsold drop-offs go into storage up to the cap; depots still start as PASS; no config key.
+
+Rules:
+- PASS stops keep their pick-up / drop-off lists. As the train reaches the tile it runs `Logistics.handle_stop` instantly (drop off → stash → pick up), with no braking, wait or state change, then moves on. STOP stops unchanged (arrive, exchange, wait `train.load_seconds`).
+- Drop-off at any station: the town buys what it wants (paid as before); the rest is stored up to `trade.station_storage_cap`; anything over stays aboard. Before, town stations kept the unsold goods on the train.
+- Loading: a later town drop-off stop counts `wanted(r)` + that station's free storage (depots still count full capacity), so trains load goods for "drop anywhere" stops.
+- Money still only through `economy.earn`; stored lots keep their origin (distance bonus).
+- Balance: relays via PASS skip the 2 s wait and every town station is now a depot; run playtest (greedy, steady) and test_all.
+
+Files:
+- `scripts/rail/train.gd`: `stop_resources`, `pickup_options`, `dropoff_options`, `shared_goods` no longer empty for PASS; `_pick_next` PASS branch calls `handle_stop` + `update_cars()` before `_advance_stop()`.
+- `scripts/rail/logistics.gd`: `_drop_off` always stores the rest; `downstream_want` adds free storage at town stops.
+- `scripts/ui/route_cargo_dialog.gd`: PASS rows show both groups (`row_goods`, `pickup_goods`, `dropoff_goods` treat PASS like STOP), grey `PassLabel<i>` under the station name; `has_steps()` false only with no stops.
+- `scripts/ui/train_panel.gd`: every card has `Cargo<i>` and its summary; PASS cards add `PassNote<i>`; new `MODE_TIP` / `CARGO_TIP` texts; next-stop marker "▸" → ">"; TEMP `_open_setup` toast only for a route with no stops.
+- CLAUDE.md: cargo-rules recipe and stop data model note.
+- Tests: test_rail (`_route_checks` PASS expectations reversed, storage-counts check, `_drop_semantics_checks` stores the unsold 15 and caps storage, new `_pass_exchange_checks`); test_edge comment only; test_input PASS UI block (shot `setup_pass_row`); test_game `BAD_GLYPHS` adds ▸ and ◂.
+
+## 2026-12-12: Unicode arrows restored (ASCII change reverted)
+
+Asked: change the arrows back from ASCII to what they were. Reverts "ASCII arrows in UI text" (and the "▸" → ">" swap from the pass-through change).
+- Restored: hud.gd verdict "▲ +$X" / "▼ -$X"; train_list.gd "→ B", route joiner " → ", next stop "▶ " (bbcode `[b]▶ %s[/b]`), collapse "▾"/"▴"; train_panel.gd `KIND_ARROWS` ↑/↓, delete "✕", "Cargo ▴/▾", next-stop "▸"; route_cargo_dialog.gd "↑ Pick up"/"↓ Drop off", hint, "Done ✓"; cargo_list.gd toggles; comments in ui_kit.gd and main.gd.
+- Removed test_game `_ascii_ui_checks` and `BAD_GLYPHS`. test_input estimate checks expect "▲ +$"/"▼ -$"; test_edge train-list check expects "▶ " + letter.
+- Known: the exported build's default font lacks these glyphs, so they may render as boxes there. Proper fix: bundle a font that has them (downloading one needs the user's approval, CLAUDE.md rule 7).
+
+## 2026-12-12: Towns' wanted goods no longer change over time (config switch, off)
+
+Asked: don't change goods over time; make it a config set to false.
+- `data/config.json` `town`: new `demand_changes` false (next to `demand_change_seconds` [90, 200]); new `town._notes` explaining both.
+- `scripts/world/town.gd` `tick()`: skips the demand-swap block when `town.demand_changes` is false. Stock/demand still accumulate; growth still adds demands; `_churn_timer` / `_churn_delay` kept.
+- Tests: test_game `_config_checks` has the key; new check that demand keys stay the same after 5 ticks of (max change time + 1) s; the existing churn check sets `Config.data["town"]["demand_changes"] = true` for itself and restores false.
+- The "shifting demand" challenge idea is dropped.

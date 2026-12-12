@@ -21,7 +21,10 @@ var permanent := {}    # res -> true for demands gained by growing (never replac
 var _churn_timer := 0.0
 
 
+## Rolls the town's tier 1 products and demands (again, if called twice).
 func setup_economy() -> void:
+	for d in [production, stock, demand, demand_rate, demand_cap, permanent]:
+		d.clear()
 	var p: Array = Config.value("town.initial_products")
 	for i in randi_range(int(p[0]), int(p[1])):
 		var r := GameData.pick_weighted_resource(production.keys(), 1)
@@ -61,6 +64,8 @@ func tick(delta: float) -> void:
 		stock[r] = minf(cap, stock[r] + production[r] * delta / 60.0)
 	for r in demand:
 		demand[r] = minf(demand_cap[r], demand[r] + demand_rate[r] * delta / 60.0)
+	if not Config.value("town.demand_changes"):
+		return  # towns keep their wants (config town.demand_changes false)
 	_churn_timer -= delta
 	if _churn_timer <= 0.0:
 		_churn_timer = _churn_delay()
