@@ -63,6 +63,7 @@ assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
 builds/              exported games (git-ignored, .gdignore'd); see BUILDING.md
 export_presets.cfg   export presets ("Windows Desktop")
+paseo.json           Paseo scripts: play, editor, import-check (buttons in the Paseo UI)
 ```
 
 It's a git repo, so commit only when the user agrees (step 4). `.godot/` is the import cache; never edit it.

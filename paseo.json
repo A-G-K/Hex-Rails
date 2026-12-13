@@ -1,0 +1,7 @@
+{
+  "scripts": {
+    "play": { "type": "script", "command": "godot --path ." },
+    "editor": { "type": "script", "command": "godot -e --path ." },
+    "import-check": { "type": "script", "command": "godot --headless --path . --quit" }
+  }
+}

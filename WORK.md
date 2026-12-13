@@ -1077,3 +1077,10 @@ Asked: change CLAUDE.md's forking to work with Paseo, and stop making tests comp
 - Testing in snapshots: each run gets a local Paseo workspace on `<run>/project`, archived after `REPORT.md` is saved.
 - `paseo.json` was not added: its format for one-shot scripts couldn't be confirmed (the only local example has `type: "service"` entries).
 - Size: 276 → 298 lines (the Paseo block). Tests: none (docs only); the import check passes.
+
+## 2026-12-12: Paseo buttons to run the game (paseo.json)
+Asked: a button in Paseo that runs the game.
+- New `paseo.json` with scripts `play` (`godot --path .`), `editor` (`godot -e --path .`) and `import-check` (`godot --headless --path . --quit`). All are `type: "script"` (one-off, no port).
+- Schema confirmed from the Paseo 0.21.1 app bundle: `{"scripts": {name: {command, type?: "script"|"service", port?}}}`, with the command run in the workspace directory.
+- No test-suite buttons, because tests must run in snapshots, not the working copy. No Windows .exe button (it can't run on Linux).
+- `CLAUDE.md` Layout lists `paseo.json`. Tests: none.
