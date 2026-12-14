@@ -1084,3 +1084,8 @@ Asked: a button in Paseo that runs the game.
 - Schema confirmed from the Paseo 0.21.1 app bundle: `{"scripts": {name: {command, type?: "script"|"service", port?}}}`, with the command run in the workspace directory.
 - No test-suite buttons, because tests must run in snapshots, not the working copy. No Windows .exe button (it can't run on Linux).
 - `CLAUDE.md` Layout lists `paseo.json`. Tests: none.
+
+## 2026-12-13: Planning no longer requires a subagent (doc-only)
+Asked: CLAUDE.md shouldn't force a subagent when making a plan.
+- `CLAUDE.md` step 1: the main agent drafts the plan itself. A background planning fork is optional, for big plans or to keep talking meanwhile. The process intro and the "Paseo agents" section no longer say planning runs in forks.
+- Tests: none (docs only).
