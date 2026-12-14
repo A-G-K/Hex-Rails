@@ -81,7 +81,8 @@ func refresh_label() -> void:
 	for ch in _contents_row.get_children():
 		_contents_row.remove_child(ch)
 		ch.queue_free()
-	var by_res := Cargo.summary(storage)
+	# A town station shows nothing here: the shared inventory is on the town's label.
+	var by_res := {} if town else Cargo.summary(storage)
 	_contents.visible = not by_res.is_empty()
 	if by_res.is_empty():
 		return
@@ -103,7 +104,7 @@ func refresh_label() -> void:
 	_contents.position = Vector2(-_contents.size.x * 0.5, CONTENTS_Y)
 
 
-## Stored goods shown on the map, {res: units}.
+## Stored goods shown on the map (townless stations only; a town's are on its TownLabel), {res: units}.
 func shown_contents() -> Dictionary:
 	return Cargo.summary(storage) if _contents.visible else {}
 

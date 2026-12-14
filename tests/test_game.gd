@@ -42,9 +42,9 @@ func _config_checks() -> void:
 	for key in ["start_money", "year_seconds", "costs.track", "costs.ocean_track", "costs.sign", "tax.base", "tax.growth_per_year",
 			"upkeep.train", "upkeep.growth_per_year", "train.capacity", "train.passing_speed_factor", "trade.station_storage_cap",
 			"town.growth", "finance_graph.sample_seconds", "speed.steps", "towns.start_count", "towns.start_radius",
-			"towns.income_per_town", "towns.min_per_year", "towns.max_per_year", "towns.min_distance", "towns.max_distance",
+			"towns.max_per_year", "towns.min_distance", "towns.max_distance",
 			"towns.near_bias", "towns.station_clearance", "economy.clock_waits_for_train",
-			"economy.estimate_window_seconds", "economy.estimate_min_seconds", "town.demand_changes"]:
+			"town.demand_changes"]:
 		U.check(Config.value(key) != null, "config has %s" % key)
 	var steps: Array = Config.value("speed.steps")
 	var rising := steps.size() >= 1 and float(steps[0]) > 0.0
@@ -77,18 +77,6 @@ func _start_town_checks(main) -> void:
 
 
 func _town_rule_checks() -> void:
-	var ipt := Config.integer("towns.income_per_town")
-	var lo := Config.integer("towns.min_per_year")
-	var hi := Config.integer("towns.max_per_year")
-	var cap := Config.integer("map.town_count")
-	U.check(lo >= 2 and hi >= lo, "every paid year adds at least 2 towns (towns.min_per_year %d, max %d)" % [lo, hi])
-	U.check(Config.value("towns.notice_seconds") == null, "the old new-towns toast timing is gone (a dialog shows them now)")
-	U.check(GameData.towns_due(0, 0, 3) == lo, "no income still adds towns.min_per_year town(s)")
-	U.check(GameData.towns_due(ipt * 2, 0, 3) == clampi(2, lo, hi), "one town per income_per_town earned")
-	U.check(GameData.towns_due(ipt * 5, 2, 5) == clampi(3, lo, hi), "towns already added are subtracted")
-	U.check(GameData.towns_due(ipt * 100, 0, 3) == hi, "at most towns.max_per_year a year")
-	U.check(GameData.towns_due(ipt * 100, 0, cap) == 0 and GameData.towns_due(ipt * 100, 0, cap - 1) == 1,
-		"never more than map.town_count towns")
 	var dlo := Config.integer("towns.min_distance")
 	var dhi := Config.integer("towns.max_distance")
 	U.check(GameData.town_distance(0.0) == dlo and GameData.town_distance(1.0) == dhi, "town distance spans min..max distance")
@@ -254,36 +242,6 @@ func _economy_checks(main) -> void:
 	U.check(eco.history_with_current()[-1]["expense"] == 40, "spending lands in the current bucket")
 	eco.money -= 60  # undo test money changes
 	eco.year_time = 0.0
-	_estimate_checks()
-
-
-## Year-end estimate helpers on a fresh Economy (game time starts at 0).
-func _estimate_checks() -> void:
-	var e := Economy.new()
-	var ys := e.year_seconds()
-	U.check(e.income_rate() == 0.0 and e.projected_income() == 0 and not e.estimate_ready(),
-		"estimate: no income gives rate 0, projected 0, not ready yet")
-	e.advance(10.0)
-	e.earn(300, 1)
-	U.check(is_equal_approx(e.income_rate(), 30.0), "estimate: $300 in 10 s is $30/s (got %.2f)" % e.income_rate())
-	var expect := 300 + roundi(30.0 * (ys - 10.0))
-	U.check(e.projected_income() == expect, "estimate: projected income %d (got %d)" % [expect, e.projected_income()])
-	U.check(e.projected_profit(1000) == expect - 1000 and e.projected_profit(1000) > 0, "estimate: profit above a small charge")
-	U.check(e.projected_profit(expect + 500) == -500, "estimate: a charge above the income gives a loss")
-	U.check(e.projected_money(1000) == e.money + roundi(30.0 * (ys - 10.0)) - 1000, "estimate: money after the charge")
-	var r := e.income_rate()
-	var p := e.projected_income()
-	U.check(e.income_rate() == r and e.projected_income() == p, "estimate: unchanged while the clock is stopped (paused)")
-	e.advance(0.0)
-	U.check(e.income_rate() == r, "estimate: unchanged by a zero-length (paused) tick")
-	U.check(not e.estimate_ready(), "estimate: not ready at 10 s")
-	e.advance(Config.num("economy.estimate_min_seconds"))
-	U.check(e.estimate_ready(), "estimate: ready after economy.estimate_min_seconds")
-	# Old income drops out of the window.
-	e.advance(Config.num("economy.estimate_window_seconds") + 2.0 * Config.num("finance_graph.sample_seconds"))
-	U.check(e.income_rate() == 0.0, "estimate: income older than the window drops out (rate %.2f)" % e.income_rate())
-	e.earn(500, 1)
-	U.check(e.income_rate() > 0.0 and e.projected_income() > 800, "estimate: new income counts again, year income kept")
 
 
 func _growth_checks(main) -> void:

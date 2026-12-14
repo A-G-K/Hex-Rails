@@ -77,16 +77,16 @@ easy to break:
 - **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `place_train`,
   `place_sign`, `bulldoze`, `add_stop`, `remove_stop`, `cycle_stop_mode`, `toggle_stop_resource`,
   `sell_train`, `focus_train`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns`,
-  `cycle_speed`, `restart`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
+  `cycle_speed`, `restart`, `open_train_setup`, `confirm_sell_train`, `continue_endless`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
   input code.
-- **Untyped back-references to Main** (`Train.world`, `BuildController.main`, `Hud.main`, `TrainPanel.main`,
-  `StationPanel.main`) aren't checked at parse time, so a renamed Main member fails only at runtime. Grep
+- **Untyped back-references to Main** (`Train.world`, `BuildController.main`, `Hud.main`, `StationPanel.main`) aren't checked at parse time, so a renamed Main member fails only at runtime. Grep
   `scripts/` and `tests/` before renaming anything.
 - **Game speed:** everything that simulates (town ticks, the economy and year clock, trains) uses
   `main.sim_delta(delta)` (0 while paused, ×2, ×4). The camera, input, UI and effects use real `delta`. Don't use
   `Engine.time_scale` (the tests' `U.run_until` sets it) or tree pause (the year dialog uses it).
-- **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes (`Sfx`, `YearDialog`, `NewTownsDialog`,
-  `ScreenBob`) run then.
+- **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes run then: `Sfx`, `ScreenBob` and every
+  `ModalDialog` (`YearDialog`, `NewTownsDialog`, `WinDialog`, confirms). Every open `ModalDialog` also sets game speed
+  to 0 (`Main.push_modal_pause`/`pop_modal_pause`, counted).
 - **Train path:** trains go from anchor to shared edge midpoint to the next anchor (`network.anchor(c)`,
   `TrackNetwork.edge_mid`), not centre to centre, because chord tiles are drawn straight between edge midpoints.
   Stations, signs and the hover outline stay at `Hex.center`. Trains re-plan with `network.find_path` at every
@@ -126,9 +126,10 @@ easy to break:
      renders as a white box. Keep it in a member or const.
    - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd` and `test_edge.gd`:** `FinancesButton`,
-   `CloseFinances`, `AddStop`, `OpenSetup` (temporary), `TrainList`, `TrainListToggle`, `TrainRow<n>`,
-   `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `StopUp<i>`, `StopDown<i>`, `StopRemove<i>`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`,
-   `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ControlsHelp`, the toolbar buttons
+   `CloseFinances`, `TrainList`, `TrainListToggle`, `TrainRow<n>`, `TrainSetup<n>`, `TrainSell<n>`,
+   `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `StopUp<i>`, `StopDown<i>`, `StopRemove<i>`,
+   `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
+   `WinContinue`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
    `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate the

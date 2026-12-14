@@ -197,12 +197,12 @@ func _initialize() -> void:
 
 	# --- bulldoze a station on the route
 	main.select_train(t)
-	main.bulldoze(sb.cell)
+	main.bulldoze(sb.cell, true)
 	await process_frame
 	U.check(t.stops.size() == 1 and t.stops[0]["station"] == sa, "bulldozed station is removed from the train's route")
 	U.check(t.status_text() != "", "status still works: " + t.status_text())
 	main.hud.refresh_info()
-	main.bulldoze(sa.cell)
+	main.bulldoze(sa.cell, true)
 	await process_frame
 	U.check(t.stops.is_empty() and t.state == Train.State.IDLE and "Idle" in t.status_text(), "no stations left -> idle")
 	sa = main.place_station(path[0])
@@ -242,27 +242,6 @@ func _initialize() -> void:
 	U.check(Cargo.total(t.cargo, unwanted) == 0, "cargo nobody wants is left at the station")
 	var stash: Station = t.current_station()
 	U.check(Cargo.total(stash.storage, unwanted) == t.capacity, "...in the station's storage (%d)" % Cargo.total(stash.storage, unwanted))
-
-	# --- station storage cap (any station stores unsold drop-offs; here two depots)
-	var cap := Config.integer("trade.station_storage_cap")
-	var dl: Array = U.straight_land(main, 3)
-	U.build_path(main, dl)
-	var d0: Station = main.place_station(dl[0])
-	var d1: Station = main.place_station(dl[2])
-	U.check(d0.town == null and d1.town == null, "two depots away from towns")
-	Cargo.add(d0.storage, unwanted, cap - 5, Vector2i(2, 2))
-	var t2: Train = main.place_train(dl[1])
-	main.controller.cancel_pick()
-	main.add_stop(t2, d0)
-	main.add_stop(t2, d1)
-	main.cycle_stop_mode(t2, 0)
-	main.cycle_stop_mode(t2, 1)
-	main.toggle_stop_resource(t2, 0, Train.DROPOFF, unwanted)
-	U.check(unwanted in t2.stop_resources(0, Train.DROPOFF), "chose to drop off the extra goods at the depot")
-	t2.cargo = [{"res": unwanted, "n": 20, "origin": Vector2i(3, 3)}]
-	await U.run_until(self, func(): return t2.state == Train.State.LOADING and t2.cell == d0.cell, 60 * 30)
-	U.check(d0.storage_total() == cap and Cargo.total(t2.cargo, unwanted) == 15, "drop off stops at the storage cap (%d stored, %d kept)" % [d0.storage_total(), Cargo.total(t2.cargo, unwanted)])
-	main.sell_train(t2)
 
 	# --- towns never grow onto track or stations
 	var town: Town = sa.town
@@ -409,7 +388,6 @@ func _initialize() -> void:
 	var cap0: int = Config.data["map"]["town_count"]
 	Config.data["map"]["town_count"] = main.world.towns.size() + 5
 	var towns0: int = main.world.towns.size()
-	main.economy.totals["income"] = Config.integer("towns.income_per_town") * (main.towns_added + 2)
 	main.controller.set_tool(BuildController.Tool.TRACK)
 	main.controller.dragging = true
 	main.economy.year_time = main.economy.year_seconds() - 0.001
@@ -417,8 +395,7 @@ func _initialize() -> void:
 	await process_frame
 	U.check(paused and not main.controller.dragging and main.hud.dialog != null, "year end pauses and cancels a drag")
 	var added: Array = main.new_towns.duplicate()
-	U.check(added.size() == clampi(2, Config.integer("towns.min_per_year"), Config.integer("towns.max_per_year"))
-		and main.world.towns.size() == towns0 + added.size(), "a paid year end adds towns by income (%d)" % added.size())
+	U.check(main.world.towns.size() == towns0 + added.size(), "a paid year end adds the new towns to the map (%d)" % added.size())
 	var nt_label: Label = main.hud.dialog.find_child("NewTowns", true, false)
 	U.check(nt_label != null and added.all(func(t): return nt_label.text.contains(t.name)), "the year report lists the new towns: %s" % (nt_label.text if nt_label else "none"))
 	U.check(added.all(func(t): return main.label_for(t) != null and main.label_for(t).is_new), "new towns' labels are tagged NEW")
@@ -451,7 +428,6 @@ func _initialize() -> void:
 	await process_frame
 	U.check(not main.economy.game_over and main.economy.money == 0, "exactly enough money survives with $0")
 	U.check(added.all(func(t): return not main.label_for(t).is_new), "last year's NEW tags clear at the next year end")
-	U.check(main.new_towns.size() == Config.integer("towns.min_per_year"), "a year with no new income still adds towns.min_per_year")
 	main.continue_after_year()
 	U.check(paused and main.hud.new_towns_dialog != null, "the dialog shows again for this year's towns")
 	main.close_new_towns()
@@ -483,7 +459,7 @@ func _train_list_checks(t: Train, path: Array) -> void:
 	var a_name: String = t.stops[0]["station"].display_name
 	var b_name: String = t.stops[1]["station"].display_name
 	U.check(rt.find(a_name) >= 0 and rt.find(b_name) > rt.find(a_name), "train list: the route lists every stop in order: " + rt)
-	U.check(rt.find("▶ " + TrainPanel._letter(t.stop_index)) >= 0, "train list: the next stop is marked ▶")
+	U.check(rt.find("▶ " + UiKit.stop_letter(t.stop_index)) >= 0, "train list: the next stop is marked ▶")
 	var top: Node = tl.row_for(t).get_node("Lines/Top")
 	U.check(t.cargo.is_empty() and top.find_child("Empty", false, false) != null, "train list: an empty train says empty")
 	var r0: int = 0
@@ -506,7 +482,7 @@ func _train_list_checks(t: Train, path: Array) -> void:
 	main.deselect()
 	main.camera.position = Vector2.ZERO
 	U.check(main.focus_train(t), "focus_train succeeds")
-	U.check(main.selected_train == t and main.hud.info_content is TrainPanel, "focus_train selects the train and opens its panel")
+	U.check(main.selected_train == t, "focus_train selects the train")
 	await U.run_until(self, func(): return not main.camera.focusing(), 120, 1.0)
 	U.check(main.camera.position.distance_to(t.position.clamp(Vector2.ZERO, main.camera.map_limit())) < 140.0,
 		"focus_train moves the camera to the train (%.0f px away)" % main.camera.position.distance_to(t.position))

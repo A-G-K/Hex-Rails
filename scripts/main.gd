@@ -27,6 +27,9 @@ var new_towns: Array[Town] = []
 var setup_train: Train
 ## Simulation speed: 0 = paused, else one of config speed.steps. See sim_delta().
 var speed := 1.0
+## True once the player chose to keep playing after the win year (win dialog's Continue).
+var endless := false
+var _pending_report := {}  # year report held back while the win dialog is open
 
 var _station_layer: Node2D
 var _label_layer: Node2D
@@ -43,6 +46,9 @@ var _setup_resume_speed := 0.0
 ## What the year-end report charged (previewed in _end_year, paid in _finish_year).
 var _year_tax := 0
 var _year_upkeep := 0
+## Open ModalDialogs: the first one pauses the speed (restored when the last closes).
+var _modal_count := 0
+var _modal_resume_speed := 0.0
 var restarting := false  # set by restart(): the old scene must not simulate before it is freed
 
 
@@ -84,6 +90,10 @@ func _ready() -> void:
 	add_child(screen_bob)
 	logistics = Logistics.new()
 	logistics.economy = economy
+	logistics.town_storage_changed.connect(func(town: Town):
+		var l := label_for(town)
+		if l:
+			l.refresh())
 	logistics.fx = fx
 	logistics.sfx = sfx
 
@@ -271,6 +281,10 @@ func _end_year() -> void:
 			label_for(t).set_new(true)
 	rep["new_towns"] = new_towns.map(town_description)
 	rep["totals"] = economy.totals.duplicate()
+	if paid and not endless and economy.year >= Config.integer("goal.win_year"):
+		_pending_report = rep
+		hud.show_win_dialog(economy.year)  # the report follows after Keep playing
+		return
 	hud.show_year_dialog(rep, not paid)
 
 
@@ -302,6 +316,21 @@ func _finish_year() -> void:
 	get_tree().paused = false
 
 
+## Win dialog's Continue: keep playing past the goal year with no end, then show that year's
+## report (the tree stays paused until its Continue).
+func continue_endless() -> void:
+	endless = true
+	sfx.play("close")
+	hud.close_win_dialog()
+	hud.update_top()
+	if not _pending_report.is_empty():
+		var rep := _pending_report
+		_pending_report = {}
+		hud.show_year_dialog(rep, false)
+	else:
+		get_tree().paused = false
+
+
 ## OK on the new-towns dialog: close it, resume play and mark each new town on the map.
 func close_new_towns() -> void:
 	if hud.new_towns_dialog == null:
@@ -318,11 +347,37 @@ func close_new_towns() -> void:
 	new_towns = []
 
 
+## A ModalDialog opened: pause the game speed (nested dialogs are counted).
+func push_modal_pause() -> void:
+	if _modal_count == 0 and speed > 0.0:
+		_modal_resume_speed = speed
+		_apply_speed(0.0)
+	_modal_count += 1
+
+
+## A ModalDialog closed: when the last one is gone, restore the speed unless the player or
+## something else changed it meanwhile (it is still 0).
+func pop_modal_pause() -> void:
+	if restarting:
+		return
+	_modal_count = maxi(0, _modal_count - 1)
+	if _modal_count == 0:
+		var prev := _modal_resume_speed
+		_modal_resume_speed = 0.0
+		if prev > 0.0 and speed == 0.0:
+			_apply_speed(prev)
+
+
 func restart() -> void:
 	restarting = true
+	_modal_count = 0
+	_modal_resume_speed = 0.0
 	new_towns = []
+	_pending_report = {}
 	hud.close_year_dialog()
 	hud.close_new_towns_dialog()
+	hud.close_win_dialog()
+	hud.close_confirm()
 	get_tree().paused = false
 	get_tree().reload_current_scene()
 
@@ -337,6 +392,7 @@ func set_speed(s: float) -> bool:
 		_speed_before_pause = s
 		_fresh_start = false
 	speed = s
+	_modal_resume_speed = 0.0
 	_setup_resume_speed = 0.0  # the player took over: setup no longer owns the pause
 	hud.set_speed(s)
 	sfx.play("select")
@@ -523,9 +579,16 @@ func place_sign(c: Vector2i) -> bool:
 	return true
 
 
-func bulldoze(c: Vector2i) -> void:
+## Remove what is on c (station, then sign, then track). A station that is on any train's
+## route asks first (ConfirmDialog) unless `confirmed`: its Yes calls bulldoze(c, true).
+func bulldoze(c: Vector2i, confirmed := false) -> void:
 	if stations.has(c):
 		var st: Station = stations[c]
+		if not confirmed and _station_on_route(st):
+			controller.dragging = false
+			hud.show_confirm("Station %s is on a train's route. Bulldoze it anyway? The stop is removed from every route." % st.display_name,
+				func(): bulldoze(c, true), "Bulldoze")
+			return
 		for t in trains:
 			t.forget_station(st)
 		stations.erase(c)
@@ -552,6 +615,15 @@ func bulldoze(c: Vector2i) -> void:
 	give_refund(_refund_of("costs.track"), Hex.center(c))
 	screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 	sfx.play("build")
+
+
+## Whether any train has station st as a stop.
+func _station_on_route(st: Station) -> bool:
+	for t in trains:
+		for s in t.stops:
+			if s["station"] == st:
+				return true
+	return false
 
 
 # ---------------------------------------------------------------- trains & routes
@@ -612,18 +684,12 @@ func sell_train(t: Train) -> void:
 	t.queue_free()
 
 
-## Distance to the closest other train (trains slow down to pass each other).
-func nearest_train_distance(t: Train) -> float:
-	var best := INF
-	for other in trains:
-		if other != t:
-			best = minf(best, other.position.distance_to(t.position))
-	return best
+## Distance to the closest other train that is in t's way (see Train.conflict_distance).
+func train_conflict_distance(t: Train) -> float:
+	return t.conflict_distance(trains)
 
 
 func _after_route_change() -> void:
-	if hud.info_content is TrainPanel:
-		hud.info_content.rebuild_stops()
 	hud.refresh_info()
 	controller.queue_redraw()
 
@@ -650,13 +716,11 @@ func begin_setup(t: Train) -> void:
 
 
 ## Setup of a train is over (cargo dialog closed, or picking cancelled or
-## ended with nothing to ask): show its panel if it is still selected.
+## ended with nothing to ask): the train stays selected (outlined on the map).
 func end_setup() -> void:
 	var t := setup_train
 	setup_train = null
 	_resume_after_setup()
-	if t and is_instance_valid(t) and selected_train == t and not hud.info_visible():
-		select_train(t)
 
 
 ## Set the speed without the click sound or touching the speed memory (used by setup).
@@ -673,15 +737,38 @@ func _resume_after_setup() -> void:
 		_apply_speed(prev)
 
 
+## Select train t: its stops are outlined on the map and its list row is lit.
 func select_train(t: Train) -> void:
 	deselect()
 	selected_train = t
 	t.selected = true
-	hud.show_info(TrainPanel.new(self, t))
 	sfx.play("select")
 
 
-## The train list's click: glide the camera to train t and open its panel. Refused while a
+## Open the train setup screen (RouteCargoDialog) for train t: clicking a train on the map or
+## the list's Setup button. Selects it and pauses the game until Done. A train with no stops
+## asks for them first. Refused while another train is being set up.
+func open_train_setup(t: Train) -> bool:
+	if t == null or not is_instance_valid(t) or not trains.has(t):
+		return false
+	if (setup_train and setup_train != t) or controller.pick_train:
+		hud.toast("Finish setting up the train first.")
+		sfx.play("error")
+		return false
+	if setup_train == t:
+		return true
+	select_train(t)
+	if t.stops.is_empty():
+		controller.begin_stop_pick(t, 2)
+		return true
+	begin_setup(t)
+	hud.show_cargo_setup(t)
+	if hud.cargo_setup == null:
+		end_setup()
+	return true
+
+
+## The train list's click: glide the camera to train t and select it. Refused while a
 ## train is being set up (stop picking or the setup screen).
 func focus_train(t: Train) -> bool:
 	if t == null or not is_instance_valid(t) or not trains.has(t):
@@ -693,6 +780,14 @@ func focus_train(t: Train) -> bool:
 	camera.focus_on(t.position)
 	select_train(t)
 	return true
+
+
+## Sell train t after asking (the train list's Sell button).
+func confirm_sell_train(t: Train) -> void:
+	if t == null or not is_instance_valid(t):
+		return
+	hud.show_confirm("Sell train #%d for %s?" % [t.number, GameData.format_money(_refund_of("costs.train", false))],
+		func(): if is_instance_valid(t) and trains.has(t): sell_train(t), "Sell")
 
 
 func select_station_or_town(town: Town, st: Station) -> void:
@@ -718,8 +813,10 @@ func select_at(pos: Vector2, c: Vector2i) -> void:
 		if d < best_d:
 			best = t
 			best_d = d
+	if setup_train:
+		return  # the setup screen is open: it owns the screen
 	if best:
-		select_train(best)
+		open_train_setup(best)
 	elif stations.has(c):
 		var st: Station = stations[c]
 		select_station_or_town(st.town, st)

@@ -60,7 +60,7 @@ func refresh() -> bool:
 		UiKit.clear(_prod)
 		UiKit.clear(_dem)
 		for r in town.production:
-			_prod.add_child(UiKit.resource_row(r, "%d/yr · %d left" % [int(town.production[r]), int(town.stock[r])]))
+			_prod.add_child(UiKit.resource_row(r, "%s · %d left" % [Town.per_year_text(town.production[r]), town.stock[r]]))
 		for r in town.demand:
 			_dem.add_child(UiKit.resource_row(r, "%d · $%d/unit" % [town.wanted(r), int(GameData.price(r))]))
 		var step := town.next_growth()

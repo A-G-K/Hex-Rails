@@ -187,14 +187,14 @@ static func _start_towns(map: WorldMap) -> void:
 ## products (roles[i], or a random role if roles[i] < 0). Pass 2 rolls the wants from the goods
 ## that exist (map.wantable_goods); `forced_want` goes to the first town only. Retries the batch
 ## (same roles) up to 10 times until every town has at least one want, then accepts.
-static func _roll_economies(map: WorldMap, towns: Array[Town], roles: Array, forced_want := -1) -> void:
+static func _roll_economies(map: WorldMap, towns: Array[Town], roles: Array, forced_want := -1, new_towns := false) -> void:
 	for attempt in 10:
 		for i in towns.size():
 			towns[i].roll_makes(int(roles[i]) if i < roles.size() else -1)
 		var available := map.wantable_goods()
 		for i in towns.size():
-			towns[i].roll_wants(available, forced_want if i == 0 else -1)
-		if towns.all(func(t: Town) -> bool: return not t.demand.is_empty()):
+			towns[i].roll_wants(available, forced_want if i == 0 else -1, new_towns)
+		if new_towns or towns.all(func(t: Town) -> bool: return not t.demand.is_empty()):
 			break
 
 
@@ -247,7 +247,7 @@ static func add_towns(map: WorldMap, n: int, stations: Array = []) -> Array[Town
 			near[i] = mini(near[i], Hex.distance(sites[i], chosen))
 	if not made.is_empty():
 		# The first new town must want the product the first tier 2 town gained (kept if no site fits).
-		_roll_economies(map, made, [], map.pending_want)
+		_roll_economies(map, made, [], map.pending_want, true)
 		map.pending_want = -1
 		map.ensure_makes_wanted(made)
 	return made

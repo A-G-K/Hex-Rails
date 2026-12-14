@@ -51,10 +51,13 @@
 	},
 
 	"economy": {
-		"_notes": "clock_waits_for_train: when true, the year clock (tax countdown, finance graph time) stands still until the player places their first train; once started it keeps running even if every train is sold. false = the clock runs from the start. estimate_window_seconds: the top bar's earnings estimate uses the income of roughly the last this-many game seconds (finance-graph buckets) as the earning rate. estimate_min_seconds: game seconds of clock time before the estimate is shown (\"estimating…\" until then).",
-		"clock_waits_for_train": true,
-		"estimate_window_seconds": 60,
-		"estimate_min_seconds": 20
+		"_notes": "clock_waits_for_train: when true, the year clock (tax countdown, finance graph time) stands still until the player places their first train; once started it keeps running even if every train is sold. false = the clock runs from the start.",
+		"clock_waits_for_train": true
+	},
+
+	"goal": {
+		"_notes": "win_year: surviving (paying the tax of) this year wins the game.",
+		"win_year": 10
 	},
 
 	"start_money": 5000,
@@ -75,7 +78,7 @@
 
 	"tax": {
 		"base": 800,
-		"growth_per_year": 1.45
+		"growth_per_year": 2.00
 	},
 
 	"upkeep": {
@@ -98,8 +101,8 @@
 		"max_speed": 260,
 		"acceleration": 180,
 		"braking": 300,
-		"corner_speed_factor": { "0": 1.0, "60": 0.55, "120": 0.3 },
-		"corner_lookahead_tiles": 2,
+		"corner_speed_factor": { "0": 1.0, "60": 0.45, "120": 0.2 },
+		"corner_lookahead_tiles": 4,
 		"terrain_speed": { "sand": 0.6, "marsh": 0.45, "river": 0.7, "water": 0.7 },
 		"capacity": 30,
 		"load_seconds": 0.5,
@@ -129,7 +132,10 @@
 		"_notes": [
 			"roles: every town is a CONSUMER (makes 'products' and wants 'demands' resources: 1 and 2) or a PRODUCER (2 made, 1 wanted); producer_chance is the chance a town is a producer (the starting towns always include one of each).",
 			"A town's yearly demand quota for a resource is rolled from that resource's production_per_year range times 0.6-1.1 (whole units, at least 1); demand is refilled to the quota at year end and does not regrow in between. Produced stock is the town's yearly batch, refilled at year end (see Town.refill_demand); a town that grows mid-year gets only the rest of the year's share of a new product.",
-			"consume_interval: seconds between units a town consumes from its shared inventory.",
+			"consume_batch / consume_batch_seconds: a town sells units from its shared inventory in batches of consume_batch every consume_batch_seconds of game time (best-paid wanted resource first).",
+			"amount_step: yearly production and demand quotas, and the stock batch, are whole multiples of this many units (quotas at least one step).",
+			"new_producer_no_wants_chance: chance that a producer town spawned after the start wants nothing.",
+			"At year end every town fully re-rolls its production and demand quotas (whole units); the inventory carries over.",
 			"ensure_makes_wanted: when true, every resource some town makes is wanted by at least one other town (WorldMap.ensure_makes_wanted adds a permanent want to a town that neither makes nor wants it; run after generation, after each new town and after growth).",
 			"wants_only_existing: when true, a town only ever wants goods some town makes (generation rolls every town's products first, then its wants from the goods that exist; growth wants and new towns follow the same rule). When false, wants are rolled from all tier 1 goods as before.",
 			"OBSOLETE (kept until the code that reads them is updated): demand_change_seconds, demand_changes."
@@ -139,7 +145,10 @@
 			"producer": { "products": 2, "demands": 1 }
 		},
 		"producer_chance": 0.5,
-		"consume_interval": 0.5,
+		"amount_step": 20,
+		"consume_batch": 8,
+		"consume_batch_seconds": 5,
+		"new_producer_no_wants_chance": 0.35,
 		"ensure_makes_wanted": true,
 		"wants_only_existing": true,
 		"demand_change_seconds": [90, 200],

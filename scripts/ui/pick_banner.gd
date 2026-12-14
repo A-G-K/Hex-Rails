@@ -47,7 +47,7 @@ func refresh() -> bool:
 	visible = t != null and is_instance_valid(t)
 	if not visible:
 		return false
-	var letter := TrainPanel._letter(t.stops.size())
+	var letter := UiKit.stop_letter(t.stops.size())
 	_title.text = "Click a station for stop %s" % letter
 	var done: int = c.picks_total - c.picks_left
 	_sub.text = "Train #%d · %d of %d · stations outlined in yellow" % [t.number, done + 1, c.picks_total] if c.picks_total > 1 \

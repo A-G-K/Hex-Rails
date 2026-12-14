@@ -5,6 +5,7 @@ extends PanelContainer
 ## icon, plus a "Has" row with the goods in its shared inventory. Towns that
 ## appeared at the last year end carry a gold "NEW" tag next to the name (set_new).
 
+const MAX_SHOWN := 5   # kinds of stored goods shown in the "Has" row
 const NEW_COLOR := Color(1.0, 0.82, 0.3)
 
 var town: Town
@@ -16,6 +17,7 @@ const CONSUMER_COLOR := Color(1.0, 0.8, 0.45)
 var _numbers := {}   # "make:<res>" / "want:<res>" -> Label
 var _has_numbers := {}   # res -> Label in the "Has" row
 var _has_keys: Array = []   # resources shown in the "Has" row
+var _has_hidden := 0   # kinds not shown ("+N")
 var _has_row_node: HBoxContainer
 var _box: VBoxContainer
 var _scale := 1.0
@@ -102,6 +104,7 @@ func _has_row() -> HBoxContainer:
 	l.add_theme_font_size_override("font_size", UiKit.size(14))
 	hb.add_child(l)
 	_has_keys = _stored_keys()
+	_has_hidden = _hidden_kinds()
 	_has_numbers.clear()
 	for r in _has_keys:
 		var icon := GameData.make_icon(r, 24)
@@ -114,6 +117,12 @@ func _has_row() -> HBoxContainer:
 			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 		hb.add_child(n)
 		_has_numbers[r] = n
+	if _hidden_kinds() > 0:
+		var more := Label.new()
+		more.text = "+%d" % _hidden_kinds()
+		more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		more.add_theme_font_size_override("font_size", UiKit.size(15))
+		hb.add_child(more)
 	if _has_keys.is_empty():
 		var none := Label.new()
 		none.text = "-"
@@ -125,9 +134,17 @@ func _has_row() -> HBoxContainer:
 
 
 func _stored_keys() -> Array:
-	var keys: Array = Cargo.summary(town.storage).keys()
+	var by_res := Cargo.summary(town.storage)
+	var keys: Array = by_res.keys()
+	keys.sort_custom(func(a, b): return by_res[a] > by_res[b] or (by_res[a] == by_res[b] and a < b))
+	keys = keys.slice(0, MAX_SHOWN)
 	keys.sort()
 	return keys
+
+
+## Kinds of stored goods beyond MAX_SHOWN (shown as "+N").
+func _hidden_kinds() -> int:
+	return maxi(Cargo.summary(town.storage).size() - MAX_SHOWN, 0)
 
 
 func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxContainer:
@@ -154,7 +171,7 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 
 ## Update the numbers only (cheap; called a few times per second).
 func refresh() -> void:
-	if _stored_keys() != _has_keys and _has_row_node != null:
+	if (_stored_keys() != _has_keys or _hidden_kinds() != _has_hidden) and _has_row_node != null:
 		# A different set of goods is stored: rebuild just the third row (once per change).
 		var idx := _has_row_node.get_index()
 		_box.remove_child(_has_row_node)

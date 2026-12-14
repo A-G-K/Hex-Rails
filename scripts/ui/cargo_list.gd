@@ -6,7 +6,7 @@ extends VBoxContainer
 ## many are aboard now, and toggles: green "↑ Pick up" and orange "↓ Drop off" (named
 ## pickup_<stop>_<res> and dropoff_<stop>_<res>). Toggles are never disabled: the
 ## player decides. `kinds` limits the row to one toggle, and `on_choice` (if set) is called
-## after a toggle is switched on. Used by the TrainPanel's Cargo section.
+## after a toggle is switched on. (Currently unused by any panel.)
 
 const ICON_SIZE := 34
 const NAME_WIDTH := 150.0
@@ -128,13 +128,13 @@ func info_text(r: int) -> String:
 	var parts := PackedStringArray()
 	if st.town:
 		if st.town.production.has(r):
-			parts.append("makes %d/yr · %d left" % [int(round(st.town.production[r])), int(st.town.stock.get(r, 0.0))])
+			parts.append("makes %s · %d left" % [Town.per_year_text(st.town.production[r]), st.town.stock.get(r, 0)])
 		if st.town.demand.has(r):
 			parts.append("wants %d" % st.town.wanted(r))
 	var stored := Cargo.total(st.storage, r)
 	if stored > 0:
 		parts.append("in stock %d" % stored)
-	parts.append("aboard %d/%d" % [Cargo.total(train.cargo, r), TrainPanel.per_type_capacity()])
+	parts.append("aboard %d/%d" % [Cargo.total(train.cargo, r), UiKit.per_type_capacity()])
 	return " · ".join(parts)
 
 

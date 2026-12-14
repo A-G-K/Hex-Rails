@@ -4,7 +4,7 @@ extends PanelContainer
 ## _pick_station) and shows EVERY stop of the route at once, one row per stop in route
 ## order: the stop letter and station, then "↑ Pick up" (a wrapping flow of CargoIconToggle,
 ## each with the units waiting at the station, 0 included) and "↓ Drop off" (a flow marked
-## "wanted" where the town wants the good). Pass-through stops show the same icons
+## "(wanted)" where the town wants the good). Pass-through stops show the same icons
 ## with a grey "passes through" under the station name (the train swaps cargo without stopping). Clicking an icon toggles it (Main.toggle_stop_resource) and stays here. At the bottom,
 ## "+ Add stop" (SetupAddStop) picks one more station and comes back here (Cancel too), and
 ## "Done ✓" (SetupDone) ends setup. Each stop's name has the town's flag and three small buttons:
@@ -206,7 +206,7 @@ func _row(i: int) -> PanelContainer:
 	card.add_child(hb)
 	var stop: Dictionary = train.stops[i]
 	var st: Station = stop["station"]
-	var col: Color = TrainPanel.STOP_COLORS[i % TrainPanel.STOP_COLORS.size()]
+	var col: Color = UiKit.stop_color(i)
 	var who := VBoxContainer.new()
 	who.add_theme_constant_override("separation", 0)
 	who.custom_minimum_size.x = STATION_WIDTH
@@ -214,7 +214,7 @@ func _row(i: int) -> PanelContainer:
 	# Stop letter, the town's flag and the station name.
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", UiKit.gap(6))
-	var letter_l := UiKit.label(TrainPanel._letter(i), 18, col)
+	var letter_l := UiKit.label(UiKit.stop_letter(i), 18, col)
 	letter_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title_row.add_child(letter_l)
 	var name_box := UiKit.town_name(st.town, 18, col, st.display_name)
@@ -280,7 +280,7 @@ func _section(i: int, kind: String, goods: Array) -> HBoxContainer:
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", UiKit.gap(4))
 	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var col := TrainPanel.kind_color(kind)
+	var col := UiKit.kind_color(kind)
 	var head := UiKit.label(("↑ Pick up" if kind == Train.PICKUP else "↓ Drop off"), 15, col)
 	head.custom_minimum_size.x = LABEL_WIDTH
 	head.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -372,11 +372,14 @@ func refresh() -> bool:
 		b.set_pressed_no_signal(b.res in train.stop_resources(i, b.kind))
 		if b.kind == Train.PICKUP:
 			var n := pickup_count(train, i, b.res)
-			b.set_badge(str(n))
-			b.tooltip_text = UiKit.tip("%s: %d waiting here. Click to pick it up at this stop." % [GameData.res_name(b.res), n])
+			var town: Town = train.stops[i]["station"].town
+			var makes: bool = town != null and town.production.has(b.res)
+			b.set_badge("%d (makes)" % n if makes else str(n))
+			b.tooltip_text = UiKit.tip("%s: %d waiting here. Click to pick it up at this stop.%s" % [GameData.res_name(b.res), n,
+				(" This town makes %s." % Town.per_year_text(town.production[b.res])) if makes else ""])
 		else:
 			var w := is_wanted(train, i, b.res)
-			b.set_badge("wanted" if w else "")
+			b.set_badge("(wanted)" if w else "")
 			b.tooltip_text = UiKit.tip("%s%s. Click to drop it off at this stop." % [GameData.res_name(b.res),
 				(": the town wants %d" % train.stops[i]["station"].town.wanted(b.res)) if w else ""])
 	return true

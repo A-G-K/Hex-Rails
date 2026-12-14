@@ -15,10 +15,10 @@ var level := 1
 var role: int = Role.CONSUMER  # CONSUMER wants more than it makes, PRODUCER makes more than it wants
 var delivered := 0     # units of demanded goods received, drives growth
 var production := {}   # res -> whole units made per year (one batch)
-var stock := {}        # res -> float units waiting for pickup (the batch, refilled at year end)
-var demand := {}       # res -> float units still wanted this year
-var demand_year := {}  # res -> units wanted per year (the yearly quota)
-var demand_cap := {}   # res -> yearly quota (what refill_demand() refills the demand to)
+var stock := {}        # res -> int units waiting for pickup (the batch, refilled at year end)
+var demand := {}       # res -> int units still wanted this year
+var demand_year := {}  # res -> int units wanted per year (the yearly quota)
+var demand_cap := {}   # res -> int yearly quota (what refill_demand() refills the demand to)
 var permanent := {}    # res -> true for demands gained by growing
 ## Shared inventory of every station of this town: cargo lots (see Cargo) that the town can't
 ## buy yet, capped per resource at trade.inventory_cap_per_resource. Town sells from it while
@@ -55,8 +55,13 @@ func roll_makes(new_role := -1) -> void:
 ## Pass 2: rolls the role's number of wants, rarity-weighted, from `available` (the goods the
 ## world can supply; see WorldMap.wantable_goods) minus the town's own products. `forced_want`
 ## >= 0 is taken first if it is in `available` and not an own product. Stops early, with fewer
-## wants, when the pool runs out. Call roll_makes first.
-func roll_wants(available: Array, forced_want := -1) -> void:
+## wants, when the pool runs out. Call roll_makes first. `new_town` marks a town spawned after
+## the start: a producer then wants nothing with chance town.new_producer_no_wants_chance
+## (never when it has a forced want).
+func roll_wants(available: Array, forced_want := -1, new_town := false) -> void:
+	if new_town and role == Role.PRODUCER and forced_want < 0 \
+			and randf() < Config.num("town.new_producer_no_wants_chance"):
+		return
 	var wants := int(Config.value("town.roles")[role_key()]["demands"])
 	if forced_want >= 0 and wants > 0 and forced_want in available and not production.has(forced_want) \
 			and not demand.has(forced_want):
@@ -80,13 +85,30 @@ func role_name() -> String:
 
 func _add_production(r: int, batch_fraction := 1.0) -> void:
 	var span: Vector2 = GameData.res(r)["per_year"]
-	production[r] = maxi(1, roundi(randf_range(span.x, span.y)))
-	stock[r] = float(roundi(production[r] * batch_fraction))
+	production[r] = _roll_production(r)
+	stock[r] = _to_step(production[r] * batch_fraction, 0)
+
+
+## `v` rounded to a multiple of town.amount_step, at least `min_steps` steps.
+static func _to_step(v: float, min_steps := 1) -> int:
+	var step := maxi(1, Config.integer("town.amount_step"))
+	return maxi(min_steps, roundi(v / step)) * step
+
+
+## Rolls a yearly production batch for r (a multiple of town.amount_step, at least one step).
+func _roll_production(r: int) -> int:
+	var span: Vector2 = GameData.res(r)["per_year"]
+	return _to_step(randf_range(span.x, span.y))
+
+
+## Rolls a yearly demand quota for r (a multiple of town.amount_step, at least one step).
+func _roll_demand(r: int) -> int:
+	var span: Vector2 = GameData.res(r)["per_year"]
+	return _to_step(randf_range(span.x, span.y) * randf_range(0.6, 1.1))
 
 
 func _add_demand(r: int, is_permanent := false) -> void:
-	var span: Vector2 = GameData.res(r)["per_year"]
-	demand_year[r] = maxi(1, roundi(randf_range(span.x, span.y) * randf_range(0.6, 1.1)))
+	demand_year[r] = _roll_demand(r)
 	demand_cap[r] = _quota(r)
 	demand[r] = demand_cap[r]
 	if is_permanent:
@@ -107,8 +129,13 @@ func want_slots_free() -> int:
 
 
 ## Whole units of r the town wants per year.
-func _quota(r: int) -> float:
-	return float(maxi(1, roundi(demand_year[r])))
+func _quota(r: int) -> int:
+	return _to_step(int(demand_year[r]))
+
+
+## "12/yr": a whole yearly count as text (never a float).
+static func per_year_text(n: int) -> String:
+	return "%d/yr" % n
 
 
 ## Per-frame hook. Nothing accrues continuously any more: produced stock is a yearly batch
@@ -117,12 +144,16 @@ func tick(_delta: float) -> void:
 	pass
 
 
-## Year end (called by Main._finish_year): the new yearly batch REPLACES the stock of every
-## product (leftover is dropped), and every demand is refilled to its yearly quota.
+## Year end (called by Main._finish_year): full reset. Every product re-rolls its yearly batch
+## and the stock is replaced by it (leftover stock dropped); every demand (permanent wants
+## included) re-rolls its yearly quota and is refilled to it. The inventory (`storage`) is
+## NOT touched and carries into the new year.
 func refill_demand() -> void:
 	for r in production:
-		stock[r] = float(production[r])
+		production[r] = _roll_production(r)
+		stock[r] = production[r]
 	for r in demand:
+		demand_year[r] = _roll_demand(r)
 		demand_cap[r] = _quota(r)
 		demand[r] = demand_cap[r]
 	changed.emit()
@@ -159,7 +190,7 @@ func accept(r: int, amount: int) -> int:
 
 
 func wanted(r: int) -> int:
-	return int(demand.get(r, 0.0))
+	return int(demand.get(r, 0))
 
 
 ## The next growth step from config, or {} at max level.

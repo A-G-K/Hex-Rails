@@ -1157,3 +1157,240 @@ Asked: make a v0.2.2 feature branch and commit everything with full documentatio
 Asked: CLAUDE.md shouldn't force a subagent when making a plan.
 - `CLAUDE.md` step 1: the main agent drafts the plan itself. A background planning fork is optional, for big plans or to keep talking meanwhile. The process intro and the "Paseo agents" section no longer say planning runs in forks.
 - Tests: none (docs only).
+
+## 2026-12-14: v0.2.3 (13-point list in need-to-change-v0.2.3)
+
+Done by three Paseo agents (profile "Regular Dev Agent": claude / claude-sonnet-5-5, thinking medium, mode
+acceptEdits; labels layer:world, layer:rail, layer:ui). The main agent reviewed the diffs and wrote the docs. No tests were
+written or run, and the suites are now out of date (see the end of this section).
+
+1. **Discrete counts** (`world/town.gd`): `production`, `stock`, `demand`, `demand_year`, `demand_cap` and `_quota` are ints,
+   rolled by `_roll_production` and `_roll_demand`. New static `Town.per_year_text(n)` returns "12/yr". `station_panel.gd`
+   and `cargo_list.gd` use it.
+2. **Paced selling** (`rail/logistics.gd`): `town_consume` sells up to `town.consume_batch` units every
+   `town.consume_batch_seconds`, through a new `_sell_one` (best-paid wanted resource first). Unsold goods stay in storage.
+   Config: `town.consume_interval` 0.5 removed; `town.consume_batch` 4 and `town.consume_batch_seconds` 5 added.
+3. **Full yearly reset:** `Town.refill_demand` re-rolls production (and stock = production) and re-rolls every demand
+   quota, permanent wants included. `storage` is untouched.
+4. **Station panel:** the "Station serving <town>" line is removed.
+5. **Confirm dialog:** new `ui/confirm_dialog.gd` (`ConfirmDialog`, `ConfirmYes`/`ConfirmNo`, PROCESS_MODE_ALWAYS), shown by
+   `Hud.show_confirm`/`close_confirm`. `Main.bulldoze(c, confirmed := false)` asks first when the station is on a route
+   (`_station_on_route`).
+6. **Carriages** (`rail/train.gd`): `_loaded_cars` = number of cargo kinds aboard. Only those carriages are visible, and an
+   empty train is just the locomotive. `_cars` stays full size, so `car_points()` is unchanged.
+7. **Train panel removed:**
+   - `ui/train_panel.gd` (+ .uid) is deleted. `STOP_COLORS`, `stop_color`, `stop_letter`, `per_type_capacity`,
+     `total_capacity` and `kind_color` moved to `UiKit`.
+   - New `Main.open_train_setup(t)` (map click on a train; a train with no stops goes to stop picking).
+   - `Main.select_train` only selects, and `focus_train` glides and selects.
+   - New `Main.confirm_sell_train(t)`.
+   - `TrainList` rows gain `TrainSetup<n>` and `TrainSell<n>` in a `Lines/Actions` row.
+   - `end_setup` no longer reopens a panel, and `select_at` ignores clicks while a setup is open.
+   - The setup screen already had `StopRemove<i>`, `StopUp<i>` and `StopDown<i>`.
+8. **Top bar:**
+   - The earnings estimate is removed: `Economy.income_rate`, `projected_income`, `projected_profit`, `projected_money`,
+     `estimate_ready`, plus config `economy.estimate_window_seconds` 60 and `economy.estimate_min_seconds` 20.
+   - New `Economy.year_profit` = income + refunds − construction this year (the year-end bill is not counted), reset in
+     `start_next_year`.
+   - The bar shows "Tax $X · Profit $Y" (red when negative). `Hud.estimate_texts()` now returns [tax, profit].
+9. **Passing:**
+   - New `Train.conflict_distance(others)`. Another train counts only if its cell or next cell is on our tile, our next tile
+     or the next `PASS_LOOKAHEAD_TILES` (4, a const) tiles of `_plan`.
+   - It must also be in front of us (dot with `_heading` > 0), so a follower doesn't slow its leader. The main agent's
+     review added that rule.
+   - `Main.nearest_train_distance` is renamed to `train_conflict_distance` and delegates to it.
+10. **Tax:** `tax.growth_per_year` 1.45 → 1.55 (base 800 unchanged).
+11. **New producers:** `WorldGen._roll_economies(..., new_towns)` and `Town.roll_wants(available, forced, new_town)`. A
+    producer spawned after the start wants nothing with chance `town.new_producer_no_wants_chance` 0.35 (never when it
+    carries the forced pending want). `ensure_makes_wanted` still runs.
+12. **Makes line:** `RouteCargoDialog._makes_line` adds "Makes:" + icons (tooltip "Wood: 12/yr") under each stop's name.
+13. **Goal:**
+    - Config `goal.win_year` 10.
+    - New `ui/progress_stepper.gd` (`ProgressStepper`, drawn in the year panel above the countdown, last step a star).
+    - New `ui/win_dialog.gd` (`WinDialog`, `WinRestart`/`WinContinue`).
+    - `Main._finish_year` shows it after paying year `goal.win_year` (stays paused). New `Main.endless` and
+      `Main.continue_endless()`. `restart()` also closes the win and confirm dialogs.
+
+Files: `data/config.json`, `scripts/main.gd`, `scripts/world/town.gd`, `scripts/world/world_gen.gd`,
+`scripts/economy/economy.gd`, `scripts/rail/logistics.gd`, `scripts/rail/train.gd`, `scripts/ui/{hud, ui_kit, train_list,
+route_cargo_dialog, station_panel, cargo_list, pick_banner}.gd`, `scripts/input/build_controller.gd`; new
+`scripts/ui/{confirm_dialog, progress_stepper, win_dialog}.gd`; deleted `scripts/ui/train_panel.gd`.
+
+**Known follow-ups:**
+- The tests are out of date and fail: `TrainPanel` refs in `test_edge`/`test_input`, `_estimate_checks` and the estimate
+  keys in `test_game`, the `consume_interval` pacing, and `bulldoze` of routed stations now needing `confirmed = true`.
+- `CargoList` is now unused.
+- The new dialogs' widths (480/560 px) are hand-set, not via `UiKit.gap`.
+
+## 2026-12-14: v0.2.3 follow-up (5 points + last-year profit)
+
+Same three Paseo agents and profile as the v0.2.3 section, reused with follow-up prompts. No tests were run.
+
+1. **One reusable dialog:**
+   - New `ui/modal_dialog.gd` (`ModalDialog`) replaces `ui/confirm_dialog.gd`, which is deleted.
+   - `YearDialog`, `NewTownsDialog` and `WinDialog` now extend it. `Hud.show_confirm` builds confirms with it (`ConfirmYes`/`ConfirmNo` kept).
+   - Any open `ModalDialog` pauses game speed through new `Main.push_modal_pause`/`pop_modal_pause` (counter `_modal_count`, saved `_modal_resume_speed`).
+   - Speed is restored only if it is still 0, and `restart()` resets the counter. The year-end tree pause is unchanged.
+   - New node names: `ModalBox`, `ModalTitle`, `ModalMessage`, `ModalButtons`. `ConfirmMessage` is removed.
+2. **Discrete steps:**
+   - New config `town.amount_step` 20. `Town._to_step(v, min_steps)` rounds production and demand quotas (minimum one step) and the starting stock batch (minimum 0) to multiples of it.
+   - Amounts still drop by single units during the year.
+3. **Top bar:**
+   - `Hud._build_year` is now one horizontal `YearStrip`: [Year + stepper] | [hourglass, "Tax due in", bar 240 px] | [`EstimateLine` over `LastYear`].
+   - New `Economy.last_year_profit`, set in `start_next_year`. `LastYear` is hidden in year 1.
+   - Stepper constants: `DOT_R` 9 → 5, `STAR_R` 15 → 9, `SPACING` 44 → 24, number font 14 → 9. The "endless" note is dropped; in endless mode every step shows as done.
+4. **Station resources (corrected requirement):**
+   - The "Station serving" line is restored in `station_panel.gd`; the earlier removal was a misread.
+   - Town stations no longer show stored goods on the map (`Station.refresh_label`). `TownLabel`'s "Has" row shows the town's storage, biggest piles first, up to `MAX_SHOWN` 5 kinds plus "+N".
+   - New `Logistics.town_storage_changed(town)` signal, connected in `Main._ready` to refresh the town label.
+5. **Selling from storage:** drop-offs at a town used to sell instantly; now they don't.
+   - `Logistics._drop_off` puts all dropped goods into storage. Room per resource is `storage_room(st, r)` = max(cap, `town.wanted(r)`) − stored.
+   - `town_consume` is the only place a town buys. Its clock is held at 0 unless the town's storage holds something it wants, so the first batch sells 5 s after arrival and idle time never banks batches.
+   - `_pick_up` loads from a town's storage only what exceeds `town.wanted(r)`. The `handle_stop` call to `town_consume` is removed.
+   - The pay-on-arrival cash sound and bubble are replaced by a "Dropped …" bubble.
+
+Files:
+- `data/config.json`, `scripts/main.gd`
+- `scripts/world/{town, town_label}.gd`, `scripts/economy/economy.gd`
+- `scripts/rail/{logistics, station}.gd`
+- `scripts/ui/{hud, year_dialog, new_towns_dialog, win_dialog, station_panel, progress_stepper}.gd`
+- New `scripts/ui/modal_dialog.gd`; deleted `scripts/ui/confirm_dialog.gd`.
+
+**Known follow-ups:**
+- The tests are still out of date. In addition to the earlier list: station `shown_contents()` and storage checks in `test_rail`/`test_input`, and instant-sale assumptions.
+- The stepper's size-9 numbers and the new strip have not been checked in screenshots.
+
+## 2026-12-14: Removed out-of-date tests (no plan, user request)
+
+A background fork deleted checks made obsolete by v0.2.3. It only edited `tests/`; the suites were not run.
+Every edited file passes `--check-only`.
+
+- `test_game.gd`:
+  - Removed `_estimate_checks` and the `economy.estimate_*` config checks.
+  - Also removed checks for keys already gone before this session: `towns.income_per_town`, `towns.min_per_year`,
+    the `towns_due` income checks and `towns.notice_seconds`.
+- `test_rail.gd`:
+  - `_route_checks`: removed the full-storage filler (old `storage_space()` with no argument), the load counts that
+    assumed instant sale, and the pay-on-arrival check.
+  - `_interchange_checks`: removed the immediate earnings check.
+  - `_drop_semantics_checks`: removed "sells 10 and stores 15" and "storage fills to its cap".
+- `test_edge.gd`:
+  - Bulldozing routed stations now passes `confirmed = true`.
+  - Removed the `trade.station_storage_cap` section and the income-driven town-count checks.
+  - `TrainPanel._letter` → `UiKit.stop_letter`; `focus_train` now checks selection only.
+- `test_input.gd`:
+  - Removed the train-panel flow (`OpenSetup`, `Cargo0`, `AddStop`, `Mode2`, `Delete2`, `PassNote2`, plus the setup
+    screen's Pass-row and fourth-stop checks inside it).
+  - Removed the cash-sound check, the town-station `shown_contents` check, the "year label above countdown" check,
+    `_estimate_line_checks` and the train-panel fit check.
+  - The 19 px text check skips `LastYear`, and a row click checks selection only.
+
+Possible runtime failures: in `test_edge`, the year-end "dialog shows again for new towns" check and the stash check
+(storage = train capacity vs the per-resource cap).
+
+## 2026-12-14: Year and stepper back on top
+
+At the user's request, "Year N" and the `ProgressStepper` are again the topmost elements of the year panel.
+- `Hud._build_year` builds a `YearColumn` VBox. Its first row is `YearTop` (centred), holding "Year N" beside the stepper.
+- Under it, `YearStrip` keeps two blocks: [hourglass, "Tax due in", bar] | [`EstimateLine` over `LastYear`].
+- Stepper sizes (`progress_stepper.gd`): `DOT_R` 5 → 7, `STAR_R` 9 → 12, `SPACING` 24 → 32, number font 9 → 12.
+
+## 2026-12-14: Drop-off and sale sounds
+
+The cash ding had disappeared when drop-offs stopped paying on arrival (item 5): its `sfx.play("cash")` was removed with
+the instant sale, and paced selling never played a sound.
+
+- `core/sfx.gd`: a `SOUNDS` entry can be a file name or a dict `{file, volume_db, pitch}`.
+  - New `dropoff`: `drop_002`, pitch 0.8, 0 dB.
+  - New `coin`: `confirmation_001`, −8 dB, pitch 1.3; a smaller version of `cash`.
+  - The existing audio files are reused unmodified.
+- `rail/logistics.gd`:
+  - `_drop_off` plays `dropoff` when anything was stored.
+  - `town_consume` plays `coin` once per batch that sold at least one unit.
+  - Both are guarded by `if sfx`.
+
+## 2026-12-14: Separate pickup sound
+
+- `core/sfx.gd`: new `pickup` sound, `click_002` played at pitch 1.4 and −4 dB, a short high click. The existing file
+  is reused unmodified.
+- `rail/logistics.gd`: `_pick_up` plays `pickup` once when anything was loaded (guarded by `if sfx`).
+- Drop-off keeps the low `dropoff` thud (`drop_002` at pitch 0.8), so the two sound distinct.
+
+## 2026-12-14: Win order, endless label, centred dialogs, makes badges, carriage overlap
+
+Two new Paseo agents ran on Sonnet 5.5 at low thinking, at the user's request (labels `layer:ui` and `layer:rail`,
+mode acceptEdits).
+
+- **Win before the report** (`main.gd`, `ui/win_dialog.gd`):
+  - `_end_year` shows `WinDialog` first when year `goal.win_year` ends, the game isn't endless and the bill can be
+    paid. The report is held in the new `Main._pending_report`.
+  - `continue_endless()` sets `endless` and opens the held `YearDialog`. The win check is removed from
+    `_finish_year`, and `restart` clears `_pending_report`.
+  - Text "You paid the tax for all N years" → "You reached year N!". Button "Keep playing" → "Keep playing
+    (endless mode)".
+- **Endless** (`ui/hud.gd`): new `EndlessLabel` "Endless mode" in `YearTop`. The stepper is hidden while
+  `main.endless`.
+- **Centred dialogs** (`ui/modal_dialog.gd`): new `_fit()` (full-rect anchors and offsets, size = viewport rect),
+  called from `_enter_tree`, `open` and the viewport's `size_changed`.
+- **Makes badges** (`ui/route_cargo_dialog.gd`, `ui/cargo_icon_toggle.gd`):
+  - Pick-up badge "N" → "N (makes)" when the stop's town produces the good, and the tooltip adds "This town makes
+    X/yr.".
+  - `_makes_line` and its `Makes` node are removed.
+  - `CargoIconToggle` minimum width goes from badge font × 3.6 to × 6.2.
+- **Top bar:** "Last year $Z" → "Last year profit $Z".
+- **Carriage overlap** (`rail/train.gd`):
+  - Cause: the trail folds back when a train turns around, and is a single point for a new train.
+  - New `_straighten_trail_for(next_cell)`, called in `_pick_next`. When the train leaves opposite to its last
+    heading (dot < −0.5), has never moved or has a one-point trail, it rebuilds `_trail` as a straight line behind
+    the train, long enough for every carriage.
+  - `_animate` also hides a carriage within `CARRIAGE_GAP × 0.5` of the previous drawn one.
+- **Docs:** fixed the garbled "Year end" line in `CLAUDE.md`.
+
+## 2026-12-15: "(wanted)" badge
+
+At the user's request, made directly (no plan, no subagent): the drop-off badge in `RouteCargoDialog.refresh` changes
+from "wanted" to "(wanted)", to match "12 (makes)". Doc comments in `cargo_icon_toggle.gd` and `route_cargo_dialog.gd`
+and the `test_input.gd` badge check are updated to match.
+
+## 2026-12-15: Carriage depth sort and spacing
+
+Carriages drew over the locomotive and over each other because nothing sorted them by depth. The parts had fixed
+layers: carriages at z 0, drawn in add order; the locomotive's `_body` at z 1. The pseudo-3D TrainViews art needs
+whatever is lower on screen drawn on top.
+
+- `rail/train.gd`: new `_sort_depth()`, called at the end of `_animate`. It ranks `_body` and the visible carriages
+  by global y and sets z 1..n+1, lowest on screen on top. `_badge` z goes from 2 to carriages + 3 (6 with 3
+  carriages).
+- `CARRIAGE_GAP` 34 → 42, at the user's request, so the sprites overlap less.
+- Side effect: train parts can reach z 4, above station labels and contents (z 3) and signs (z 2), so a long train can
+  cover a station label.
+- Run on Sonnet 5.5, low thinking. The agent's first edit silently did nothing and was redone after review.
+
+## 2026-12-15: Carriage spacing in ground space
+
+Carriages still overlapped when travelling horizontally.
+- **Cause:** `CARRIAGE_GAP` was a flat screen distance, but TrainViews bakes the models with a camera pitched 35°.
+  Up or down the screen a model is foreshortened to sin 35° ≈ 0.57 of its length; sideways it shows its full length,
+  which is longer than the gap.
+- **Fix** (`rail/train.gd`, Sonnet 5.5 low thinking): with 3D views active (`_is_viewed()`, the locomotive sprite's
+  `viewed` meta), trail distances are measured on the ground. `_gdist(a, b)` stretches screen y by 1/sin(pitch) and is
+  used by `_trail_point`, carriage placement and the overlap and visibility checks.
+- **Gaps from the model sizes:** new constants `CAR_MODEL_LEN` 2.7 and `LOCO_MODEL_LEN` 2.8. Both were measured from
+  the `.glb` position bounds: carriages are 2.7; locomotives 2.4–2.8, so the largest is used. New `MODEL_GAP_MARGIN`
+  is 4 px.
+  - Locomotive to first carriage: (2.8 × 1.1 + 2.7) / 2 × 22 + 4 = 67.6 ground px.
+  - Between carriages: 2.7 × 22 + 4 = 63.4.
+  - Helpers: `_car_distance(n)`, `_between_gap()`.
+- **Trail length:** the keep length and the `_straighten_trail_for` length use `_car_distance`.
+- **Visibility threshold:** now half the between-car gap.
+- **Unchanged:** the 2D fallback (headless) keeps flat `CARRIAGE_GAP` 42.
+
+## 2026-12-15: Trail snap only on real turnarounds
+
+The whole train snapped round as one rigid line on sharp curves.
+- **Cause:** `Train._straighten_trail_for` rebuilt the trail as a straight line whenever the leaving direction was
+  more than 120° from `_heading`. That also happens at a sharp curve's anchor, not only on reversal.
+- **Fix** (`rail/train.gd`, Sonnet 5.5 low thinking): the angle test is removed. The straight trail is now rebuilt
+  only when the train has never moved, or on a real reversal: the next tile equals `_prev_cell`. `_prev_cell` already
+  existed; it is set in `_move` and also used by `_needs_turnaround`.
+- **Result:** on curves the carriages follow the locomotive's recorded path again.

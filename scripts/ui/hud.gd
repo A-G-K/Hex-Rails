@@ -6,7 +6,8 @@ extends CanvasLayer
 ## the stop-picking banner (PickBanner), the cargo setup dialog after picking stops
 ## (RouteCargoDialog, left) and the bulldoze frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
-## Panels themselves live in TrainPanel, StationPanel, FinancePanel, YearDialog and NewTownsDialog.
+## Panels themselves live in StationPanel, FinancePanel, YearDialog, NewTownsDialog and WinDialog (all ModalDialog), plus show_confirm;
+## a train opens the setup screen (RouteCargoDialog).
 
 var main  # Main node
 
@@ -14,7 +15,11 @@ var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
 var new_towns_dialog: NewTownsDialog  # after the year report, when towns appeared
-var info_content: Control  # the TrainPanel / StationPanel currently shown
+var win_dialog: WinDialog  # after the goal year is paid
+var confirm_dialog: ModalDialog  # a yes/no question, or null
+var _endless_label: Label
+var stepper: ProgressStepper  # years 1..goal.win_year, top centre
+var info_content: Control  # the StationPanel currently shown
 var pick_banner: PickBanner
 var cargo_setup: RouteCargoDialog  # open cargo setup dialog, or null
 var train_list: TrainList  # bottom-left list of every train (above the bottom strip)
@@ -24,10 +29,10 @@ var tool_cursor: ToolCursor
 var _money_label: Label
 var _year_label: Label  # "Year 3" (small, always shown at the top of the year panel)
 var _tax_label: Label   # "Tax due in 1:42" (big, coloured by urgency)
-var _earn_label: Label        # "Earn ~$2,400" (white; "Earn estimating…" early; hidden while the clock waits)
 var _tax_amount_label: Label  # "Tax $1,800": the whole year-end charge (tax + upkeep), always red
-var _profit_label: Label      # "▲ +$600" green / "▼ -$300" red: this year's projected earnings minus the tax
-var _estimate_seps: Array[Label] = []  # the "·" before Tax and before the verdict
+var _profit_label: Label      # "Profit $600" green / "Profit -$300" red: this year's operating profit (Economy.year_profit)
+var _estimate_sep: Label  # the "·" between Tax and Profit
+var _last_year_label: Label  # "Last year $Z" under them (hidden in year 1)
 var _year_bar: ProgressBar
 var _year_fill: StyleBoxFlat
 var _hourglass: TextureRect
@@ -55,7 +60,6 @@ const TAX_WARN_COLOR := Color(1.0, 0.85, 0.2)      # last ui.tax_warn_seconds
 const TAX_DANGER_COLOR := Color(1.0, 0.45, 0.4)    # can't pay the tax, or the last ui.tax_alarm_seconds
 const MONEY_OK_COLOR := Color(0.55, 1.0, 0.55)    # money covers the tax; the ▲ verdict
 const TAX_AMOUNT_COLOR := Color(1.0, 0.45, 0.4)    # "Tax $1,800" in the estimate line (always red)
-const EARN_COLOR := Color(1, 1, 1)
 const ESTIMATE_SEP_COLOR := Color(0.6, 0.65, 0.75)
 const TAX_FONT := 26
 const LINE_FONT := 18  # the estimate line and the waiting note
@@ -174,26 +178,53 @@ func _build_money(row: HBoxContainer) -> void:
 	row.add_child(fin)
 
 
-## Top-centre tracker, kept short: a small "Year 3" on top, a big "Tax due in 1:42" (white,
-## yellow near the end, red and pulsing when it can't be paid or time is nearly up), the
-## year bar, and one estimate line "Earn ~$2,400 · Tax $1,800 · ▲ +$600" (projected earnings
-## this year, the year-end tax (tax + upkeep) in red, and whether the year makes money). The
-## breakdown, earning rate, year-end money and next year's rise are in the tooltip.
+## Top-centre panel: a centred top row with the small "Year 3" beside the ProgressStepper, and
+## under it the YearStrip with two blocks: the hourglass and the big "Tax due in 1:42" (white, yellow near the end, red
+## and pulsing when it can't be paid or time is nearly up) over the year bar | "Tax $1,800 ·
+## Profit $600" (the year-end tax (tax + upkeep) in red, this year's profit green or red) over a
+## small grey "Last year $Z" (hidden in year 1). The breakdown and next year's rise are in the tooltip.
 func _build_year() -> void:
 	var p := UiKit.panel()
 	p.mouse_filter = Control.MOUSE_FILTER_STOP  # so the tooltip shows
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", UiKit.gap(2))
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.add_child(vb)
-	_year_label = UiKit.label("", 16, Color(0.8, 0.85, 0.95))  # smaller than LINE_FONT and TAX_FONT
-	_year_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var col := VBoxContainer.new()
+	col.name = "YearColumn"
+	col.add_theme_constant_override("separation", UiKit.gap(2))
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(col)
+	# Top row, centred: "Year N" and the goal stepper side by side.
+	var top := HBoxContainer.new()
+	top.name = "YearTop"
+	top.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_theme_constant_override("separation", UiKit.gap(8))
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(top)
+	_year_label = UiKit.label("", 16, Color(0.8, 0.85, 0.95))
 	_year_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(_year_label)
+	_year_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(_year_label)
+	stepper = ProgressStepper.new()
+	top.add_child(stepper)
+	_endless_label = UiKit.label("Endless mode", 14, Color(1, 0.85, 0.25))
+	_endless_label.name = "EndlessLabel"
+	_endless_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_endless_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_endless_label.visible = false
+	top.add_child(_endless_label)
+	var strip := HBoxContainer.new()
+	strip.name = "YearStrip"
+	strip.add_theme_constant_override("separation", UiKit.gap(10))
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(strip)
+	# Middle: countdown over the year bar.
+	var mid := VBoxContainer.new()
+	mid.add_theme_constant_override("separation", UiKit.gap(2))
+	mid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.add_child(mid)
 	var thb := HBoxContainer.new()
 	thb.alignment = BoxContainer.ALIGNMENT_CENTER
 	thb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(thb)
+	mid.add_child(thb)
 	var hg := TextureRect.new()
 	hg.texture = load("res://assets/icons/hourglass.png")
 	hg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -205,33 +236,42 @@ func _build_year() -> void:
 	_tax_label = UiKit.label("", TAX_FONT)
 	thb.add_child(_tax_label)
 	_year_bar = ProgressBar.new()
-	_year_bar.custom_minimum_size = Vector2(340, 10)
+	_year_bar.custom_minimum_size = Vector2(240, 10)
 	_year_bar.show_percentage = false
 	_year_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_year_fill = StyleBoxFlat.new()
 	_year_fill.bg_color = YEAR_BAR_COLOR
 	_year_fill.set_corner_radius_all(3)
 	_year_bar.add_theme_stylebox_override("fill", _year_fill)
-	vb.add_child(_year_bar)
+	mid.add_child(_year_bar)
+	strip.add_child(_strip_separator())
+	# Right: tax and profit, with last year's profit under them.
+	var right := VBoxContainer.new()
+	right.add_theme_constant_override("separation", UiKit.gap(0))
+	right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.add_child(right)
 	var bhb := HBoxContainer.new()
-	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bhb.add_theme_constant_override("separation", UiKit.gap(2))
-	bhb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(bhb)
 	bhb.name = "EstimateLine"
+	bhb.alignment = BoxContainer.ALIGNMENT_CENTER
 	bhb.add_theme_constant_override("separation", UiKit.gap(4))
-	_earn_label = UiKit.label("", LINE_FONT, EARN_COLOR)
-	_earn_label.name = "EarnEstimate"
-	bhb.add_child(_earn_label)
-	bhb.add_child(_estimate_sep())
+	bhb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(bhb)
 	_tax_amount_label = UiKit.label("", LINE_FONT, TAX_AMOUNT_COLOR)
 	_tax_amount_label.name = "TaxAmount"
 	bhb.add_child(_tax_amount_label)
-	bhb.add_child(_estimate_sep())
+	_estimate_sep = UiKit.label("·", LINE_FONT, ESTIMATE_SEP_COLOR)
+	_estimate_sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bhb.add_child(_estimate_sep)
 	_profit_label = UiKit.label("", LINE_FONT, MONEY_OK_COLOR)
 	_profit_label.name = "ProfitEstimate"
 	bhb.add_child(_profit_label)
-	for l in [_earn_label, _tax_amount_label, _profit_label]:
+	_last_year_label = UiKit.label("", 13, ESTIMATE_SEP_COLOR)
+	_last_year_label.name = "LastYear"
+	_last_year_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_last_year_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(_last_year_label)
+	for l in [_tax_amount_label, _profit_label]:
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(p)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -239,11 +279,10 @@ func _build_year() -> void:
 	_year_panel = p
 
 
-func _estimate_sep() -> Label:
-	var l := UiKit.label("·", LINE_FONT, ESTIMATE_SEP_COLOR)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_estimate_seps.append(l)
-	return l
+func _strip_separator() -> VSeparator:
+	var v := VSeparator.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return v
 
 
 ## Screen y just under the year panel: the top of the toast, pick banner, info panel and
@@ -375,13 +414,14 @@ func update_top() -> void:
 		_year_fill.bg_color = YEAR_BAR_COLOR if can_pay else TAX_DANGER_COLOR
 	_update_estimate(eco, due)
 	_year_label.text = "Year %d" % eco.year
+	stepper.set_state(eco.year, main.endless)
+	stepper.visible = not main.endless
+	_endless_label.visible = main.endless
+	_last_year_label.visible = eco.year > 1
+	_last_year_label.text = "Last year profit " + GameData.format_money(eco.last_year_profit)
 	var up_pct := (Config.num("upkeep.growth_per_year") - 1.0) * 100.0
 	var tip_text := "Tax at year end: %s (tax %s + upkeep %s)." % [GameData.format_money(due),
 		GameData.format_money(tax), GameData.format_money(upkeep)]
-	if eco.clock_started and eco.estimate_ready():
-		tip_text += "\nEarning ~%s/min (last %d s).\nAt year end you'd have ~%s after tax." % [
-			GameData.format_money(roundi(eco.income_rate() * 60.0)), int(Config.num("economy.estimate_window_seconds")),
-			GameData.format_money(eco.projected_money(due))]
 	if not can_pay:
 		tip_text += "\nYour money doesn't cover the tax right now."
 	tip_text += "\nNext year: tax rises +%s to %s, upkeep +%.0f%%." % [GameData.format_money(eco.tax_rise()),
@@ -391,38 +431,23 @@ func update_top() -> void:
 		_year_panel.tooltip_text = tip
 
 
-## The estimate line: "Earn ~$X · Tax $Y · ▲ +$Z" (or ▼ -$Z in red). "Earn estimating…"
-## until economy.estimate_min_seconds of clock time; only "Tax $Y" while the clock waits.
+## The line under the bar: "Tax $Y · Profit $Z" (Z red when negative). Only "Tax $Y" while the clock waits.
 func _update_estimate(eco: Economy, due: int) -> void:
 	_tax_amount_label.text = "Tax " + GameData.format_money(due)
-	var running := eco.clock_started
-	var est_ready := running and eco.estimate_ready()
-	_earn_label.visible = running
-	_estimate_seps[0].visible = running
-	_estimate_seps[1].visible = est_ready
-	_profit_label.visible = est_ready
-	if not running:
+	_estimate_sep.visible = eco.clock_started
+	_profit_label.visible = eco.clock_started
+	if not eco.clock_started:
 		return
-	if not est_ready:
-		_earn_label.text = "Earn estimating…"
-		return
-	_earn_label.text = "Earn ~" + GameData.format_money(eco.projected_income())
-	var profit := eco.projected_profit(due)
-	if profit >= 0:
-		_profit_label.text = "▲ +" + GameData.format_money(profit)
-		_profit_label.add_theme_color_override("font_color", MONEY_OK_COLOR)
-	else:
-		_profit_label.text = "▼ " + GameData.format_money(profit)
-		_profit_label.add_theme_color_override("font_color", TAX_DANGER_COLOR)
+	_profit_label.text = "Profit " + GameData.format_money(eco.year_profit)
+	_profit_label.add_theme_color_override("font_color", MONEY_OK_COLOR if eco.year_profit >= 0 else TAX_DANGER_COLOR)
 
 
-## The estimate line's texts, for tests: [earn, tax, verdict] ("" for a hidden part).
+## The line's texts, for tests: [tax, profit] ("" for a hidden part).
 func estimate_texts() -> Array:
-	return [_earn_label.text if _earn_label.visible else "", _tax_amount_label.text,
-		_profit_label.text if _profit_label.visible else ""]
+	return [_tax_amount_label.text, _profit_label.text if _profit_label.visible else ""]
 
 
-## The verdict's colour (MONEY_OK_COLOR when the year makes money, TAX_DANGER_COLOR when not).
+## The profit's colour (MONEY_OK_COLOR when not negative, TAX_DANGER_COLOR when negative).
 func profit_color() -> Color:
 	return _profit_label.get_theme_color("font_color")
 
@@ -591,10 +616,6 @@ func show_cargo_setup(t: Train) -> void:
 	cargo_setup = d
 	root.add_child(d)
 	relayout_cargo_setup()  # centre it between the year panel and the toolbar
-	# Close the train panel's own cargo lists so each toggle exists only once on screen.
-	if info_content is TrainPanel and info_content.train == t and info_content.editing >= 0:
-		info_content.editing = -1
-		info_content.rebuild_stops()
 
 
 ## Close the setup dialog. end_setup false keeps the train in setup (Add stop picks a
@@ -659,6 +680,46 @@ func close_new_towns_dialog() -> void:
 	if new_towns_dialog:
 		new_towns_dialog.queue_free()
 		new_towns_dialog = null
+
+
+## The goal-year dialog (game still paused): WinRestart / WinContinue.
+func show_win_dialog(year: int) -> void:
+	close_win_dialog()
+	win_dialog = WinDialog.new()
+	win_dialog.setup(year, main)
+	add_child(win_dialog)
+
+
+func close_win_dialog() -> void:
+	if win_dialog:
+		win_dialog.queue_free()
+		win_dialog = null
+
+
+## A yes/no question; on_yes runs after Yes. Replaces any open one.
+func show_confirm(message: String, on_yes: Callable, yes_text := "Yes") -> void:
+	close_confirm()
+	var d := ModalDialog.new()
+	d.name = "ConfirmDialog"
+	confirm_dialog = d
+	add_child(d)
+	d.open(main, "", message, [
+		{"name": "ConfirmNo", "text": "No", "color": UiKit.CARGO_COLOR, "callback": func(): _answer_confirm(null)},
+		{"name": "ConfirmYes", "text": yes_text, "color": UiKit.CANCEL_COLOR, "callback": func(): _answer_confirm(on_yes)}],
+		null, {"width": 480.0})
+
+
+func _answer_confirm(on_yes) -> void:
+	main.sfx.play("close")
+	close_confirm()
+	if on_yes is Callable and on_yes.is_valid():
+		on_yes.call()
+
+
+func close_confirm() -> void:
+	if confirm_dialog:
+		confirm_dialog.queue_free()
+		confirm_dialog = null
 
 
 func toggle_finances() -> void:

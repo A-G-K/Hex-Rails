@@ -2,7 +2,7 @@ class_name CargoIconToggle
 extends Button
 ## One good as a square toggle in RouteCargoDialog's pick-up / drop-off flows: the resource
 ## icon with a badge under it (the units waiting at the station for a pick-up toggle, 0
-## included; "wanted" for a drop-off toggle when the stop's town wants the good). Lit in
+## included; "(wanted)" for a drop-off toggle when the stop's town wants the good). Lit in
 ## the kind's colour when on (UiKit.PICKUP_COLOR green / UiKit.DROPOFF_COLOR orange, kept
 ## in the "on_color" meta like UiKit.colored_toggle). Named `<kind>_<stop>_<res>`.
 
@@ -42,11 +42,11 @@ func _init(r: int, k: String, stop: int, on_toggle: Callable) -> void:
 	_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(_badge)
 	var h := ICON_SIZE + UiKit.size(BADGE_FONT) + UiKit.gap(8)
-	custom_minimum_size = Vector2(maxf(ICON_SIZE + UiKit.gap(16), UiKit.size(BADGE_FONT) * 3.6), h)
+	custom_minimum_size = Vector2(maxf(ICON_SIZE + UiKit.gap(16), UiKit.size(BADGE_FONT) * 6.2), h)
 	toggled.connect(func(_on: bool): on_toggle.call())
 
 
-## The text under the icon ("12", "0", "wanted" or "").
+## The text under the icon ("12", "0", "(wanted)" or "").
 func set_badge(text: String) -> void:
 	_badge.text = text
 

@@ -3,6 +3,28 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.3 (2026-12-14)
+
+- **Goal:** survive 10 years. A progress stepper at the top shows years 1-10 (year 10 is a star); after year 10 you win
+  and can start over or keep playing in endless mode.
+- **Trains:** clicking a train opens its setup screen (the side panel is gone). The train list has Setup and Sell buttons
+  (selling asks first); clicking a row still focuses the train. Empty carriages aren't drawn. Trains only slow for a train
+  ahead on their own track, never for trains on separate lines.
+- **Towns:** yearly production and demand are whole numbers ("12/yr") and fully re-roll every year; storage carries
+  over. Towns sell delivered goods 4 at a time every 5 s, so other trains can pick up the rest. Some new producer towns
+  want nothing.
+- **Top bar:** shows just the tax and this year's profit (the earnings estimate is gone).
+- **Stations:** bulldozing a station that a train uses asks first.
+- **Balance:** tax grows 55% a year (was 45%).
+- **Amounts** come in steps of 20 (20, 40, 60...; `town.amount_step`).
+- **Selling:** delivered goods go into the town's storage and are sold (and paid) 4 at a time every 5 s; nothing is paid on arrival. Picking up plays a short click, dropping off a low thud, and each sale batch plays a small coin ding.
+- **Map:** a town's stored goods show once, on the town label, not on each of its stations.
+- **Dialogs:** every dialog (confirm, year report, new towns, win) uses the same look and pauses the game.
+- **Win:** at the end of year 10 the win screen comes first; "Keep playing (endless mode)" then shows the year report, and from year 11 the stepper is replaced by "Endless mode".
+- **Setup screen:** pick-up icons show "12 (makes)" for goods the stop's town produces.
+- **Fixes:** dialogs are centred; carriages no longer stack on top of each other when a train turns around, are drawn in the right depth order, and are spaced by their real length, so they no longer overlap when running sideways.
+- **Top bar:** one wide strip (year + stepper | tax countdown | tax · profit), with "Last year profit" in small text.
+
 ## v0.2.2 (2026-12-14)
 
 Based on the 22-point list in `need-to-change`, plus follow-up changes requested during the work.

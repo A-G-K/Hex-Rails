@@ -22,8 +22,35 @@ const ADD_COLOR := Color(0.18, 0.6, 0.32)
 const CARGO_COLOR := Color(0.85, 0.6, 0.12)
 const CANCEL_COLOR := Color(0.75, 0.25, 0.22)
 const BIG_BUTTON_H := 52.0
+## Colours of a route's stops A, B, C... (map outlines, train list, setup screen).
+const STOP_COLORS := [Color(0.3, 0.7, 1.0), Color(1.0, 0.6, 0.2), Color(0.5, 0.9, 0.5), Color(0.9, 0.6, 0.95)]
 
 static var _theme: Theme
+
+
+## Stop letter for route position i: A, B, C... then numbers.
+static func stop_letter(i: int) -> String:
+	return char(65 + i) if i < 26 else str(i + 1)
+
+
+## Colour of route position i.
+static func stop_color(i: int) -> Color:
+	return STOP_COLORS[i % STOP_COLORS.size()]
+
+
+## Units of one good a train can carry (every carriage holds this many of one type).
+static func per_type_capacity() -> int:
+	return Config.integer("train.capacity_per_carriage")
+
+
+## Units a train can carry in all (carriages × per-carriage capacity).
+static func total_capacity() -> int:
+	return Config.integer("train.carriages") * per_type_capacity()
+
+
+## Green for Train.PICKUP, orange for Train.DROPOFF.
+static func kind_color(kind: String) -> Color:
+	return PICKUP_COLOR if kind == Train.PICKUP else DROPOFF_COLOR
 
 
 ## A gap or margin of design size n, with the UI's extra padding.

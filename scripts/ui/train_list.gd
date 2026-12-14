@@ -2,11 +2,11 @@ class_name TrainList
 extends PanelContainer
 ## Bottom-left list of every train (Hud.train_list, docked above the bottom strip). Header
 ## "Trains (n)" with a collapse toggle (TrainListToggle); then one flat button per train
-## (TrainRow<number>) with two lines: "#3", what it is doing and its cargo (icons with
+## (TrainRow<number>) with Setup (TrainSetup<number>) and Sell (TrainSell<number>, asks first) buttons and two lines: "#3", what it is doing and its cargo (icons with
 ## counts, or "empty") and load; then the full route as stop letters and station names in
-## TrainPanel.STOP_COLORS, the next stop marked > and pass-through stops dimmed. The
+## UiKit.STOP_COLORS, the next stop marked > and pass-through stops dimmed. The
 ## selected train's row is lit. Clicking a row calls Main.focus_train (camera glides to it,
-## its panel opens). Hidden while there are no trains. refresh() runs from Hud.refresh_info
+## it is selected). Hidden while there are no trains. refresh() runs from Hud.refresh_info
 ## (every 0.25 s); rows are rebuilt only when the set of trains, a route or the selection
 ## changes. The mouse wheel over the list scrolls it and never reaches the camera.
 
@@ -174,6 +174,23 @@ func _make_row(t: Train) -> Button:
 	route.add_theme_font_size_override("normal_font_size", UiKit.size(ROW_FONT))
 	route.add_theme_font_size_override("bold_font_size", UiKit.size(ROW_FONT))
 	vb.add_child(route)
+	var actions := HBoxContainer.new()
+	actions.name = "Actions"
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	actions.add_theme_constant_override("separation", UiKit.gap(2))
+	vb.add_child(actions)
+	var setup := UiKit.button("Setup", func(): main.open_train_setup(t))
+	setup.name = "TrainSetup%d" % t.number
+	setup.tooltip_text = UiKit.tip("Open this train's setup screen: stops and cargo.")
+	setup.focus_mode = Control.FOCUS_NONE
+	setup.add_theme_font_size_override("font_size", UiKit.size(ROW_FONT))
+	actions.add_child(setup)
+	var sell := UiKit.button("Sell", func(): main.confirm_sell_train(t))
+	sell.name = "TrainSell%d" % t.number
+	sell.tooltip_text = UiKit.tip("Sell this train (asks first).")
+	sell.add_theme_font_size_override("font_size", UiKit.size(ROW_FONT))
+	actions.add_child(sell)
 	vb.minimum_size_changed.connect(func(): _fit_row(b))
 	b.pressed.connect(func(): main.focus_train(t))
 	_fill_row(b, t)
@@ -200,7 +217,7 @@ static func state_text(t: Train) -> String:
 			return "stuck"
 		Train.State.IDLE:
 			return "idle"
-	return "→ " + TrainPanel._letter(t.stop_index)
+	return "→ " + UiKit.stop_letter(t.stop_index)
 
 
 ## The route as BBCode: "A Millton → [b]▶ B Oakford[/b] → C Riverside", each stop in its
@@ -211,10 +228,10 @@ static func route_bbcode(t: Train) -> String:
 	var parts := []
 	for i in t.stops.size():
 		var s: Dictionary = t.stops[i]
-		var col: Color = TrainPanel.STOP_COLORS[i % TrainPanel.STOP_COLORS.size()]
+		var col: Color = UiKit.stop_color(i)
 		if s["mode"] == Train.StopMode.PASS:
 			col = PASS_COLOR
-		var txt := "%s %s" % [TrainPanel._letter(i), s["station"].display_name]
+		var txt := "%s %s" % [UiKit.stop_letter(i), s["station"].display_name]
 		if i == t.stop_index:
 			txt = "[b]▶ %s[/b]" % txt
 		parts.append("[color=#%s]%s[/color]" % [col.to_html(false), txt])
@@ -232,7 +249,7 @@ static func fill_route(route: RichTextLabel, t: Train) -> void:
 		return
 	for i in t.stops.size():
 		var s: Dictionary = t.stops[i]
-		var col: Color = TrainPanel.STOP_COLORS[i % TrainPanel.STOP_COLORS.size()]
+		var col: Color = UiKit.stop_color(i)
 		if s["mode"] == Train.StopMode.PASS:
 			col = PASS_COLOR
 		var st: Station = s["station"]
@@ -242,7 +259,7 @@ static func fill_route(route: RichTextLabel, t: Train) -> void:
 		if i == t.stop_index:
 			route.push_bold()
 			route.add_text("▶ ")
-		route.add_text(TrainPanel._letter(i) + " ")
+		route.add_text(UiKit.stop_letter(i) + " ")
 		if st.town:
 			var tex := TownFlag.texture(st.town, UiKit.flag_height(ROW_FONT))
 			route.add_image(tex, tex.get_width(), tex.get_height())
@@ -258,7 +275,7 @@ static func route_text(t: Train) -> String:
 	var parts := []
 	for i in t.stops.size():
 		var s: Dictionary = t.stops[i]
-		var txt := "%s %s" % [TrainPanel._letter(i), s["station"].display_name]
+		var txt := "%s %s" % [UiKit.stop_letter(i), s["station"].display_name]
 		if s["mode"] == Train.StopMode.PASS:
 			txt += " (passes)"
 		if i == t.stop_index:
@@ -304,7 +321,7 @@ func _fill_row(b: Button, t: Train) -> void:
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(fill)
-	var ld := UiKit.label("%d/%d" % [t.cargo_count(), TrainPanel.total_capacity()], ROW_FONT, UiKit.TEXT_2)
+	var ld := UiKit.label("%d/%d" % [t.cargo_count(), UiKit.total_capacity()], ROW_FONT, UiKit.TEXT_2)
 	ld.name = "Load"
 	ld.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(ld)

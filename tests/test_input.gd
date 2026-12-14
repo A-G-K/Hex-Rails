@@ -447,7 +447,7 @@ func _initialize() -> void:
 		all_on_screen = all_on_screen and tr.position.x >= dr.position.x and tr.end.x <= dr.end.x  # rows may scroll vertically
 	U.check(all_numbers, "every pick-up icon shows a number")
 	U.check(all_on_screen, "every icon sits inside the setup screen's width (the flows wrap)")
-	U.check(drop_bt != null and drop_bt.badge_text() == "wanted", "a drop-off icon B's town wants says 'wanted'")
+	U.check(drop_bt != null and drop_bt.badge_text() == "(wanted)", "a drop-off icon B's town wants says 'wanted'")
 	await shot("cargo_setup_all")
 	# Smaller window: still on screen and centred.
 	var swin := root.get_window()
@@ -487,146 +487,7 @@ func _initialize() -> void:
 	await frames(4)
 	U.check(main.hud.cargo_setup == null, "Done closes the setup screen")
 	U.check("Route ready" in main.hud.toast_text(), "and says the route is ready: " + main.hud.toast_text())
-	U.check(main.setup_train == null and main.hud.info_visible() and main.hud.info_content is TrainPanel and main.hud.info_content.train == t,
-		"setup is over: the train panel opens")
-	var panel: TrainPanel = main.hud.info_content
-	U.check(not panel._empty_warning.is_visible_in_tree(), "no empty-train warning once something is picked up")
-	await check_info_clear("after the cargo setup")
-
-	# --- TEMP: the train panel's "Setup screen (temp)" button opens the setup screen
-	U.check(find_control(main.hud, func(n): return n.name == "OpenSetup") != null, "the train panel has the temporary OpenSetup button")
-	U.check(await click_button("OpenSetup"), "clicked Setup screen (temp)")
-	await frames(4)
-	var temp_dlg: RouteCargoDialog = main.hud.cargo_setup
-	U.check(temp_dlg != null and temp_dlg.is_visible_in_tree() and temp_dlg.row_count() == t.stops.size(),
-		"it opens the setup screen with every stop")
-	var temp_vp: Vector2 = root.get_visible_rect().size
-	var temp_r: Rect2 = temp_dlg.get_global_rect() if temp_dlg else Rect2()
-	U.check(absf(temp_r.get_center().x - temp_vp.x * 0.5) < 4.0 and Rect2(Vector2.ZERO, temp_vp).encloses(temp_r),
-		"centred and on screen: %s" % temp_r)
-	U.check(not main.hud.info_visible() and main.setup_train == t, "the train panel hides while it is open")
-	await shot("setup_from_panel")
-	U.check(await click_button("SetupDone"), "clicked Done")
-	await frames(4)
-	U.check(main.hud.cargo_setup == null and main.setup_train == null and main.hud.info_visible()
-		and main.hud.info_content is TrainPanel and main.hud.info_content.train == t, "Done brings the train panel back")
-	panel = main.hud.info_content
-
-	# --- the train panel's Cargo button opens the same vertical list
-	var cargo0: Button = find_control(main.hud, func(n): return n.name == "Cargo0")
-	U.check(await click_button("Cargo0"), "opened stop A's cargo in the train panel")
-	await frames(4)
-	cargo0 = find_control(main.hud, func(n): return n.name == "Cargo0")
-	U.check(cargo0 != null and cargo0.size.y >= UiKit.BIG_BUTTON_H and cargo0.get_meta("accent") == UiKit.CARGO_COLOR and cargo0.get_meta("lit"),
-		"Cargo is a big amber button, lit while its list is open")
-	var scroll_r: Rect2 = main.hud._info_scroll.get_global_rect()
-	U.check(panel._open_editor is CargoList and scroll_r.intersects(panel._open_editor.get_global_rect()), "the open cargo list is scrolled into view")
-	var panel_pick: Button = find_control(panel, func(n): return n.name == "pickup_0_%d" % r)
-	U.check(panel_pick != null and panel_pick.button_pressed, "the panel's list shows A picking up %s" % GameData.res_name(r))
-	var panel_drop: Button = find_control(panel, func(n): return n.name == "dropoff_0_%d" % r)
-	U.check(panel_drop != null and not panel_drop.disabled and not panel_pick.disabled, "both buttons are enabled in the panel: the player decides")
-	await check_info_clear("with stop A's cargo list open")
-	await shot("train_panel")
-	await click_button("Cargo0")
-	await frames(3)
-
-	# --- Add stop can be cancelled; then add a third stop; mode and delete buttons
-	var mid_cell: Vector2i = path[path.size() / 2 + 1]
-	await use_tool(BT.STATION)
-	await click_cell(mid_cell)
-	await no_tool()
-	var sw: Station = main.stations.get(mid_cell)
-	main.select_train(t)
-	await frames(3)
-	var add_b: Button = find_control(main.hud, func(n): return n.name == "AddStop")
-	U.check(add_b != null and add_b.size.y >= UiKit.BIG_BUTTON_H and add_b.get_meta("accent") == UiKit.ADD_COLOR and "Add stop" in add_b.text,
-		"the panel's Add stop is a big green button")
-	U.check(find_control(main.hud, func(n): return n.name == "AddRoute") == null, "no 'Add route' button any more")
-	U.check(await click_button("AddStop"), "clicked Add stop")
-	U.check(main.controller.pick_train == t, "Add stop waits for a station click")
-	await frames(4)
-	U.check(not main.hud.info_visible() and main.selected_train == t, "Add stop hides the train panel while picking (the train stays selected)")
-	U.check(find_control(main.hud, func(n): return n.name == "CancelPick") == null, "there's no Cancel adding button any more")
-	var br2: Rect2 = main.hud.pick_banner.get_global_rect()
-	U.check(main.hud.pick_banner.visible and " of " not in main.hud.pick_banner._sub.text and absf(br2.get_center().x - vp_rect.size.x * 0.5) < 4.0,
-		"Add stop shows the centred banner for one stop")
-	await shot("adding_stop")
-	U.check(await click_button("CancelPickBanner"), "clicked the banner's Cancel")
-	await frames(3)
-	U.check(main.controller.pick_train == null and t.stops.size() == 2 and not main.hud.pick_banner.visible, "the banner's Cancel adds no stop")
-	U.check(main.hud.info_visible() and main.hud.info_content is TrainPanel, "and the train panel comes back")
-	await no_tool()
-	main.deselect()
-	await click_cell(mid_cell)
-	U.check(t.stops.size() == 2, "after cancelling, clicking a station doesn't add it")
-	main.select_train(t)
-	await frames(3)
-	await click_button("AddStop")
-	await click_cell(mid_cell)
-	U.check(t.stops.size() == 3 and t.stops[2]["station"] == sw, "third stop added by clicking a station")
-	await frames(4)
-	var dlg3: RouteCargoDialog = main.hud.cargo_setup
-	U.check(dlg3 != null and dlg3.row_count() == 3 and not main.hud.info_visible(),
-		"the setup screen opens again with all 3 stops (the new one included), panel hidden")
-	# Add stop from the setup screen, then a real station click: one more row.
-	U.check(await click_button("SetupAddStop"), "clicked the setup screen's Add stop")
-	await frames(4)
-	U.check(main.hud.cargo_setup == null and main.controller.pick_train == t and main.hud.pick_banner.visible, "picking a fourth stop")
-	await click_cell(sb.cell)
-	await frames(4)
-	dlg3 = main.hud.cargo_setup
-	U.check(t.stops.size() == 4 and dlg3 != null and dlg3.row_count() == 4,
-		"the station click adds a stop and the setup screen comes back with 4 rows")
-	await shot("cargo_setup_add_stop")
-	if dlg3 != null:
-		U.check(await click_button("SetupDone"), "clicked Done")
-		await frames(4)
-	if t.stops.size() == 4:
-		main.remove_stop(t, 3)
-		await frames(3)
-	U.check(main.hud.cargo_setup == null and main.hud.info_visible(), "no setup dialog left open; the panel is back")
-	var mode_before: int = t.stops[2]["mode"]
-	await frames(3)
-	await click_button("Mode2")
-	U.check(t.stops[2]["mode"] == (mode_before + 1) % 2, "mode button toggles the stop (%s)" % Train.MODE_NAMES[t.stops[2]["mode"]])
-	await shot("three_stops")
-	# --- a pass-through stop swaps cargo too: Cargo button in the panel, icons in the setup screen
-	if t.stops[2]["mode"] != Train.StopMode.PASS:
-		await click_button("Mode2")
-		await frames(3)
-	U.check(t.stops[2]["mode"] == Train.StopMode.PASS, "stop C is now Pass")
-	U.check(find_control(main.hud, func(n): return n.name == "Cargo2") != null
-		and find_control(main.hud, func(n): return n.name == "PassNote2") != null,
-		"a Pass stop's card has a Cargo button and the 'passes through' note")
-	U.check(await click_button("OpenSetup"), "opened the setup screen from the panel")
-	await frames(4)
-	var pdlg: RouteCargoDialog = main.hud.cargo_setup
-	U.check(pdlg != null and pdlg.row_count() == 3, "setup screen with 3 rows")
-	if pdlg != null:
-		var n_res := GameData.res_count()
-		var pick_n := 0
-		var drop_n := 0
-		for r2 in n_res:
-			if pdlg.toggle(Train.PICKUP, 2, r2) != null:
-				pick_n += 1
-			if pdlg.toggle(Train.DROPOFF, 2, r2) != null:
-				drop_n += 1
-		U.check(pick_n == n_res and drop_n == n_res, "the Pass row shows every good in both groups (%d / %d of %d)" % [pick_n, drop_n, n_res])
-		U.check(find_control(pdlg, func(n): return n.name == "PassLabel2") != null, "the Pass row keeps its 'passes through' label")
-		var pick_r: int = 0
-		var had: bool = t.stops[2]["pickup"].has(pick_r)
-		U.check(await click_button("pickup_2_%d" % pick_r), "clicked a pick-up icon on the Pass row")
-		await frames(3)
-		U.check(t.stops[2]["pickup"].has(pick_r) != had and main.hud.cargo_setup == pdlg, "the Pass row's toggle works and the screen stays open")
-		await shot("setup_pass_row")
-		await click_button("pickup_2_%d" % pick_r)  # put it back
-		await frames(2)
-		U.check(await click_button("SetupDone"), "clicked Done")
-		await frames(4)
-	await frames(3)
-	await click_button("Delete2")
-	await frames(2)
-	U.check(t.stops.size() == 2, "delete button removes the stop")
+	U.check(main.setup_train == null, "setup is over")
 
 	# --- let it deliver: bubble + sound + station bob + cargo badge
 	route["from"].stock[r] = 60.0
@@ -651,7 +512,7 @@ func _initialize() -> void:
 		bobbed[0] = bobbed[0] or sa.is_bobbing() or sb.is_bobbing()
 		return main.economy.totals["income"] > income0, 60 * 90)
 	U.check(ok, "train delivered and earned %s" % GameData.format_money(main.economy.totals["income"] - income0))
-	U.check(main.fx.get_child_count() > 0 and main.sfx.is_playing("cash"), "money bubble and cash sound")
+	U.check(main.fx.get_child_count() > 0, "money bubble")
 	U.check(bobbed[0], "a station bobbed during loading/unloading")
 	# Heading up-right: the train must be upright (never vertically flipped).
 	var up_right: bool = await U.run_until(self, func():
@@ -672,12 +533,6 @@ func _initialize() -> void:
 			"heading up-right the train shows its front-first 3D frame (%d), upright" % fi)
 	else:
 		print("  (route has no up-right segment on this map)")
-	# A station's stored goods show on the map.
-	Cargo.add(sb.storage, r, 42, sa.cell)
-	var other_r := (r + 1) % GameData.res_count()
-	Cargo.add(sb.storage, other_r, 7, sa.cell)
-	sb.refresh_label()
-	U.check(sb.shown_contents().get(r, 0) >= 42 and sb.shown_contents().get(other_r, 0) == 7, "station shows its stored goods as icons with counts")
 	await look_at_cells([sb.cell], 1.0)
 	await shot("delivery")
 
@@ -696,10 +551,6 @@ func _initialize() -> void:
 	U.check(main.hud._tax_amount_label.text.begins_with("Tax $"), "estimate line shows the tax: " + main.hud._tax_amount_label.text)
 	U.check(not ("Bill" in main.hud._year_panel.tooltip_text) and "Tax at year end" in main.hud._year_panel.tooltip_text,
 		"the top bar says Tax, never Bill: " + main.hud._year_panel.tooltip_text)
-	U.check(main.hud._year_label.text.begins_with("Year ") and main.hud._year_label.is_visible_in_tree()
-		and main.hud._year_label.global_position.y < main.hud._tax_label.global_position.y
-		and main.hud._year_label.get_theme_font_size("font_size") < main.hud._tax_label.get_theme_font_size("font_size"),
-		"small '%s' always shown at the top of the year panel, above the countdown" % main.hud._year_label.text)
 	U.check(main.hud._year_panel.size.y < 160.0, "top bar is short: %.0f px" % main.hud._year_panel.size.y)
 	var keep_money: int = main.economy.money
 	var keep_time: float = main.economy.year_time
@@ -724,7 +575,6 @@ func _initialize() -> void:
 	main.hud.update_top()
 	await process_frame
 	shot("top_bar")
-	await _estimate_line_checks()
 
 	# --- year clock waits for the first train (real start), then the countdown takes over
 	main.controller.set_tool(BuildController.Tool.SELECT)
@@ -1024,20 +874,12 @@ func _initialize() -> void:
 	# --- bigger text everywhere (+6 px) and panels still fit on screen
 	var small := []
 	var walk := func(n: Node, f: Callable) -> void:
-		if n is Label and n.is_visible_in_tree() and n.text != "" and n.get_theme_font_size("font_size") < 19:
+		if n is Label and n.name != "LastYear" and n.is_visible_in_tree() and n.text != "" and n.get_theme_font_size("font_size") < 19:
 			small.append("%s=%d" % [n.text.left(20), n.get_theme_font_size("font_size")])
 		for ch in n.get_children():
 			f.call(ch, f)
 	walk.call(main.hud, walk)
 	U.check(small.is_empty(), "every HUD label is at least 19 px: %s" % str(small))
-	if not main.trains.is_empty():
-		main.select_train(main.trains[0])
-		await frames(3)
-		var info: Control = main.hud._info
-		U.check(main.hud.info_visible() and vp_rect.encloses(info.get_global_rect()) and not info.get_global_rect().intersects(main.hud._toolbar.get_global_rect()),
-			"train panel fits on screen, clear of the bottom strip")
-		await shot("train_panel_big_text")
-		main.deselect()
 	main.toggle_finances()
 	await shot("finances_big_text")
 	main.toggle_finances()
@@ -1286,8 +1128,7 @@ func _train_list_checks() -> void:
 	await frames(int(Config.num("camera.focus_seconds") * 60.0) + 10)
 	var on_screen := to_screen(t.position)
 	U.check(vr.grow(-150).has_point(on_screen), "the clicked train is in view after the glide (%s)" % on_screen)
-	U.check(main.selected_train == t and main.hud.info_content is TrainPanel and main.hud.info_content.train == t,
-		"clicking the row opens the train's panel")
+	U.check(main.selected_train == t, "clicking the row selects the train")
 	await shot("train_list_focus")
 	# The wheel over the list doesn't zoom the map.
 	var z0: float = main.camera.zoom.x
@@ -1331,63 +1172,3 @@ func _train_list_checks() -> void:
 	await frames(2)
 
 
-## The top bar's estimate line "Earn ~$X · Tax $Y · ▲ +$Z": green ▲ when the year's projected
-## earnings beat the tax, red v when not, "estimating…" early, only the Tax while the clock
-## waits; Tax always red; the panel stays short and fits at 1280x720. Runs on a throwaway
-## Economy swapped in for main.economy (only the HUD reads it here) and restores the real one.
-func _estimate_line_checks() -> void:
-	var real_eco: Economy = main.economy
-	var hud: Hud = main.hud
-	var e := Economy.new()
-	e.clock_started = true
-	main.economy = e
-	# Too early: "estimating…", no verdict.
-	e.advance(5.0)
-	hud.update_top()
-	var tx: Array = hud.estimate_texts()
-	U.check(tx[0] == "Earn estimating…" and tx[1].begins_with("Tax $") and tx[2] == "",
-		"estimate line waits for data: %s" % [tx])
-	# Rich year: green ▲.
-	e.advance(Config.num("economy.estimate_min_seconds") + 10.0)
-	e.earn(20000, 10)
-	hud.update_top()
-	tx = hud.estimate_texts()
-	U.check(tx[0].begins_with("Earn ~$") and tx[2].begins_with("▲ +$") and hud.profit_color() == Hud.MONEY_OK_COLOR,
-		"a profitable year shows a green ▲: %s" % [tx])
-	U.check(hud._tax_amount_label.get_theme_color("font_color") == Hud.TAX_AMOUNT_COLOR, "Tax is red")
-	U.check("Earning ~$" in hud._year_panel.tooltip_text and "after tax" in hud._year_panel.tooltip_text,
-		"tooltip has the earning rate and year-end money: " + hud._year_panel.tooltip_text)
-	await process_frame
-	U.check(hud._year_panel.size.y < 160.0, "top bar still short with the estimate: %.0f px" % hud._year_panel.size.y)
-	U.check(root.get_viewport().get_visible_rect().encloses(hud._year_panel.get_global_rect()), "estimate line on screen")
-	await shot("top_bar_estimate")
-	var win := root.get_window()
-	var old_size := win.size
-	win.size = Vector2i(1280, 720)
-	await frames(4)
-	var vr := root.get_viewport().get_visible_rect()
-	U.check(vr.encloses(hud._year_panel.get_global_rect()), "top bar with the estimate fits at 1280x720 (%s)" % hud._year_panel.get_global_rect())
-	await shot("top_bar_estimate_1280")
-	win.size = old_size
-	await frames(4)
-	# Poor year: red v.
-	var e2 := Economy.new()
-	e2.clock_started = true
-	main.economy = e2
-	e2.advance(Config.num("economy.estimate_min_seconds") + 10.0)
-	e2.earn(1, 1)
-	hud.update_top()
-	tx = hud.estimate_texts()
-	U.check(tx[2].begins_with("▼ -$") and hud.profit_color() == Hud.TAX_DANGER_COLOR,
-		"a losing year shows a red ▼: %s" % [tx])
-	U.check(hud._tax_amount_label.get_theme_color("font_color") == Hud.TAX_AMOUNT_COLOR, "Tax stays red")
-	await process_frame
-	await shot("top_bar_estimate_loss")
-	# Clock waiting for the first train: only the Tax.
-	e2.clock_started = false
-	hud.update_top()
-	tx = hud.estimate_texts()
-	U.check(tx[0] == "" and tx[1].begins_with("Tax $") and tx[2] == "", "while waiting only the Tax shows: %s" % [tx])
-	main.economy = real_eco
-	hud.update_top()
-	await process_frame

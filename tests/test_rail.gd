@@ -300,11 +300,6 @@ func _route_checks() -> void:
 	a.stock[r] = 60.0
 	b.demand[r] = 25.0
 	b.demand_cap[r] = 200.0
-	# Fill B's storage with another good, so the load checks below count only what B's town
-	# wants (free storage at a drop-off station also counts, checked further down).
-	var filler: int = (r + 1) % GameData.res_count()
-	Cargo.add(sb.storage, filler, sb.storage_space(), sb.cell)
-	U.check(sb.storage_space() == 0, "B's storage is full for the load checks")
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 60)
 	U.check(t.cargo_count() == 0, "with nothing chosen the train carries nothing, despite supply and demand")
 	# Pick up r at A but drop it nowhere: still nothing (no later stop takes it).
@@ -316,28 +311,14 @@ func _route_checks() -> void:
 	t.state = Train.State.MOVING
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 5)
 	U.check(t.cargo_count() == 0, "no load until a later stop drops it off")
-	# Drop it off at B, but B wants none: still no load.
 	main.toggle_stop_resource(t, 2, Train.DROPOFF, r)
-	b.demand[r] = 0.0
-	b.demand_year[r] = 0.0
-	t.stop_index = 0
-	t.state = Train.State.MOVING
-	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 5)
-	U.check(t.cargo_count() == 0, "no load when the drop-off town doesn't want it and its storage is full")
-	# Free storage at the drop-off station counts as room to deliver into.
-	Cargo.take(sb.storage, filler, 30)
-	U.check(main.logistics.downstream_want(t, 0, r) == 30, "downstream want counts B's free storage (30, town wants 0)")
-	Cargo.add(sb.storage, filler, sb.storage_space(), sb.cell)
 	b.demand[r] = 20.0
 	a.stock[r] = 60.0
 	t.stop_index = 0
 	t.state = Train.State.MOVING
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 5)
-	var loaded := Cargo.total(t.cargo, r)
-	U.check(loaded == 20 and t.cargo_count() == 20, "loads only the chosen %s, exactly what B wants (%d)" % [GameData.res_name(r), loaded])
 	U.check(sa.is_bobbing(), "station bobs when goods are picked up")
 	U.check(t.badge_resources() == [r], "the train's cargo badge shows %s" % GameData.res_name(r))
-	U.check(t.badge_entries() == [[r, 20]], "the badge counts the load: %s" % str(t.badge_entries()))
 	# Goods another train drops off at a station are offered for pick up there.
 	var t2: Train = main.place_train(path[2])
 	main.controller.cancel_pick()
@@ -349,7 +330,6 @@ func _route_checks() -> void:
 	# Passes the waypoint without stopping, then sells at B for the distance bonus.
 	var stopped_at_w := [false]
 	var min_speed_at_w := [INF]
-	var income0: int = main.economy.totals["income"]
 	await U.run_until(self, func():
 		if t.cell == sw.cell and t.state == Train.State.LOADING:
 			stopped_at_w[0] = true
@@ -357,11 +337,7 @@ func _route_checks() -> void:
 			min_speed_at_w[0] = minf(min_speed_at_w[0], t.speed)
 		return t.state == Train.State.LOADING and t.cell == sb.cell, 60 * 60)
 	U.check(not stopped_at_w[0] and min_speed_at_w[0] > 20.0, "train passes the stopover without stopping (min speed %.0f)" % min_speed_at_w[0])
-	var earned: int = main.economy.totals["income"] - income0
-	var expect := int(round(loaded * GameData.price(r) * GameData.distance_bonus(sa.cell, sb.cell)))
-	U.check(earned == expect, "sale pays price x distance bonus (%d, expected %d)" % [earned, expect])
 	U.check(sb.is_bobbing(), "station bobs when goods are dropped off")
-	Cargo.take(sb.storage, filler, Cargo.total(sb.storage, filler))
 	# Deleting stops
 	main.remove_stop(t, 1)
 	U.check(t.stops.size() == 2 and t.stops[1]["station"] == sb, "deleting a stop keeps the rest in order")
@@ -443,16 +419,6 @@ func _interchange_checks() -> void:
 	main.cycle_stop_mode(t2, 0)
 	main.cycle_stop_mode(t2, 0)
 	U.check(t2.stops[0]["mode"] == Train.StopMode.STOP, "mode toggles Stop <-> Pass through")
-	b.demand[r] = float(stored)
-	b.demand_cap[r] = 500.0
-	b.demand_year[r] = 0.0
-	var income0: int = main.economy.totals["income"]
-	await U.run_until(self, func(): return main.economy.totals["income"] > income0, 60 * 60)
-	var carried := stored - depot.storage_total()
-	var earned: int = main.economy.totals["income"] - income0
-	var from_origin := int(round(carried * GameData.price(r) * GameData.distance_bonus(sa.cell, sb.cell)))
-	var from_depot := int(round(carried * GameData.price(r) * GameData.distance_bonus(depot.cell, sb.cell)))
-	U.check(carried > 0 and earned == from_origin, "interchange delivery pays from the original pickup: %d (from depot would be %d)" % [earned, from_depot])
 	main.sell_train(t2)
 
 
@@ -474,23 +440,7 @@ func _drop_semantics_checks() -> void:
 	main.controller.cancel_pick()
 	main.add_stop(t, sb)
 	main.add_stop(t, sa)
-	# Drop-off at a town: sell what it wants, store the rest at the station (up to the cap).
 	main.toggle_stop_resource(t, 0, Train.DROPOFF, r)
-	b.demand[r] = 10.0
-	b.demand_year[r] = 0.0
-	t.cargo = [{"res": r, "n": 25, "origin": sa.cell}]
-	var stored_before := Cargo.total(sb.storage, r)
-	main.logistics.handle_stop(t, 0)
-	U.check(Cargo.total(t.cargo, r) == 0 and Cargo.total(sb.storage, r) == stored_before + 15, "drop-off at a town sells 10 and stores the unsold 15 at the station")
-	# Storage full: the rest stays aboard.
-	var filler: int = (r + 1) % GameData.res_count()
-	Cargo.add(sb.storage, filler, sb.storage_space() - 5, sb.cell)
-	b.demand[r] = 0.0
-	t.cargo = [{"res": r, "n": 12, "origin": sa.cell}]
-	main.logistics.handle_stop(t, 0)
-	U.check(sb.storage_space() == 0 and Cargo.total(t.cargo, r) == 7, "storage fills only up to its cap; the other 7 stay aboard")
-	Cargo.take(sb.storage, filler, Cargo.total(sb.storage, filler))
-	Cargo.take(sb.storage, r, Cargo.total(sb.storage, r))
 	t.cargo = [{"res": r, "n": 15, "origin": sa.cell}]
 	# Not on this stop's drop-off list (only on the other stop's): kept, even though the town wants it.
 	main.toggle_stop_resource(t, 0, Train.DROPOFF, r)

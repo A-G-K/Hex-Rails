@@ -18,10 +18,16 @@ const PICKUP := "pickup"
 const DROPOFF := "dropoff"
 const NO_CELL := Vector2i(-1, -1)
 
-const CARRIAGE_GAP := 34.0   # distance along the track between cars
+const CARRIAGE_GAP := 42.0   # distance along the track between cars (2D fallback, screen px)
+# Model lengths along their forward axis (model units), from the .glb position-accessor
+# bounds in assets/trains/models/: carriages 2.7, locomotives 2.4-2.8 (largest used).
+const CAR_MODEL_LEN := 2.7
+const LOCO_MODEL_LEN := 2.8
+const MODEL_GAP_MARGIN := 4.0   # ground px between model ends
 const TRAIL_STEP := 4.0
+const PASS_LOOKAHEAD_TILES := 4   # tiles of the plan checked for other trains (slow to pass)
 
-var world  # Main: provides network, logistics, nearest_train_distance()
+var world  # Main: provides network, logistics, train_conflict_distance()
 var number := 0
 var cell: Vector2i            # last tile reached
 var next_cell := NO_CELL
@@ -64,6 +70,7 @@ var _sprite: Sprite2D
 var _num_label: Label
 var _smoke: CPUParticles2D
 var _cars: Array[Sprite2D] = []
+var _loaded_cars := 0                  # carriages drawn: one per kind of cargo aboard
 var _trail := PackedVector2Array()  # recent positions, newest first
 var _heading := Vector2.ZERO
 var _badge: Node2D           # small icons above the train showing its cargo
@@ -530,7 +537,7 @@ func _move(delta: float) -> void:
 	# other close the gap twice as fast, hence the factor of 2.
 	var pass_speed := _max_speed * Config.num("train.passing_speed_factor")
 	var slow_zone := Config.num("train.passing_distance") + 2.0 * (speed * speed - pass_speed * pass_speed) / (2.0 * _brake) + 8.0
-	if world.nearest_train_distance(self) < maxf(slow_zone, Config.num("train.passing_distance")):
+	if world.train_conflict_distance(self) < maxf(slow_zone, Config.num("train.passing_distance")):
 		target_speed = minf(target_speed, pass_speed)
 	if speed < target_speed:
 		speed = minf(target_speed, speed + _accel * delta)
@@ -619,6 +626,7 @@ func _pick_next() -> bool:
 		_blocked = null
 		_claim(next_cell)
 		_update_holds()
+		_straighten_trail_for(next_cell)
 		return true
 	return false
 
@@ -762,11 +770,32 @@ func bounce() -> void:
 		ct.tween_property(_cars[i], "scale", Vector2.ONE, 0.14)
 
 
+## When the train is about to leave in the opposite direction to how it last moved (or has
+## never moved), the trail would fold back over itself and stack the carriages on the
+## locomotive. Rebuild it as a straight line behind the train along the new heading.
+func _straighten_trail_for(nxt: Vector2i) -> void:
+	var net: TrackNetwork = world.network
+	var dir: Vector2 = TrackNetwork.edge_mid(cell, nxt) - position
+	if dir.length() < 0.5:
+		dir = net.anchor(nxt) - position
+	if dir.length() < 0.5:
+		return
+	dir = dir.normalized()
+	var never_moved := _trail.size() <= 1 or (_prev_cell == NO_CELL and _heading == Vector2.ZERO)
+	if not never_moved and nxt != _prev_cell:
+		return
+	var count := int(_car_distance(_cars.size()) / TRAIL_STEP) + 4
+	_trail = PackedVector2Array()
+	for k in count:
+		_trail.append(position - dir * TRAIL_STEP * k)
+
+
 func update_cars() -> void:
 	_refresh_badge()
 	# Carriage i carries the i-th kind of cargo aboard (a container coloured by the resource);
-	# carriages beyond the kinds aboard stay empty flatbeds.
+	# carriages beyond the kinds aboard are not drawn (an empty train is just the locomotive).
 	var kinds := cargo_types()
+	_loaded_cars = mini(kinds.size(), _cars.size())
 	for i in _cars.size():
 		set_art(_cars[i], CAR_FULL[kinds[i] % CAR_FULL.size()] if i < kinds.size() else CAR_EMPTY)
 
@@ -787,16 +816,63 @@ func _animate(delta: float) -> void:
 	# Carriages follow the locomotive's recent path.
 	if _trail.is_empty() or position.distance_to(_trail[0]) >= TRAIL_STEP:
 		_trail.insert(0, position)
-		var keep := int((_cars.size() + 1) * CARRIAGE_GAP / TRAIL_STEP) + 4
+		var keep := int(_car_distance(_cars.size()) / TRAIL_STEP) + 4
 		if _trail.size() > keep:
 			_trail.resize(keep)
+	var drawn := PackedVector2Array()
 	for i in _cars.size():
 		var car := _cars[i]
-		var d := (i + 1) * CARRIAGE_GAP
+		var d := _car_distance(i + 1)
 		car.global_position = _trail_point(d)
 		face(car, _trail_point(d - 6.0) - _trail_point(d + 6.0))
-		car.visible = car.global_position.distance_to(position) > CARRIAGE_GAP * 0.5
+		var half := _between_gap() * 0.5
+		var vis: bool = i < _loaded_cars and _gdist(car.global_position, position) > half
+		if vis and not drawn.is_empty() and _gdist(car.global_position, drawn[drawn.size() - 1]) < half:
+			vis = false
+		car.visible = vis
+		if vis:
+			drawn.append(car.global_position)
 		car.offset.y = -12 + (sin(_anim_t * 16.0 + 1.3 * (i + 1)) * 1.0 if moving else 0.0)
+	_sort_depth()
+
+
+## Pseudo-3D depth sort: the part lower on screen (bigger global y) draws on top. The
+## locomotive and visible carriages get z 1..n; the badge sits above them all.
+func _sort_depth() -> void:
+	var parts: Array = [[position.y, _body]]
+	for car in _cars:
+		if car.visible:
+			parts.append([car.global_position.y, car])
+	parts.sort_custom(func(a, b): return a[0] < b[0])
+	for k in parts.size():
+		parts[k][1].z_index = 1 + k
+	_badge.z_index = _cars.size() + 3
+
+
+## Distance to the closest train in `others` that is in our way, else INF. A train is in
+## our way when its current or next tile lies on our planned path (the first
+## PASS_LOOKAHEAD_TILES tiles after our own tile, plus our tile itself), so trains on
+## separate track never slow each other, while oncoming trains on shared track do. Only
+## trains in front of us (by our heading) count, so a follower doesn't slow its leader.
+## `_plan` starts at `cell` and is re-planned at every tile; it is empty while waiting.
+func conflict_distance(others: Array) -> float:
+	var ahead: Array[Vector2i] = [cell]
+	if next_cell != NO_CELL:
+		ahead.append(next_cell)
+	for i in range(1, mini(_plan.size(), PASS_LOOKAHEAD_TILES + 1)):
+		if not ahead.has(_plan[i]):
+			ahead.append(_plan[i])
+	var best := INF
+	for other in others:
+		if other == self or not is_instance_valid(other):
+			continue
+		if not (ahead.has(other.cell) or (other.next_cell != NO_CELL and ahead.has(other.next_cell))):
+			continue
+		# A train behind us (a follower on our tile or the one before it) never makes us slow.
+		if _heading != Vector2.ZERO and (other.position - position).dot(_heading) <= 0.0:
+			continue
+		best = minf(best, other.position.distance_to(position))
+	return best
 
 
 ## World positions where this train weighs on the rails: the locomotive and each
@@ -809,10 +885,41 @@ func car_points() -> PackedVector2Array:
 	return out
 
 
+## True while the sprites are the baked 3D views (foreshortened by the camera pitch).
+func _is_viewed() -> bool:
+	return _sprite != null and _sprite.get_meta("viewed", false)
+
+
+## Distance between two screen points. With 3D views it is measured on the ground: the
+## screen y is stretched by 1/sin(pitch), undoing the camera's foreshortening.
+func _gdist(a: Vector2, b: Vector2) -> float:
+	var v := a - b
+	if _is_viewed():
+		v.y /= sin(deg_to_rad(TrainViews.PITCH_DEG))
+	return v.length()
+
+
+## Ground distance between the ends of consecutive carriages.
+func _between_gap() -> float:
+	if not _is_viewed():
+		return CARRIAGE_GAP
+	return CAR_MODEL_LEN * TrainViews.PX_PER_UNIT + MODEL_GAP_MARGIN
+
+
+## Trail distance of carriage n (1 = first) behind the locomotive.
+func _car_distance(n: int) -> float:
+	if n <= 0:
+		return 0.0
+	if not _is_viewed():
+		return n * CARRIAGE_GAP
+	var first := (LOCO_MODEL_LEN * SPRITE_SCALE + CAR_MODEL_LEN) * 0.5 * TrainViews.PX_PER_UNIT + MODEL_GAP_MARGIN
+	return first + (n - 1) * _between_gap()
+
+
 func _trail_point(dist: float) -> Vector2:
 	var prev := position
 	for p in _trail:
-		var d := prev.distance_to(p)
+		var d := _gdist(prev, p)
 		if d >= dist:
 			return prev.lerp(p, dist / d)
 		dist -= d

@@ -325,10 +325,10 @@ func _draw() -> void:
 	var t: Train = main.selected_train
 	if t and is_instance_valid(t):
 		for i in t.stops.size():
-			var col: Color = TrainPanel.STOP_COLORS[i % TrainPanel.STOP_COLORS.size()]
+			var col: Color = UiKit.stop_color(i)
 			var p := Hex.center(t.stops[i]["station"].cell)
 			draw_polyline(_closed(Hex.corners(p, 0.92)), col, 5.0)
-			var tag := TrainPanel._letter(i)
+			var tag := UiKit.stop_letter(i)
 			draw_string_outline(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(34), 6, Color.BLACK)
 			draw_string(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(34), col)
 	if pick_train:
