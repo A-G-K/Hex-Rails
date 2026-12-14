@@ -186,13 +186,16 @@ func _fit_row(b: Button) -> void:
 	b.custom_minimum_size = vb.get_combined_minimum_size() + Vector2(UiKit.gap(4) * 2, UiKit.gap(4) * 2)
 
 
-## "→ B", "loading", "stuck", "no route" or "idle".
+## "→ B", "loading", "turning around", "waiting" (for a station), "stuck", "no route" or "idle".
 static func state_text(t: Train) -> String:
 	if t.stops.is_empty():
 		return "no route"
 	match t.state:
 		Train.State.LOADING:
-			return "loading"
+			# Turnaround is a LOADING wait with its own status text.
+			return "turning around" if t.status_text() == "Turning around" else "loading"
+		Train.State.WAITING:
+			return "waiting"
 		Train.State.NO_ROUTE:
 			return "stuck"
 		Train.State.IDLE:
@@ -216,6 +219,38 @@ static func route_bbcode(t: Train) -> String:
 			txt = "[b]▶ %s[/b]" % txt
 		parts.append("[color=#%s]%s[/color]" % [col.to_html(false), txt])
 	return " → ".join(parts)
+
+
+## Fill a RichTextLabel with the route like route_bbcode, but with each town's flag in front of
+## the station name (an inline image). Pass-through stops are grey, the next stop bold.
+static func fill_route(route: RichTextLabel, t: Train) -> void:
+	route.clear()
+	if t.stops.is_empty():
+		route.push_color(PASS_COLOR)
+		route.add_text("no route yet")
+		route.pop()
+		return
+	for i in t.stops.size():
+		var s: Dictionary = t.stops[i]
+		var col: Color = TrainPanel.STOP_COLORS[i % TrainPanel.STOP_COLORS.size()]
+		if s["mode"] == Train.StopMode.PASS:
+			col = PASS_COLOR
+		var st: Station = s["station"]
+		if i > 0:
+			route.add_text(" → ")
+		route.push_color(col)
+		if i == t.stop_index:
+			route.push_bold()
+			route.add_text("▶ ")
+		route.add_text(TrainPanel._letter(i) + " ")
+		if st.town:
+			var tex := TownFlag.texture(st.town, UiKit.flag_height(ROW_FONT))
+			route.add_image(tex, tex.get_width(), tex.get_height())
+			route.add_text(" ")
+		route.add_text(st.display_name)
+		if i == t.stop_index:
+			route.pop()
+		route.pop()
 
 
 ## The route as plain text (tests, tooltip).
@@ -269,10 +304,11 @@ func _fill_row(b: Button, t: Train) -> void:
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(fill)
-	var ld := UiKit.label("%d/%d" % [t.cargo_count(), t.capacity], ROW_FONT, UiKit.TEXT_2)
+	var ld := UiKit.label("%d/%d" % [t.cargo_count(), TrainPanel.total_capacity()], ROW_FONT, UiKit.TEXT_2)
+	ld.name = "Load"
 	ld.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(ld)
-	route.text = route_bbcode(t)
+	fill_route(route, t)
 	b.tooltip_text = UiKit.tip("Train #%d: %s.\nRoute: %s\nCarrying: %s\nClick to go to this train." % [
 		t.number, t.status_text(), route_text(t), Cargo.describe(by_res) if not by_res.is_empty() else "nothing"])
 

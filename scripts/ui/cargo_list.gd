@@ -89,7 +89,7 @@ func _row(r: int) -> PanelContainer:
 		b.name = "%s_%d_%d" % [kind, stop, r]
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.tooltip_text = UiKit.tip(("Load %s here (for a later stop that drops it off)." if kind == Train.PICKUP
-			else "Unload %s here: the town buys what it wants, a station away from towns stores it.") % GameData.res_name(r))
+			else "Unload %s here: the town buys what it wants, the rest goes into the town's shared stock.") % GameData.res_name(r))
 		hb.add_child(b)
 		_buttons[kind][r] = b
 	return card
@@ -122,19 +122,19 @@ func refresh() -> bool:
 	return true
 
 
-## "makes 4/min · 12 ready · aboard ×3": what this stop offers or wants, and the load.
+## "makes 40/yr · 12 left · aboard 3/8": what this stop offers or wants, and the load.
 func info_text(r: int) -> String:
 	var st: Station = train.stops[stop]["station"]
 	var parts := PackedStringArray()
 	if st.town:
 		if st.town.production.has(r):
-			parts.append("makes %d/min · %d ready" % [int(round(st.town.production[r])), int(st.town.stock.get(r, 0.0))])
+			parts.append("makes %d/yr · %d left" % [int(round(st.town.production[r])), int(st.town.stock.get(r, 0.0))])
 		if st.town.demand.has(r):
 			parts.append("wants %d" % st.town.wanted(r))
 	var stored := Cargo.total(st.storage, r)
 	if stored > 0:
-		parts.append("stored %d" % stored)
-	parts.append("aboard ×%d" % Cargo.total(train.cargo, r))
+		parts.append("in stock %d" % stored)
+	parts.append("aboard %d/%d" % [Cargo.total(train.cargo, r), TrainPanel.per_type_capacity()])
 	return " · ".join(parts)
 
 

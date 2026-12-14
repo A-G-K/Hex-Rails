@@ -29,7 +29,7 @@ func _config_checks() -> void:
 	U.check(res_list.size() == GameData.res_count() and res_list.size() >= 10, "all %d resources loaded" % res_list.size())
 	var fields_ok := true
 	for r: Dictionary in res_list:
-		for k in ["id", "name", "tier", "rarity", "price", "production_per_minute", "icon"]:
+		for k in ["id", "name", "tier", "rarity", "price", "production_per_year", "icon"]:
 			fields_ok = fields_ok and r.has(k)
 		fields_ok = fields_ok and ResourceLoader.exists(r["icon"])
 	U.check(fields_ok, "every resource has name, tier, rarity, price, rate and an existing icon")

@@ -35,6 +35,14 @@ var _next_train_number := 1
 var _label_timer := 0.0
 var _info_timer := 0.0
 var _speed_before_pause := 1.0
+## True from the paused start (speed.start_paused) until the player first resumes: Tab and
+## Space both resume at the first speed step.
+var _fresh_start := false
+## Speed to restore when train setup ends, if setup (not the player) paused the game; 0 = none.
+var _setup_resume_speed := 0.0
+## What the year-end report charged (previewed in _end_year, paid in _finish_year).
+var _year_tax := 0
+var _year_upkeep := 0
 var restarting := false  # set by restart(): the old scene must not simulate before it is freed
 
 
@@ -49,6 +57,9 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color(0.16, 0.3, 0.52))
 	speed = float(Config.value("speed.steps")[0])
 	_speed_before_pause = speed
+	if Config.value("speed.start_paused"):
+		speed = 0.0
+		_fresh_start = true
 	economy = Economy.new()
 	world = WorldMap.new()
 	add_child(world)
@@ -91,6 +102,15 @@ func _ready() -> void:
 	hud.main = self
 	add_child(hud)
 	_focus_start_towns()
+	if speed == 0.0:
+		_show_start_hint()
+
+
+## "Press Space to start" once the HUD has been laid out, if the game is still paused.
+func _show_start_hint() -> void:
+	await get_tree().process_frame
+	if not restarting and is_instance_valid(hud) and speed == 0.0 and _fresh_start:
+		hud.toast("Press Space to start", 6.0)
 
 
 func _layer() -> Node2D:
@@ -195,8 +215,11 @@ func _process(real_delta: float) -> void:
 	if restarting:
 		return  # restart() unpaused the tree; the reload happens at the end of this frame
 	var delta := sim_delta(real_delta)
+	Town.year_fraction_left = economy.year_time_left() / economy.year_seconds()  # part batch for products gained by growth
 	for town in world.towns:
 		town.tick(delta)
+		if delta > 0.0:
+			logistics.town_consume(town, delta)
 	_label_timer -= real_delta
 	if _label_timer <= 0.0:
 		_label_timer = 0.5
@@ -215,9 +238,14 @@ func upkeep_now() -> int:
 	return GameData.upkeep_for(economy.year, trains.size(), stations.size(), network.tile_count(), network.signs.size())
 
 
+## The year clock ran out: preview the bill and show the report. The tax and upkeep are NOT
+## paid yet: _finish_year() pays them once the year dialog (and the new-towns dialog, if
+## towns appeared) have been closed. A bill the player can't cover loses the game.
 func _end_year() -> void:
 	var tax := economy.tax()
 	var upkeep := upkeep_now()
+	_year_tax = tax
+	_year_upkeep = upkeep
 	var rep := {
 		"year": economy.year, "income": economy.year_stats["income"], "construction": economy.year_stats["construction"],
 		"refunds": economy.year_stats["refunds"], "deliveries": economy.year_stats["deliveries"],
@@ -228,15 +256,17 @@ func _end_year() -> void:
 	controller.flush_drag_cost()
 	get_tree().paused = true
 	sfx.play("year")
-	var paid := economy.pay_year_end(tax, upkeep)
-	rep["money_after"] = economy.money if paid else economy.money - rep["due"]
+	var paid := economy.money >= tax + upkeep
+	if not paid:
+		economy.game_over = true
+	rep["money_after"] = economy.money - (tax + upkeep)
 	for label in town_labels:
 		label.set_new(false)
 	new_towns = []
 	if not paid:
 		hud.close_new_towns_dialog()  # a lost year never shows (or keeps) the new-towns dialog
 	if paid:
-		new_towns = spawn_towns(GameData.towns_due(int(economy.totals["income"]), towns_added, world.towns.size()))
+		new_towns = spawn_towns(GameData.towns_due(int(economy.totals["deliveries"]), towns_added, world.towns.size()))
 		for t in new_towns:
 			label_for(t).set_new(true)
 	rep["new_towns"] = new_towns.map(town_description)
@@ -244,6 +274,8 @@ func _end_year() -> void:
 	hud.show_year_dialog(rep, not paid)
 
 
+## Close the report (Continue). Opens the new-towns dialog if towns appeared (the game stays
+## paused until its OK), else finishes the year.
 func continue_after_year() -> void:
 	if economy.game_over:
 		# A lost game has no next year: never resume or show new towns, start over instead.
@@ -252,11 +284,22 @@ func continue_after_year() -> void:
 		return
 	sfx.play("close")
 	hud.close_year_dialog()
-	economy.start_next_year()
 	if new_towns.is_empty():
-		get_tree().paused = false
+		_finish_year()
 		return
 	hud.show_new_towns(new_towns)  # stays paused until OK (close_new_towns)
+
+
+## Everything that closes a year, after the dialogs: pay the tax and upkeep previewed in
+## _end_year, start the next year, refill every town's yearly demand and resume.
+func _finish_year() -> void:
+	if not economy.pay_year_end(_year_tax, _year_upkeep):
+		restart()  # can't happen (money can't change while the tree is paused), but never resume unpaid
+		return
+	economy.start_next_year()
+	for town in world.towns:
+		town.refill_demand()
+	get_tree().paused = false
 
 
 ## OK on the new-towns dialog: close it, resume play and mark each new town on the map.
@@ -269,7 +312,7 @@ func close_new_towns() -> void:
 		return
 	sfx.play("close")
 	hud.close_new_towns_dialog()
-	get_tree().paused = false
+	_finish_year()
 	for t in new_towns:
 		fx.bubble(Hex.center(t.center), "New town!", TownLabel.NEW_COLOR, 22)
 	new_towns = []
@@ -292,7 +335,9 @@ func set_speed(s: float) -> bool:
 		return false
 	if s > 0.0:
 		_speed_before_pause = s
+		_fresh_start = false
 	speed = s
+	_setup_resume_speed = 0.0  # the player took over: setup no longer owns the pause
 	hud.set_speed(s)
 	sfx.play("select")
 	return true
@@ -300,13 +345,16 @@ func set_speed(s: float) -> bool:
 
 ## Space: pause, or resume at the speed used before pausing.
 func toggle_pause() -> void:
-	set_speed(_speed_before_pause if speed == 0.0 else 0.0)
+	set_speed(_speed_before_pause if speed == 0.0 else 0.0)  # the first resume goes to the first step
 
 
 ## Tab: the next speed in speed.steps after the current one, wrapping (1 → 2 → 4 → 1). When
 ## paused it resumes at the step after the speed used before pausing.
 func cycle_speed() -> void:
 	var steps: Array = Config.value("speed.steps")
+	if speed == 0.0 and _fresh_start:
+		set_speed(float(steps[0]))  # leaving the paused start: 1x, not the step after it
+		return
 	var cur := speed if speed > 0.0 else _speed_before_pause
 	var i := 0
 	for k in steps.size():
@@ -341,8 +389,14 @@ func give_refund(amount: int, where: Vector2) -> void:
 	fx.bubble(where, "+" + GameData.format_money(amount), Color(0.7, 0.9, 1.0), 18)
 
 
-func _refund_of(cost_key: String) -> int:
-	return int(Config.integer(cost_key) * Config.num("refund_rate"))
+## What bulldozing something that cost `cost_key` pays back: refund_rate of its base cost,
+## or all of it while the simulation is paused (speed 0). The build controller's bulldoze
+## hover text reads this too, so the number shown is the number paid.
+func _refund_of(cost_key: String, allow_full := true) -> int:
+	var cost := Config.integer(cost_key)
+	if allow_full and is_sim_paused():
+		return cost
+	return int(cost * Config.num("refund_rate"))
 
 
 # ---------------------------------------------------------------- building
@@ -361,9 +415,8 @@ func place_track(c: Vector2i, from := TrackNetwork.NO_CELL) -> bool:
 		sfx.play("error")
 		return false
 	var cost := world.track_cost(c)
-	if not try_spend(cost, Hex.center(c), false):
+	if not try_spend(cost, Hex.center(c)):  # a "-$X" bubble per tile as it is laid
 		return false
-	controller.add_drag_cost(cost, Hex.center(c))
 	network.add_tile(c, from)
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("build")
@@ -380,9 +433,25 @@ func station_cost(c: Vector2i) -> int:
 	return Config.integer("costs.station") + (0 if network.has(c) else world.track_cost(c))
 
 
-## Build a station on c. On a tile without track it lays the track first (both paid
-## together, so it never builds just the track); that tile starts unlinked, like a
-## clicked track tile, until track is dragged into it.
+## The town a station on c would serve: the nearest one with a tile within
+## trade.station_build_radius of c (1 = adjacent), or null if c is too far from every town.
+## Stations may only be built where this is not null.
+func station_town_at(c: Vector2i) -> Town:
+	var radius := Config.integer("trade.station_build_radius")
+	var best: Town = null
+	var best_d := 1 << 30
+	for t in world.towns:
+		for tc in t.tiles:
+			var d := Hex.distance(c, tc)
+			if d <= radius and d < best_d:
+				best = t
+				best_d = d
+	return best
+
+
+## Build a station on c, which must be next to a town (station_town_at). On a tile without
+## track it lays the track first (both paid together, so it never builds just the track);
+## that tile starts unlinked, like a clicked track tile, until track is dragged into it.
 func place_station(c: Vector2i) -> Station:
 	if stations.has(c):
 		hud.toast("There is already a station here.")
@@ -393,12 +462,16 @@ func place_station(c: Vector2i) -> Station:
 		hud.toast("Stations can't be built on mountains or towns.")
 		sfx.play("error")
 		return null
+	var town := station_town_at(c)
+	if town == null:
+		hud.toast("Stations must be built next to a town.")
+		sfx.play("error")
+		return null
 	if not try_spend(station_cost(c), Hex.center(c)):
 		return null
 	if needs_track:
 		network.add_tile(c)
-	var town := world.town_near(c)
-	var base := town.name if town else "Depot"
+	var base := town.name
 	var station_name := base
 	var n := 2
 	while stations.values().any(func(s): return s.display_name == station_name):
@@ -499,6 +572,19 @@ func remove_stop(t: Train, i: int) -> void:
 	_after_route_change()
 
 
+## Move stop i of train t one place earlier (dir -1) or later (dir +1) in its loop; the train
+## keeps heading for the same stop. Refused (toast + error sound) if it would put the same
+## station twice in a row.
+func move_stop(t: Train, i: int, dir: int) -> bool:
+	if not t.move_stop(i, dir):
+		hud.toast("That would put the same station twice in a row.")
+		sfx.play("error")
+		return false
+	sfx.play("select")
+	_after_route_change()
+	return true
+
+
 func cycle_stop_mode(t: Train, i: int) -> void:
 	t.cycle_stop_mode(i)
 	sfx.play("select")
@@ -515,7 +601,10 @@ func toggle_stop_resource(t: Train, i: int, kind: String, r: int) -> void:
 
 func sell_train(t: Train) -> void:
 	trains.erase(t)
-	give_refund(_refund_of("costs.train"), t.position)
+	if setup_train == t:
+		setup_train = null
+		_resume_after_setup()
+	give_refund(_refund_of("costs.train", false), t.position)
 	if selected_train == t:
 		deselect()
 	if controller.pick_train == t:
@@ -548,6 +637,11 @@ func begin_setup(t: Train) -> void:
 		selected_train.selected = false
 	selected_train = t
 	t.selected = true
+	if setup_train == null and speed > 0.0:
+		# Setting up a train's cargo pauses the game; end_setup resumes it if the player
+		# hasn't touched the speed since (set_speed clears _setup_resume_speed).
+		_setup_resume_speed = speed
+		_apply_speed(0.0)
 	setup_train = t
 	# Deferred: Add stop's own button lives in the panel being hidden.
 	(func():
@@ -560,8 +654,23 @@ func begin_setup(t: Train) -> void:
 func end_setup() -> void:
 	var t := setup_train
 	setup_train = null
+	_resume_after_setup()
 	if t and is_instance_valid(t) and selected_train == t and not hud.info_visible():
 		select_train(t)
+
+
+## Set the speed without the click sound or touching the speed memory (used by setup).
+func _apply_speed(s: float) -> void:
+	speed = s
+	hud.set_speed(s)
+
+
+## Setup paused the game: restore the speed from before, but only if it is still 0.
+func _resume_after_setup() -> void:
+	var prev := _setup_resume_speed
+	_setup_resume_speed = 0.0
+	if prev > 0.0 and speed == 0.0:
+		_apply_speed(prev)
 
 
 func select_train(t: Train) -> void:

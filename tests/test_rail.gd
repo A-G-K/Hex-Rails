@@ -319,7 +319,7 @@ func _route_checks() -> void:
 	# Drop it off at B, but B wants none: still no load.
 	main.toggle_stop_resource(t, 2, Train.DROPOFF, r)
 	b.demand[r] = 0.0
-	b.demand_rate[r] = 0.0
+	b.demand_year[r] = 0.0
 	t.stop_index = 0
 	t.state = Train.State.MOVING
 	await U.run_until(self, func(): return t.state == Train.State.LOADING and t.cell == sa.cell, 60 * 5)
@@ -445,7 +445,7 @@ func _interchange_checks() -> void:
 	U.check(t2.stops[0]["mode"] == Train.StopMode.STOP, "mode toggles Stop <-> Pass through")
 	b.demand[r] = float(stored)
 	b.demand_cap[r] = 500.0
-	b.demand_rate[r] = 0.0
+	b.demand_year[r] = 0.0
 	var income0: int = main.economy.totals["income"]
 	await U.run_until(self, func(): return main.economy.totals["income"] > income0, 60 * 60)
 	var carried := stored - depot.storage_total()
@@ -477,7 +477,7 @@ func _drop_semantics_checks() -> void:
 	# Drop-off at a town: sell what it wants, store the rest at the station (up to the cap).
 	main.toggle_stop_resource(t, 0, Train.DROPOFF, r)
 	b.demand[r] = 10.0
-	b.demand_rate[r] = 0.0
+	b.demand_year[r] = 0.0
 	t.cargo = [{"res": r, "n": 25, "origin": sa.cell}]
 	var stored_before := Cargo.total(sb.storage, r)
 	main.logistics.handle_stop(t, 0)
@@ -513,7 +513,7 @@ func _pass_exchange_checks() -> void:
 		Cargo.take(sw.storage, lot["res"], lot["n"])
 	if sw.town:
 		sw.town.demand[r] = 0.0
-		sw.town.demand_rate[r] = 0.0
+		sw.town.demand_year[r] = 0.0
 	var t: Train = main.place_train(_route["path"][1])
 	main.controller.cancel_pick()
 	main.hud.close_cargo_setup()

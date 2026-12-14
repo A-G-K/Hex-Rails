@@ -15,6 +15,8 @@ extends Node2D
 ## It has no toolbar button; clicking the active tool's button (or key) returns to it.
 enum Tool { SELECT, TRACK, STATION, TRAIN, SIGN, BULLDOZE }
 const NO_CELL := Vector2i(-1, -1)
+## The hex direction each edge of Hex.corners faces (edge i runs from corner i to i+1).
+const EDGE_DIRS := [1, 0, 5, 4, 3, 2]
 
 var main
 var tool := Tool.SELECT
@@ -27,8 +29,6 @@ var _pick_first := 0       # index of the first stop added by this pick
 var _reopen_setup := false # this pick came from the setup dialog's Add stop: Cancel goes back to it
 
 var _drag_last := NO_CELL
-var _drag_cost := 0
-var _drag_cost_pos := Vector2.ZERO
 var ghost: BuildGhost
 ## Smoothed mouse speed in screen px/s (real time; drives brush_radius).
 var mouse_speed := 0.0
@@ -86,16 +86,14 @@ func cancel_pick() -> void:
 			main.end_setup()
 
 
-## Money spent while sweeping track is shown as one bubble at the end.
-func add_drag_cost(cost: int, where: Vector2) -> void:
-	_drag_cost += cost
-	_drag_cost_pos = where
+## Kept as harmless shims: Main.place_track now shows its own "-$X" bubble on every tile as
+## it is laid, so a sweep no longer collects its cost into one bubble at the end.
+func add_drag_cost(_cost: int, _where: Vector2) -> void:
+	pass
 
 
 func flush_drag_cost() -> void:
-	if _drag_cost > 0:
-		main.fx.bubble(_drag_cost_pos, "-" + GameData.format_money(_drag_cost), Color(1.0, 0.45, 0.4), 20)
-	_drag_cost = 0
+	pass
 
 
 ## Brush radius in world units: brush_slow (still mouse) down to brush_fast (at
@@ -293,8 +291,37 @@ func _hover_valid() -> bool:
 	return true
 
 
+## The town under the cursor while no tool is active (its tiles glow, see _draw_town_glow).
+func _hover_town() -> Town:
+	if tool != Tool.SELECT or pick_train or not Hex.in_bounds(hover):
+		return null
+	return main.world.town_at.get(hover)
+
+
+## Every tile of town pulses with a soft tint, and a ring follows the town's outer boundary
+## (the edges of its tiles that touch a non-town tile).
+func _draw_town_glow(town: Town) -> void:
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+	var fill := Color(1.0, 0.9, 0.5, lerpf(0.10, 0.28, pulse))
+	var ring := Color(1.0, 0.92, 0.55, lerpf(0.7, 1.0, pulse))
+	var own := {}
+	for tc in town.tiles:
+		own[tc] = true
+	for tc in town.tiles:
+		draw_colored_polygon(Hex.corners(Hex.center(tc), 1.0), fill)
+	for tc in town.tiles:
+		var pts := Hex.corners(Hex.center(tc), 1.0)
+		for i in 6:
+			# Edge i (corner i to i+1) faces direction EDGE_DIRS[i].
+			if not own.has(Hex.neighbor(tc, EDGE_DIRS[i])):
+				draw_line(pts[i], pts[(i + 1) % 6], ring, 5.0)
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
+	var glow := _hover_town()
+	if glow:
+		_draw_town_glow(glow)
 	var t: Train = main.selected_train
 	if t and is_instance_valid(t):
 		for i in t.stops.size():

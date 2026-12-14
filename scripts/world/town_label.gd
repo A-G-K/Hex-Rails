@@ -1,7 +1,8 @@
 class_name TownLabel
 extends PanelContainer
-## Floating panel over a town: name, level stars, and each resource it makes or
-## wants with a live number (units waiting / units wanted) next to the icon. Towns that
+## Floating panel over a town: flag, name, role (Consumer/Producer), level stars, and each
+## resource it makes or wants with a live number (units waiting / units wanted) next to the
+## icon, plus a "Has" row with the goods in its shared inventory. Towns that
 ## appeared at the last year end carry a gold "NEW" tag next to the name (set_new).
 
 const NEW_COLOR := Color(1.0, 0.82, 0.3)
@@ -9,7 +10,13 @@ const NEW_COLOR := Color(1.0, 0.82, 0.3)
 var town: Town
 ## Shows the "NEW" tag; Main sets it for the towns added at the last year end.
 var is_new := false
+const PRODUCER_COLOR := Color(0.6, 1.0, 0.6)
+const CONSUMER_COLOR := Color(1.0, 0.8, 0.45)
+
 var _numbers := {}   # "make:<res>" / "want:<res>" -> Label
+var _has_numbers := {}   # res -> Label in the "Has" row
+var _has_keys: Array = []   # resources shown in the "Has" row
+var _has_row_node: HBoxContainer
 var _box: VBoxContainer
 var _scale := 1.0
 
@@ -35,6 +42,7 @@ func rebuild() -> void:
 		_box.remove_child(ch)
 		ch.queue_free()
 	_numbers.clear()
+	_has_numbers.clear()
 	var head := HBoxContainer.new()
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -53,15 +61,73 @@ func rebuild() -> void:
 		sb.content_margin_right = UiKit.gap(2)
 		tag.add_theme_stylebox_override("normal", sb)
 		head.add_child(tag)
+	var flag := TextureRect.new()
+	flag.name = "Flag"
+	flag.texture = TownFlag.texture(town, 32)
+	flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	flag.custom_minimum_size = Vector2(48, 32)
+	flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(flag)
 	var title := Label.new()
 	title.text = town.name + ("  " + "★".repeat(town.level - 1) if town.level > 1 else "")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", UiKit.size(22))
 	head.add_child(title)
+	var role := Label.new()
+	role.name = "Role"
+	role.text = town.role_name()
+	role.add_theme_font_size_override("font_size", UiKit.size(13))
+	role.add_theme_color_override("font_color", PRODUCER_COLOR if town.role == Town.Role.PRODUCER else CONSUMER_COLOR)
+	head.add_child(role)
 	_box.add_child(_row("Makes", "make", town.production.keys(), Color(0.6, 1.0, 0.6)))
 	_box.add_child(_row("Wants", "want", town.demand.keys(), Color(1.0, 0.8, 0.45)))
+	_box.add_child(_has_row())
 	refresh()
 	_place.call_deferred()
+
+
+## The third row: what is in the town's shared inventory (units per resource). Hovering it
+## shows the money made from selling that inventory to the town.
+func _has_row() -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.name = "HasRow"
+	hb.mouse_filter = Control.MOUSE_FILTER_PASS  # needs the mouse to show its tooltip
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", UiKit.gap(3))
+	var l := Label.new()
+	l.text = "Has"
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
+	l.add_theme_font_size_override("font_size", UiKit.size(14))
+	hb.add_child(l)
+	_has_keys = _stored_keys()
+	_has_numbers.clear()
+	for r in _has_keys:
+		var icon := GameData.make_icon(r, 24)
+		hb.add_child(icon)
+		var n := Label.new()
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		n.add_theme_font_size_override("font_size", UiKit.size(15))
+		n.custom_minimum_size.x = 22
+		if GameData.tier(r) > 1:
+			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
+		hb.add_child(n)
+		_has_numbers[r] = n
+	if _has_keys.is_empty():
+		var none := Label.new()
+		none.text = "-"
+		none.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		none.add_theme_font_size_override("font_size", UiKit.size(15))
+		hb.add_child(none)
+	_has_row_node = hb
+	return hb
+
+
+func _stored_keys() -> Array:
+	var keys: Array = Cargo.summary(town.storage).keys()
+	keys.sort()
+	return keys
 
 
 func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxContainer:
@@ -88,6 +154,21 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 
 ## Update the numbers only (cheap; called a few times per second).
 func refresh() -> void:
+	if _stored_keys() != _has_keys and _has_row_node != null:
+		# A different set of goods is stored: rebuild just the third row (once per change).
+		var idx := _has_row_node.get_index()
+		_box.remove_child(_has_row_node)
+		_has_row_node.queue_free()
+		_box.add_child(_has_row())
+		_box.move_child(_has_row_node, idx)
+		_place.call_deferred()
+	var stored := Cargo.summary(town.storage)
+	for r in _has_keys:
+		var h: Label = _has_numbers.get(r)
+		if h:
+			h.text = str(stored.get(r, 0))
+	if _has_row_node != null:
+		_has_row_node.tooltip_text = UiKit.tip("Money made from selling this town's inventory: %s" % GameData.format_money(town.inventory_earned))
 	for r in town.production:
 		var l: Label = _numbers.get("make:%d" % r)
 		if l:

@@ -1,7 +1,9 @@
 class_name StationPanel
 extends VBoxContainer
-## Info panel for a town and/or a station: production, demand, growth progress and
-## goods stored at the station.
+## Info panel for a town and/or a station: production, demand, growth progress and the goods
+## in stock (the town's shared inventory, which all its stations use: Station.storage /
+## Town.storage, capped per good at trade.inventory_cap_per_resource). Titles and the
+## "Station serving" line show the town's flag (UiKit.town_name).
 
 var main
 var town: Town
@@ -19,13 +21,23 @@ func _init(m, t: Town, st: Station) -> void:
 	station = st
 	add_theme_constant_override("separation", UiKit.gap(6))
 	custom_minimum_size.x = 330
-	add_child(UiKit.title(st.display_name if st else t.name))
+	var head: Control
+	if t:
+		head = UiKit.town_name(t, 24, UiKit.TEXT, st.display_name if st else "")
+	else:
+		head = UiKit.title(st.display_name)
+	head.name = "Title"
+	add_child(head)
 	if st and t:
-		add_child(UiKit.label("Station serving %s" % t.name, 15, UiKit.TEXT_2))
+		var serving := HBoxContainer.new()
+		serving.name = "Serving"
+		serving.add_child(UiKit.label("Station serving ", 15, UiKit.TEXT_2))
+		serving.add_child(UiKit.town_name(t, 15, UiKit.TEXT_2))
+		add_child(serving)
 	elif st:
 		add_child(UiKit.hint("Not near a town. Set a train's stop here to Drop off to store goods for another train to collect, or Pass through to use it as a waypoint."))
 	if t:
-		add_child(UiKit.section("Produces  (per minute · waiting)"))
+		add_child(UiKit.section("Produces  (per year · left)"))
 		_prod = VBoxContainer.new()
 		add_child(_prod)
 		add_child(UiKit.section("Demands  (wanted now · price)"))
@@ -33,8 +45,8 @@ func _init(m, t: Town, st: Station) -> void:
 		add_child(_dem)
 		_growth = UiKit.label("", 14, Color(0.8, 0.9, 0.6))
 		add_child(_growth)
-	if st:
-		add_child(UiKit.section("Stored at station"))
+	if st or t:
+		add_child(UiKit.section("In stock  (shared by all of %s's stations)" % t.name if t else "Stored at station"))
 		_storage = VBoxContainer.new()
 		add_child(_storage)
 	add_child(UiKit.button("Close", func(): main.deselect()))
@@ -48,7 +60,7 @@ func refresh() -> bool:
 		UiKit.clear(_prod)
 		UiKit.clear(_dem)
 		for r in town.production:
-			_prod.add_child(UiKit.resource_row(r, "%.1f/min · %d" % [town.production[r], int(town.stock[r])]))
+			_prod.add_child(UiKit.resource_row(r, "%d/yr · %d left" % [int(town.production[r]), int(town.stock[r])]))
 		for r in town.demand:
 			_dem.add_child(UiKit.resource_row(r, "%d · $%d/unit" % [town.wanted(r), int(GameData.price(r))]))
 		var step := town.next_growth()

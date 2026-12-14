@@ -11,6 +11,7 @@ producers, and pay a rising tax every 4-minute "year".
   Edit it only in step 3 below. This overrides the global "never modify IMPLEMENTATION.md" rule.
 - `WORK.md`: a log of the work. **Every change** gets a dated section in step 3, however small.
 - `CLAUDE.md`: this file. Update it when the layout or workflow changes.
+- `CHANGELOG.md`: player-facing summary per version (detail stays in WORK.md).
 - `BUILDING.md` covers exporting the Windows build. `tests/TEST_BRIEF.md` is the test subagent brief.
 
 ## Process for making changes
@@ -126,7 +127,7 @@ easy to break:
    - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd` and `test_edge.gd`:** `FinancesButton`,
    `CloseFinances`, `AddStop`, `OpenSetup` (temporary), `TrainList`, `TrainListToggle`, `TrainRow<n>`,
-   `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`,
+   `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `StopUp<i>`, `StopDown<i>`, `StopRemove<i>`, `Sell`, `Mode<i>`, `Cargo<i>`, `Delete<i>`,
    `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
    `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
@@ -197,7 +198,7 @@ Which suites to pick when the user asks:
 
 - **New tunable:** add a key to `config.json` (with `_notes` if unclear) and read it via `Config`. Optionally
   add it to `test_game.gd::_config_checks`.
-- **New resource:** append it to `resources` (`id, name, tier, rarity, price, production_per_minute, icon,
+- **New resource:** append it to `resources` (`id, name, tier, rarity, price, production_per_year, icon,
   tint`), put the icon in `assets/icons/`, and run the import check. `test_game` checks that icons exist and
   that tier prices rise.
 - **New player action:** a method on `main.gd` with this shape:
@@ -296,4 +297,5 @@ run Godot from inside `test-subagent/` without `--path <run>/project`.
 
 ## Known drift (as of 2026-12-08)
 
+- The installed `godot` reports 4.4.stable, not 4.7.2 (seen 2026-12-13).
 - `project.godot` has feature tag `"4.4"` but the engine is 4.7.2. It's harmless; leave it.

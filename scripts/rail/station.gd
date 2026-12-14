@@ -6,8 +6,17 @@ extends Node2D
 var display_name: String
 var cell: Vector2i
 var town: Town          # null when the station isn't near a town
-var storage: Array = [] # cargo lots waiting here (see Cargo)
+## Cargo lots waiting here (see Cargo). A station at a town shares the town's inventory
+## (Town.storage), so all of a town's stations see the same goods; a townless station
+## keeps its own.
+var storage: Array:
+	get:
+		return town.storage if town else _own_storage
+## The train that holds this station right now (heading in, loading, or just leaving), or
+## null. Only one train at a time may enter; see Train._pick_next.
+var occupant: Train
 
+var _own_storage: Array = []
 var _sprite: Sprite2D
 var _label: Label
 var _contents: PanelContainer   # icons + counts of stored goods, under the name
@@ -59,8 +68,9 @@ func storage_total() -> int:
 	return Cargo.total(storage)
 
 
-func storage_space() -> int:
-	return Config.integer("trade.station_storage_cap") - storage_total()
+## Free room for resource r in storage (each resource has its own cap).
+func storage_space(r: int) -> int:
+	return Config.integer("trade.inventory_cap_per_resource") - Cargo.total(storage, r)
 
 
 func refresh_label() -> void:

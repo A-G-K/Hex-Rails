@@ -2,7 +2,8 @@ class_name GameData
 ## Shared game rules built on top of Config: terrain types, resource lookups,
 ## tax/upkeep formulas and small formatting helpers.
 
-enum Terrain { GRASS, SAND, FOREST, MOUNTAIN, WATER, TOWN, RIVER }
+## MARSH and JUNGLE come last so the older values keep their numbers.
+enum Terrain { GRASS, SAND, FOREST, MOUNTAIN, WATER, TOWN, RIVER, MARSH, JUNGLE }
 
 
 static func res(r: int) -> Dictionary:
@@ -36,15 +37,21 @@ static func resources_of_tier(t: int) -> Array[int]:
 
 ## Random resource of the given tier, weighted by rarity, skipping `exclude`.
 static func pick_weighted_resource(exclude: Array, of_tier: int = 1) -> int:
+	return pick_weighted_from(resources_of_tier(of_tier), exclude)
+
+
+## Random resource out of `pool` (resource indices), weighted by rarity, skipping `exclude`.
+## Returns -1 when nothing is left to pick (an empty pool is empty, not "any resource").
+static func pick_weighted_from(pool: Array, exclude: Array = []) -> int:
 	var total := 0.0
-	for i in res_count():
-		if tier(i) == of_tier and i not in exclude:
+	for i: int in pool:
+		if i not in exclude:
 			total += Config.resources[i]["rarity"]
 	if total <= 0.0:
 		return -1
 	var roll := randf() * total
-	for i in res_count():
-		if tier(i) != of_tier or i in exclude:
+	for i: int in pool:
+		if i in exclude:
 			continue
 		roll -= Config.resources[i]["rarity"]
 		if roll < 0.0:
@@ -56,12 +63,31 @@ static func tax_for_year(year: int) -> int:
 	return int(round(Config.num("tax.base") * pow(Config.num("tax.growth_per_year"), year - 1) / 10.0)) * 10
 
 
-## How many towns appear at a year end: one per towns.income_per_town of all-time delivery
-## income, minus the towns already added, held to [towns.min_per_year, towns.max_per_year]
-## and to the map.town_count cap (current = towns on the map now).
-static func towns_due(total_income: int, added: int, current: int) -> int:
-	var by_income := int(floor(total_income / Config.num("towns.income_per_town"))) - added
-	var n := clampi(by_income, Config.integer("towns.min_per_year"), Config.integer("towns.max_per_year"))
+## Cumulative goods (units sold to towns, all game) needed for the n-th new town (n >= 1):
+## base * (growth^n - 1) / (growth - 1), so 100, 250, 475, 813, ... for base 100, growth 1.5.
+static func goods_threshold(n: int) -> int:
+	var base := Config.num("towns.goods_threshold_base")
+	var g := Config.num("towns.goods_threshold_growth")
+	if n <= 0:
+		return 0
+	if is_equal_approx(g, 1.0):
+		return int(round(base * n))
+	return int(round(base * (pow(g, n) - 1.0) / (g - 1.0)))
+
+
+## How many new towns the goods sold so far have earned (their thresholds are passed).
+static func towns_earned(goods_sold: int) -> int:
+	var n := 0
+	while n < 1000 and goods_threshold(n + 1) <= goods_sold:
+		n += 1
+	return n
+
+
+## How many towns appear at a year end: the towns earned by goods sold so far
+## (towns_earned) minus the towns already added, held to towns.max_per_year and to the
+## map.town_count cap (current = towns on the map now).
+static func towns_due(goods_sold: int, added: int, current: int) -> int:
+	var n := clampi(towns_earned(goods_sold) - added, 0, Config.integer("towns.max_per_year"))
 	return clampi(n, 0, maxi(0, Config.integer("map.town_count") - current))
 
 

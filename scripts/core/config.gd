@@ -5,7 +5,7 @@ class_name Config
 const PATH := "res://data/config.json"
 
 static var data: Dictionary = {}
-## Parsed resources: {id, name, tier, rarity, price, rate: Vector2, icon, tint: Color}
+## Parsed resources: {id, name, tier, rarity, price, per_year: Vector2, icon, tint: Color}
 static var resources: Array[Dictionary] = []
 
 
@@ -23,14 +23,14 @@ static func load_from(path: String) -> void:
 	data = parsed
 	resources.clear()
 	for r: Dictionary in data["resources"]:
-		var rate: Array = r["production_per_minute"]
+		var per_year: Array = r["production_per_year"]
 		resources.append({
 			"id": r["id"],
 			"name": r["name"],
 			"tier": int(r["tier"]),
 			"rarity": float(r["rarity"]),
 			"price": float(r["price"]),
-			"rate": Vector2(rate[0], rate[1]),
+			"per_year": Vector2(per_year[0], per_year[1]),
 			"icon": r["icon"],
 			"tint": Color.html(r.get("tint", "#ffffff")),
 		})

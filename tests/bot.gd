@@ -48,6 +48,7 @@ func _station_tile(t: Town, toward: Vector2i) -> Vector2i:
 func _value_per_min(a: Town, b: Town, legs_per_min: float, bonus: float) -> float:
 	var v := 0.0
 	var cap_total := Config.integer("train.capacity")
+	var year_min := Config.num("year_seconds") / 60.0  # yearly units -> units per minute
 	for pair in [[a, b], [b, a]]:
 		var src: Town = pair[0]
 		var dst: Town = pair[1]
@@ -55,7 +56,7 @@ func _value_per_min(a: Town, b: Town, legs_per_min: float, bonus: float) -> floa
 		var items := []
 		for r in src.production:
 			if dst.demand.has(r):
-				items.append([GameData.price(r), minf(src.production[r], dst.demand_rate[r])])
+				items.append([GameData.price(r), minf(src.production[r], dst.demand_year[r]) / year_min])
 		items.sort_custom(func(x, y): return x[0] > y[0])
 		for it in items:
 			var n := minf(it[1], cap)

@@ -12,6 +12,7 @@ const NAME_SUFFIX := ["ford", "ton", "field", "bury", "wood", "dale", "port", "h
 static func generate(map: WorldMap) -> void:
 	_terrain(map)
 	_rivers(map)
+	_marsh(map)
 	_start_towns(map)
 	map.redraw_rivers()
 
@@ -25,6 +26,9 @@ static func _terrain(map: WorldMap) -> void:
 	moist.seed = randi()
 	moist.frequency = 0.08
 	moist.fractal_octaves = 3
+	var mountain_e := Config.num("map.mountain_elevation")
+	var jungle_m := Config.num("map.jungle_moisture")
+	var forest_m := Config.num("map.forest_moisture")
 	for y in Hex.H:
 		for x in Hex.W:
 			var c := Vector2i(x, y)
@@ -33,14 +37,17 @@ static func _terrain(map: WorldMap) -> void:
 			var edge := maxf(absf(x / (Hex.W - 1.0) * 2.0 - 1.0), absf(y / (Hex.H - 1.0) * 2.0 - 1.0))
 			e -= smoothstep(0.78, 1.0, edge) * 0.7
 			map.elevation[Hex.id(c)] = e
+			var m := moist.get_noise_2d(p.x, p.y)
 			var t: int
 			if e < -0.28:
 				t = T.WATER
 			elif e < -0.23:
 				t = T.SAND
-			elif e > 0.3:
+			elif e > mountain_e:
 				t = T.MOUNTAIN
-			elif moist.get_noise_2d(p.x, p.y) > 0.1:
+			elif m > jungle_m:
+				t = T.JUNGLE
+			elif m > forest_m:
 				t = T.FOREST
 			else:
 				t = T.GRASS
@@ -100,6 +107,33 @@ static func _rivers(map: WorldMap) -> void:
 		made += 1
 
 
+## Marsh: low cells near a river (map.marsh_max_elevation, map.marsh_river_distance, map.marsh_chance).
+## Water, mountains and river cells stay as they are.
+static func _marsh(map: WorldMap) -> void:
+	var reach := Config.integer("map.marsh_river_distance")
+	var near := {}  # cell -> true within `reach` hexes of a river cell
+	var frontier: Array[Vector2i] = []
+	for c in map.rivers:
+		near[c] = true
+		frontier.append(c)
+	for step in reach:
+		var next: Array[Vector2i] = []
+		for c in frontier:
+			for n in Hex.neighbors(c):
+				if Hex.in_bounds(n) and not near.has(n):
+					near[n] = true
+					next.append(n)
+		frontier = next
+	var max_e := Config.num("map.marsh_max_elevation")
+	var chance := Config.num("map.marsh_chance")
+	for c in near:
+		var t := map.terrain_at(c)
+		if t == T.WATER or t == T.MOUNTAIN or t == T.RIVER or t == T.TOWN or map.elevation[Hex.id(c)] > max_e:
+			continue
+		if randf() < chance:
+			map.set_terrain(c, T.MARSH)
+
+
 ## The starting towns: towns.start_count of them within towns.start_radius of the map centre
 ## (the radius widens if the centre is mostly water), with at least one trade pair.
 static func _start_towns(map: WorldMap) -> void:
@@ -129,14 +163,39 @@ static func _start_towns(map: WorldMap) -> void:
 		if picked.size() >= count:
 			break
 		radius += 4
-	var made: Array[Town] = []
+	# Roles: rolled per town, but the start always has at least one consumer and one producer.
+	var roles: Array[int] = []
 	for c in picked:
-		made.append(_make_town(map, c))
+		roles.append(Town.Role.PRODUCER if randf() < Config.num("town.producer_chance") else Town.Role.CONSUMER)
+	if roles.size() >= 2:
+		if roles.all(func(r: int) -> bool: return r == roles[0]):
+			var flip := randi() % roles.size()
+			roles[flip] = Town.Role.CONSUMER if roles[0] == Town.Role.PRODUCER else Town.Role.PRODUCER
+	var made: Array[Town] = []
+	for i in picked.size():
+		made.append(_make_town(map, picked[i]))
+	# Re-roll the whole batch until every made good is wanted by another town.
 	for attempt in 30:
-		if has_trade_pair(made):
+		_roll_economies(map, made, roles)
+		map.ensure_makes_wanted()
+		if map.unmet_makes().is_empty() or not Config.value("town.ensure_makes_wanted"):
 			break
-		for t in made:
-			t.setup_economy()
+	map.ensure_makes_wanted()
+
+
+## Two-pass economy roll for a batch of freshly placed towns. Pass 1 rolls every town's
+## products (roles[i], or a random role if roles[i] < 0). Pass 2 rolls the wants from the goods
+## that exist (map.wantable_goods); `forced_want` goes to the first town only. Retries the batch
+## (same roles) up to 10 times until every town has at least one want, then accepts.
+static func _roll_economies(map: WorldMap, towns: Array[Town], roles: Array, forced_want := -1) -> void:
+	for attempt in 10:
+		for i in towns.size():
+			towns[i].roll_makes(int(roles[i]) if i < roles.size() else -1)
+		var available := map.wantable_goods()
+		for i in towns.size():
+			towns[i].roll_wants(available, forced_want if i == 0 else -1)
+		if towns.all(func(t: Town) -> bool: return not t.demand.is_empty()):
+			break
 
 
 ## True if some town makes a good that another town wants.
@@ -183,10 +242,14 @@ static func add_towns(map: WorldMap, n: int, stations: Array = []) -> Array[Town
 				break
 		if chosen.x < 0 or not _site_ok(map, chosen):
 			break
-		var town := _make_town(map, chosen)
-		made.append(town)
+		made.append(_make_town(map, chosen))
 		for i in sites.size():
 			near[i] = mini(near[i], Hex.distance(sites[i], chosen))
+	if not made.is_empty():
+		# The first new town must want the product the first tier 2 town gained (kept if no site fits).
+		_roll_economies(map, made, [], map.pending_want)
+		map.pending_want = -1
+		map.ensure_makes_wanted(made)
 	return made
 
 
@@ -204,11 +267,13 @@ static func _site_ok(map: WorldMap, c: Vector2i) -> bool:
 	return land >= 5
 
 
-## Builds a town on c plus 2-4 free land neighbours and rolls its tier 1 economy.
+## Builds a town on c plus 2-4 free land neighbours and rolls its flag. The economy is rolled
+## afterwards for the whole batch (_roll_economies).
 static func _make_town(map: WorldMap, c: Vector2i) -> Town:
 	var town := Town.new()
 	town.center = c
 	town.name = _unique_name(map.used_names)
+	town.flag = TownFlag.roll(map.used_flags)
 	var tiles: Array[Vector2i] = [c]
 	var ns := Hex.neighbors(c)
 	ns.shuffle()
@@ -220,7 +285,6 @@ static func _make_town(map: WorldMap, c: Vector2i) -> Town:
 			tiles.append(nb)
 			extra -= 1
 	map.add_town(town, tiles, WorldMap.SRC_TOWN_CENTER.pick_random())
-	town.setup_economy()
 	return town
 
 

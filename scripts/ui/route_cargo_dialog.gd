@@ -7,8 +7,10 @@ extends PanelContainer
 ## "wanted" where the town wants the good). Pass-through stops show the same icons
 ## with a grey "passes through" under the station name (the train swaps cargo without stopping). Clicking an icon toggles it (Main.toggle_stop_resource) and stays here. At the bottom,
 ## "+ Add stop" (SetupAddStop) picks one more station and comes back here (Cancel too), and
-## "Done ✓" (SetupDone) ends setup. Doesn't pause the game; counts refresh live. The Hud
-## centres it and hides the train panel while setup runs (Main.setup_train).
+## "Done ✓" (SetupDone) ends setup. Each stop's name has the town's flag and three small buttons:
+## StopUp<i> / StopDown<i> (Main.move_stop) and StopRemove<i> (Main.remove_stop). Opening it
+## pauses the game (Main.begin_setup); counts refresh live and include the town's shared stock.
+## The Hud centres it and hides the train panel while setup runs (Main.setup_train).
 
 const STATION_WIDTH := 190.0
 const LABEL_WIDTH := 112.0
@@ -209,10 +211,20 @@ func _row(i: int) -> PanelContainer:
 	who.add_theme_constant_override("separation", 0)
 	who.custom_minimum_size.x = STATION_WIDTH
 	who.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var name_l := UiKit.label("%s  %s" % [TrainPanel._letter(i), st.display_name], 18, col)
+	# Stop letter, the town's flag and the station name.
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", UiKit.gap(6))
+	var letter_l := UiKit.label(TrainPanel._letter(i), 18, col)
+	letter_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(letter_l)
+	var name_box := UiKit.town_name(st.town, 18, col, st.display_name)
+	name_box.name = "StationName%d" % i
+	var name_l: Label = name_box.get_node("Name")
 	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_l.custom_minimum_size.x = STATION_WIDTH
-	who.add_child(name_l)
+	name_l.custom_minimum_size.x = STATION_WIDTH - 60.0
+	title_row.add_child(name_box)
+	title_row.custom_minimum_size.x = STATION_WIDTH
+	who.add_child(title_row)
 	if stop["mode"] == Train.StopMode.PASS:
 		var pass_l := UiKit.label("passes through", 15, PASS_COLOR)
 		pass_l.name = "PassLabel%d" % i
@@ -220,10 +232,47 @@ func _row(i: int) -> PanelContainer:
 		pass_l.mouse_filter = Control.MOUSE_FILTER_PASS
 		who.add_child(pass_l)
 		sb.bg_color = Color(1, 1, 1, 0.025)
+	who.add_child(_stop_buttons(i))
 	hb.add_child(who)
 	hb.add_child(_section(i, Train.PICKUP, row_goods(train, i, Train.PICKUP)))
 	hb.add_child(_section(i, Train.DROPOFF, row_goods(train, i, Train.DROPOFF)))
 	return card
+
+
+## Small buttons under a stop's name: move it earlier (StopUp<i>) or later (StopDown<i>) in
+## the loop, or remove it (StopRemove<i>). The first can't go up and the last can't go down.
+func _stop_buttons(i: int) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.name = "StopButtons%d" % i
+	hb.add_theme_constant_override("separation", UiKit.gap(2))
+	var last := train.stops.size() - 1
+	var specs := [
+		["StopUp%d" % i, "▲", "Move this stop earlier in the route.", i > 0, func(): _move_stop(i, -1)],
+		["StopDown%d" % i, "▼", "Move this stop later in the route.", i < last, func(): _move_stop(i, 1)],
+		["StopRemove%d" % i, "✕", "Remove this stop from the route.", true, func(): _remove_stop(i)],
+	]
+	for sp in specs:
+		var b := UiKit.button(sp[1], sp[4], 40)
+		b.name = sp[0]
+		b.tooltip_text = UiKit.tip(sp[2])
+		b.disabled = not sp[3]
+		b.add_theme_font_size_override("font_size", UiKit.size(13))
+		hb.add_child(b)
+	return hb
+
+
+## Stop buttons act through Main; the rebuild is deferred because the button being pressed
+## lives in the row the change replaces.
+func _move_stop(i: int, dir: int) -> void:
+	if is_instance_valid(train) and i < train.stops.size():
+		main.move_stop(train, i, dir)
+		refresh.call_deferred()
+
+
+func _remove_stop(i: int) -> void:
+	if is_instance_valid(train) and i < train.stops.size():
+		main.remove_stop(train, i)
+		refresh.call_deferred()
 
 
 ## "↑ Pick up" / "↓ Drop off" label and its flow of icon toggles.

@@ -86,17 +86,17 @@ func tool_hint(t: int) -> String:
 		BuildController.Tool.SELECT:
 			return "Click a train, town or station to see it; pick a tool to build."
 		BuildController.Tool.TRACK:
-			return "Drag to lay track; drag onto other track to join it. $%d/tile · forest +$%d · river bridge +$%d · ocean +$%d." % [
-				Config.integer("costs.track"), Config.integer("costs.forest_clear"),
-				Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
+			return "Drag to lay track; drag onto other track to join it. $%d/tile · forest +$%d · jungle +$%d · marsh +$%d · river bridge +$%d · ocean +$%d." % [
+				Config.integer("costs.track"), Config.integer("costs.forest_clear"), Config.integer("costs.jungle_clear"),
+				Config.integer("costs.marsh_build"), Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
 		BuildController.Tool.STATION:
-			return "$%d. Place on track, or on open land to lay the track too. Near a town it trades; elsewhere it is an interchange or waypoint." % Config.integer("costs.station")
+			return "$%d. Only on a tile next to a town: place it on track, or on open land to lay the track too. It trades with that town and shares its stock with the town's other stations." % Config.integer("costs.station")
 		BuildController.Tool.TRAIN:
 			return "$%d. Place on track, then click stations for stops A and B." % Config.integer("costs.train")
 		BuildController.Tool.SIGN:
 			return "$%d. Click a track tile to make it one-way: trains only leave the way the arrow points. Click again to turn it." % Config.integer("costs.sign")
 		_:
-			return "Removes a station, then a sign, then track (%d%% refund). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
+			return "Removes a station, then a sign, then track (%d%% refund, or a full refund while the game is paused). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
 
 
 ## Tooltip of a tool button: "Track [1]: what it does and costs".

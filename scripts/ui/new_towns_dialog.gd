@@ -47,7 +47,8 @@ func setup(towns: Array, main) -> void:
 func _town_row(t: Town, main) -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", UiKit.gap(2))
-	var name_l := UiKit.label(t.name, 20, TownLabel.NEW_COLOR)
+	var name_l := UiKit.town_name(t, 20, TownLabel.NEW_COLOR)  # flag + name (child "Name")
+	name_l.name = "TownName"
 	box.add_child(name_l)
 	var where: String = main.town_description(t)
 	if where.begins_with(t.name + ": "):

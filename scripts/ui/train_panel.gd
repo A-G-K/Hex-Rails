@@ -10,7 +10,7 @@ const STOP_COLORS := [Color(0.3, 0.7, 1.0), Color(1.0, 0.6, 0.2), Color(0.5, 0.9
 const KIND_ARROWS := {Train.PICKUP: "↑", Train.DROPOFF: "↓"}
 const WIDTH := 520.0
 const MODE_TIP := "Stop: load and unload here, then wait. Pass: swap cargo while driving through, without stopping."
-const CARGO_TIP := "Choose what to pick up and drop off here. A town buys what it wants; the rest is stored at the station for another train. Pass stops swap cargo without stopping."
+const CARGO_TIP := "Choose what to pick up and drop off here. A town buys what it wants; the rest goes into the town's shared stock for another train. Pass stops swap cargo without stopping."
 
 var main
 var train: Train
@@ -25,6 +25,16 @@ var _summaries := {}    # "kind:i" -> HFlowContainer (icons, rebuilt on refresh)
 var _rebuild_queued := false
 var _empty_warning: Label
 var _open_editor: Control
+
+
+## Units of one good a train can carry (every carriage holds this many of one type).
+static func per_type_capacity() -> int:
+	return Config.integer("train.capacity_per_carriage")
+
+
+## Units a train can carry in all (carriages × per-carriage capacity).
+static func total_capacity() -> int:
+	return Config.integer("train.carriages") * per_type_capacity()
 
 
 static func kind_color(kind: String) -> Color:
@@ -154,9 +164,13 @@ func _stop_card(i: int) -> PanelContainer:
 	var tag := UiKit.label(_letter(i) + ("▸" if i == train.stop_index else ""), 20, col)
 	tag.custom_minimum_size.x = 34
 	head.add_child(tag)
-	var n := UiKit.label(stop["station"].display_name, 16)
+	var st: Station = stop["station"]
+	var n := UiKit.town_name(st.town, 16, UiKit.TEXT, st.display_name)
+	n.name = "StopName%d" % i
 	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	n.clip_text = true
+	var n_label: Label = n.get_node("Name")
+	n_label.clip_text = true
+	n_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(n)
 	var del := UiKit.button("✕", func(): main.remove_stop(train, i), 34)
 	del.name = "Delete%d" % i
@@ -210,14 +224,19 @@ func refresh() -> bool:
 	if not is_instance_valid(train):
 		return false
 	_status.text = train.status_text()
-	_cargo_title.text = "Cargo %d/%d:" % [train.cargo_count(), train.capacity]
+	_cargo_title.text = "Cargo %d/%d:" % [train.cargo_count(), total_capacity()]
+	_cargo_title.tooltip_text = UiKit.tip("Total aboard / total capacity. Each carriage holds up to %d of one good, and a train can carry at most %d different goods." % [
+		per_type_capacity(), Config.integer("train.max_cargo_types")])
+	_cargo_title.mouse_filter = Control.MOUSE_FILTER_PASS
 	UiKit.clear(_cargo_box)
 	var on_board := Cargo.summary(train.cargo)
 	if on_board.is_empty():
 		_cargo_box.add_child(UiKit.label("empty", 16, UiKit.TEXT_2))
 	for r in on_board:
 		_cargo_box.add_child(GameData.make_icon(r, 26))
-		_cargo_box.add_child(UiKit.label("%d" % on_board[r]))
+		var cnt := UiKit.label("%d/%d" % [on_board[r], per_type_capacity()])
+		cnt.name = "Count%d" % r
+		_cargo_box.add_child(cnt)
 	_empty_warning.visible = not train.stops.is_empty() and train.picks_up_nothing()
 	# Live summaries and toggle states.
 	for key in _summaries:

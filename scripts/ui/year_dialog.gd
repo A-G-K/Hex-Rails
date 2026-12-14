@@ -82,6 +82,17 @@ func setup(rep: Dictionary, lost: bool, main) -> void:
 		nt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nt.autowrap_mode = TextServer.AUTOWRAP_WORD
 		vb.add_child(nt)
+		# The new towns' flags with their names, centred under the text line.
+		var flags := HFlowContainer.new()
+		flags.name = "NewTownFlags"
+		flags.alignment = FlowContainer.ALIGNMENT_CENTER
+		flags.add_theme_constant_override("h_separation", UiKit.gap(14))
+		for t in main.new_towns:
+			flags.add_child(UiKit.town_name(t, 16, TownLabel.NEW_COLOR))
+		if flags.get_child_count() > 0:
+			vb.add_child(flags)
+		else:
+			flags.free()
 	var btn := Button.new()
 	btn.name = "DialogButton"
 	btn.custom_minimum_size = Vector2(0, 48)

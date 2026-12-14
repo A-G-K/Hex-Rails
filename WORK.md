@@ -1084,3 +1084,71 @@ Asked: a button in Paseo that runs the game.
 - Schema confirmed from the Paseo 0.21.1 app bundle: `{"scripts": {name: {command, type?: "script"|"service", port?}}}`, with the command run in the workspace directory.
 - No test-suite buttons, because tests must run in snapshots, not the working copy. No Windows .exe button (it can't run on Linux).
 - `CLAUDE.md` Layout lists `paseo.json`. Tests: none.
+
+## 2026-12-13: v0.2.2 (22 points from need-to-change)
+Asked: implement the v0.2.2 list (branch `v0.2.2`, tag `v0.2.2` at its start, 0f9de31). Done by 4 Sonnet 5.5 (high) agents: wave 0 core/main, then rail, world and UI agents in parallel. User decisions: marsh and jungle are tinted existing tiles (no downloads); stations only adjacent to a town; a waiting train enters after 20 s; flags in panels/labels only; new-town thresholds grow ×1.5.
+- **Pause (1, 10, 19):** starts paused with a "Press Space to start" toast (first resume is 1×); bulldoze refunds the full base cost while paused (train sales keep `refund_rate`); the cargo setup / stop picking pauses and restores the old speed only if still paused.
+- **Speed (2, 3):** braking into corners by turn angle along the planned path; terrain speed caps (sand 0.6, marsh 0.45, river 0.7, water 0.7).
+- **Stations (6, 7, 13, 12):** one train per station (`Station.occupant`, `State.WAITING`, 20 s timeout); load 0.5 s; +1 s turnaround when reversing out of a STOP; stations only next to a town, depots no longer buildable.
+- **Capacity (5):** 4 carriages × 8, up to 4 goods; UI "3/8" and "12/32"; train $400.
+- **Inventory (8, 15):** `Town.storage` shared by all a town's stations, 30 per good; the town sells from it over time ("+$X", tracked in `inventory_earned`); TownLabel "Has" row with a money tooltip; station panel "n / 30".
+- **Towns (4, 14, 18, 20, 16):** consumer (2 wants, 1 makes) / producer (2 makes, 1 wants), start towns include one of each; the first tier-2 town gains a new product that the next new town must want; demand is a yearly quota refilled at year end (no regrowth, no churn); new towns per cumulative goods sold 100, 250, 475, 813…; tax and upkeep are charged in `_finish_year` after the dialogs close.
+- **Map (9, 11, 17):** JUNGLE (tinted forest, clear $120) and MARSH (tinted dirt_18, +$30 track, slows trains, not cleared); per-tile track cost bubble; town hover glow + boundary ring.
+- **Flags (21):** new `scripts/world/town_flag.gd` (`TownFlag`), `UiKit.town_name`.
+- **Stops (22):** `Main.move_stop` / `Train.move_stop`; setup rows have `StopUp<i>`, `StopDown<i>`, `StopRemove<i>`.
+- Config old → new: `costs.train` 800 → 400; `train.max_speed` 170 → 260; `train.acceleration` 140 → 180; `train.braking` 200 → 300; `train.load_seconds` 2.0 → 0.5; `train.carriages` 2 → 4; `trade.station_town_radius` 3 → 1; `town.stock_cap` 150 → 30. Removed `towns.income_per_town`, `towns.min_per_year`. New: `speed.start_paused`, `costs.jungle_clear` 120, `costs.marsh_build` 30, `map.marsh_*`, `map.jungle_*`, `train.corner_speed_factor`, `corner_lookahead_tiles` 2, `terrain_speed`, `turnaround_seconds` 1, `station_wait_timeout` 20, `capacity_per_carriage` 8, `max_cargo_types` 4, `trade.station_build_radius` 1, `trade.inventory_cap_per_resource` 30, `town.roles`, `producer_chance` 0.5, `demand_year_minutes` 4, `consume_interval` 0.5, `towns.goods_threshold_base` 100, `goods_threshold_growth` 1.5.
+- Still in config but unused by game code (tests read them): `train.capacity`, `trade.station_storage_cap`, `town.demand_change_seconds`, `town.demand_changes`, `town.initial_products`, `town.initial_demands`.
+- Files: main.gd, config.json, core/game_data.gd, rail/{train,station,logistics}.gd, world/{town,town_label,world_gen,world_map}.gd, new world/town_flag.gd, ui/{ui_kit,hud,train_list,train_panel,cargo_list,station_panel,route_cargo_dialog,new_towns_dialog,year_dialog}.gd, input/build_controller.gd.
+- Known: tests not updated and will fail (paused start, station placement, removed keys, churn checks, new UI node layout, per-resource caps). Trains passing through a station tile also wait for it. Balance untested (`deliveries_needed` 120/350 vs yearly quotas). Installed `godot` is 4.4, not 4.7.2. Import check passes; no tests run.
+
+## 2026-12-13: Every make is wanted by another town
+Asked: ensure every good a town makes is wanted by some other town (option B: repair by adding wants).
+- `data/config.json`: new `town.ensure_makes_wanted` true (+ note).
+- `scripts/world/world_map.gd`: `unmet_makes()`, `ensure_makes_wanted(prefer := [])` (prefers new towns, then towns with free want slots, then nearest to a producer; adds a permanent want; `push_warning` if no candidate). Called from `_on_town_grew`; clears `pending_want` once covered.
+- `scripts/world/world_gen.gd`: called per new town in `add_towns` (new town preferred) and at the end of `_start_towns`; the start re-roll loop also requires `unmet_makes()` empty (3 towns all making the same good can't be fixed otherwise).
+- `scripts/world/town.gd`: public `add_demand(r, is_permanent)`, `want_slots_free()` (slightly over-counts forced wants; only affects the preference).
+- Effect: the first tier-2 product is usually covered at once by an existing town, so the "next new town wants it" rule rarely applies now.
+- Checks: import check clean; a throwaway script in /tmp (15 games, 195 checks: after generation, after 8 new towns, after forced growth) found no unmet makes. No test suites run.
+
+## 2026-12-13: Production is a yearly batch (option B) + rebalance
+Asked: make production per year and scale the numbers. Chosen: a yearly batch.
+- `data/config.json`: every resource `production_per_minute` → `production_per_year` (old × 4): grain 10–24 → 40–96, fruit 8–20 → 32–80, wood 6–16 → 24–64, goods 4–12 → 16–48, iron 3–9 → 12–36, oil 2–7 → 8–28, crystals 1–4 → 4–16, planks 4–10 → 16–40, tools 3–8 → 12–32, chemicals 3–8 → 12–32, medicine 3–7 → 12–28, electronics 2–5 → 8–20, machinery 1–4 → 4–16, jewelry 1–3 → 4–12. Growth `deliveries_needed` 120 → 60 and 350 → 180. Removed `town.stock_cap` (produced stock holds the whole batch) and `town.demand_year_minutes`. Tax, upkeep, town thresholds and train price unchanged.
+- `scripts/core/config.gd`: `resources[i]["per_year"]` replaces `["rate"]`.
+- `scripts/world/town.gd`: start stock = full batch; `refill_demand()` (year end) also replaces stock with a new batch, leftover dropped; mid-year products get a part batch via static `Town.year_fraction_left`; `tick()` is a no-op; `demand_rate` → `demand_year` (range × 0.6–1.1, min 1).
+- `scripts/main.gd`: `_process` sets `Town.year_fraction_left`. `scripts/rail/logistics.gd`: `_stash_unwanted` returns goods to the origin town's stock without the removed cap.
+- UI: `cargo_list.gd` "makes N/yr · M left"; `station_panel.gd` "Produces (per year · left)" rows "N/yr · M left".
+- Tests (kept consistent, not run): `tests/bot.gd` value per minute from yearly numbers; `test_game.gd` key list; `test_rail.gd` `demand_rate` → `demand_year`.
+- Balance estimate (not playtested): one train on a 12-tile route ≈ 11 round trips/yr, 100–250 units, ≈ $1.5–3k/yr; year 1 bill ≈ $1.2k (start money), year 3 ≈ $2.9k (~3 routes).
+- Checks: import check clean; a throwaway /tmp script confirmed the start batch, the replacement at refill, the part batch (25% left → 5 of 18) and no tick production.
+
+## 2026-12-13: Fewer mountains, more plains and forest
+Asked: more flat plains and forest instead of mountains (no plan).
+- `data/config.json` `map`: new `mountain_elevation` 0.38 (was hard-coded 0.3) and `forest_moisture` 0.08 (was hard-coded 0.1), plus a `_notes_terrain` line; `jungle_moisture` must stay above `forest_moisture`.
+- `scripts/world/world_gen.gd` `_terrain`: reads both from Config; moisture sampled once per cell.
+- Shares over 40 maps (before → after): mountain 8.6% → 4.8%, grass 30.4% → 32.1%, forest 10.5% → 12.7%, jungle 7.3% → 7.9%; water, sand, river and marsh about unchanged. Measured with a throwaway /tmp script. Import check clean; no tests run.
+
+## 2026-12-13: Marsh drawn as tinted grass
+Asked: marsh looked like hills (it was the rocky `dirt_18` tile tinted); use a tinted grass tile. Mountains unchanged.
+- `scripts/world/world_map.gd`: `TILE_TEXTURES[7]` (SRC_MARSH) `dirt_18` → `grass_05`.
+- `data/config.json`: `map.marsh_tint` "#b3a869" → "#a89a6a" (murky olive on the green tile); notes updated.
+- Import check clean; not yet checked in a screenshot.
+
+## 2026-12-13: Two-pass goods generation (wants only for goods that exist)
+Asked: roll all makes for a batch of towns first, then wants filtered to goods made in the world, so nobody wants a good nobody makes.
+- `data/config.json`: new `town.wants_only_existing` true (+ note); false restores the old tier-1 roll.
+- `scripts/core/game_data.gd`: `pick_weighted_from(pool, exclude)`; `pick_weighted_resource` uses it.
+- `scripts/world/town.gd`: `setup_economy` removed → `roll_makes(role)` + `roll_wants(available, forced_want)`; `_grow` wants come from `map.wantable_goods(t)`, else the town gains a product.
+- `scripts/world/world_map.gd`: `wantable_goods(tier)`.
+- `scripts/world/world_gen.gd`: `_make_town` only places; `_roll_economies` (10 tries until every town has a want); `add_towns` places the batch first, then rolls, then one `ensure_makes_wanted(made)`; `_start_towns` loops up to 30 times until no unmet makes. `has_trade_pair` kept for test_game.
+- Behaviour change: new towns can want tier 2/3 goods once some town makes them. A batch of one town with nothing else on the map gets no wants.
+- Checks: import check clean. Throwaway /tmp script: 30 worlds (510 towns), forced growth to tier 3, 4 new-town batches each: 0 failures, every want made by another town, no unmet makes; 113 tier-2+ wants. It printed 2 "No town can take a want" warnings (likely from the start re-roll loop; final audits passed). No tests run.
+
+## 2026-12-14: Goods per year ×3 (production and demand)
+Asked: triple goods per year, both production and demand (no plan).
+- `data/config.json` `production_per_year` ×3: grain 40–96 → 120–288, fruit 32–80 → 96–240, wood 24–64 → 72–192, goods 16–48 → 48–144, iron 12–36 → 36–108, oil 8–28 → 24–84, crystals 4–16 → 12–48, planks 16–40 → 48–120, tools 12–32 → 36–96, chemicals 12–32 → 36–96, medicine 12–28 → 36–84, electronics 8–20 → 24–60, machinery 4–16 → 12–48, jewelry 4–12 → 12–36.
+- Demand follows automatically (`demand_year` is rolled from the same range × 0.6–1.1). Nothing else changed: growth thresholds, new-town thresholds, inventory cap 30, tax and upkeep are as before, so the game is likely easier and towns grow and appear faster. Not playtested. Import check clean.
+
+## 2026-12-14: v0.2.2 commit on feature/v0.2.2
+Asked: make a v0.2.2 feature branch and commit everything with full documentation.
+- New `CHANGELOG.md` (player-facing v0.2.2 summary); `CLAUDE.md` Docs lists it.
+- Branch `feature/v0.2.2` created from the working state; all v0.2.2 work committed there. Tag `v0.2.2` left at 0f9de31.

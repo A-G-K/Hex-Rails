@@ -158,6 +158,34 @@ static func hint(text: String) -> Label:
 	return l
 
 
+## Pixel height of a town's flag next to text of design size n.
+static func flag_height(n: int) -> int:
+	return int(round(size(n) * 1.05))
+
+
+## A town's flag (TownFlag.texture) as a TextureRect next to its name: HBox "Flag" + "Name".
+## `text` overrides the name shown (e.g. a station called "Oakford 2"); null town = name only.
+## Used in panels and dialogs, never in toasts or map bubbles.
+static func town_name(town: Town, n: int, col: Color = TEXT, text := "") -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", gap(4))
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if town:
+		var flag := TextureRect.new()
+		flag.name = "Flag"
+		flag.texture = TownFlag.texture(town, flag_height(n))
+		flag.expand_mode = TextureRect.EXPAND_KEEP_SIZE
+		flag.stretch_mode = TextureRect.STRETCH_KEEP
+		flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(flag)
+	var l := label(text if text != "" else (town.name if town else ""), n, col)
+	l.name = "Name"
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(l)
+	return hb
+
+
 static func button(text: String, on_press: Callable, min_w: float = 0.0) -> Button:
 	var b := Button.new()
 	b.text = text

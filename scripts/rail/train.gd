@@ -10,7 +10,8 @@ extends Node2D
 ## train carries nothing until told what to pick up.
 ## Cargo handling happens in Logistics; this script moves and animates the train.
 
-enum State { IDLE, MOVING, LOADING, NO_ROUTE }
+## WAITING: holding on a tile because the next station is occupied by another train.
+enum State { IDLE, MOVING, LOADING, NO_ROUTE, WAITING }
 enum StopMode { STOP, PASS }
 const MODE_NAMES := ["Stop", "Pass through"]
 const PICKUP := "pickup"
@@ -30,19 +31,33 @@ var speed := 0.0
 var stops: Array[Dictionary] = []
 var stop_index := 0
 var cargo: Array = []         # lots, see Cargo
-var capacity := 30
+## Total units the train can carry: carriages * capacity_per_carriage (each resource aboard
+## has its own carriage, so one resource fills at most capacity_per_carriage; see space_for).
+var capacity: int:
+	get:
+		return Config.integer("train.carriages") * Config.integer("train.capacity_per_carriage")
 var state := State.IDLE
 var selected := false:
 	set(v):
 		selected = v
 		queue_redraw()
 
-var _max_speed := 170.0
-var _accel := 140.0
-var _brake := 200.0
-var _load_time := 2.0
+var _max_speed := 260.0
+var _accel := 180.0
+var _brake := 300.0
+var _load_time := 0.5
 var _wait := 0.0
 var _tiles_left := 0
+var _plan: Array[Vector2i] = []        # path from `cell` to the current stop, set by _pick_next
+var _prev_cell := NO_CELL              # the tile we were on before `cell`
+var _corner_curve: Array = []          # [[angle degrees, speed factor], ...] sorted by angle
+var _lookahead := 2                    # tiles of the plan checked for corners
+var _terrain_factor := {}              # GameData.Terrain value -> speed factor
+var _holds := {}                       # Station -> true once the train has reached its tile
+var _blocked: Station                  # the occupied station a WAITING train is held for
+var _yield_station: Station            # a station we gave up waiting for: enter it regardless
+var _turning := false                  # extra turnaround time is being served (status text)
+var _turned := false                   # the turnaround for this stop is already done
 var _anim_t := 0.0
 var _body: Node2D
 var _sprite: Sprite2D
@@ -77,7 +92,8 @@ func _ready() -> void:
 	_accel = Config.num("train.acceleration")
 	_brake = Config.num("train.braking")
 	_load_time = Config.num("train.load_seconds")
-	capacity = Config.integer("train.capacity")
+	_lookahead = Config.integer("train.corner_lookahead_tiles")
+	_build_speed_tables()
 	position = world.network.anchor(cell)
 	_trail.append(position)
 	for i in Config.integer("train.carriages"):
@@ -149,6 +165,29 @@ func cargo_count() -> int:
 	return Cargo.total(cargo)
 
 
+## Units of one resource a train can hold (one carriage's worth).
+func capacity_per_carriage() -> int:
+	return Config.integer("train.capacity_per_carriage")
+
+
+## The resources aboard (units > 0), in the order they were loaded.
+func cargo_types() -> Array:
+	var out := []
+	for lot in cargo:
+		if lot["n"] > 0 and lot["res"] not in out:
+			out.append(lot["res"])
+	return out
+
+
+## How many more units of resource r fit: 0 if r isn't aboard and train.max_cargo_types other
+## kinds already are, else capacity_per_carriage minus what of r is aboard.
+func space_for(r: int) -> int:
+	var aboard := Cargo.total(cargo, r)
+	if aboard == 0 and cargo_types().size() >= Config.integer("train.max_cargo_types"):
+		return 0
+	return maxi(capacity_per_carriage() - aboard, 0)
+
+
 func default_mode(st: Station) -> StopMode:
 	return StopMode.STOP if st.town else StopMode.PASS
 
@@ -181,8 +220,37 @@ func remove_stop(i: int) -> void:
 		state = State.MOVING
 
 
+## Move stop i one place earlier (dir -1) or later (dir +1) in the loop, keeping stop_index on
+## the same stop. Returns false (changing nothing) if i or dir is invalid or the move would put
+## the same station next to itself in the loop (cyclically).
+func move_stop(i: int, dir: int) -> bool:
+	var j := i + dir
+	if absi(dir) != 1 or i < 0 or i >= stops.size() or j < 0 or j >= stops.size():
+		return false
+	var tmp := stops[i]
+	stops[i] = stops[j]
+	stops[j] = tmp
+	var n := stops.size()
+	if n > 1:
+		for k in n:
+			if stops[k]["station"] == stops[(k + 1) % n]["station"]:
+				stops[j] = stops[i]  # undo
+				stops[i] = tmp
+				return false
+	if stop_index == i:
+		stop_index = j
+	elif stop_index == j:
+		stop_index = i
+	return true
+
+
 ## Drop every stop at this station (used when the station is bulldozed).
 func forget_station(st: Station) -> void:
+	_holds.erase(st)
+	if _blocked == st:
+		_blocked = null
+	if _yield_station == st:
+		_yield_station = null
 	for i in range(stops.size() - 1, -1, -1):
 		if stops[i]["station"] == st:
 			remove_stop(i)
@@ -312,7 +380,9 @@ func status_text() -> String:
 		return "Idle - add route stops"
 	match state:
 		State.LOADING:
-			return "Loading at %s" % st.display_name
+			return "Turning around" if _turning else "Loading at %s" % st.display_name
+		State.WAITING:
+			return "Waiting for station"
 		State.NO_ROUTE:
 			return "No route to %s!" % st.display_name
 		State.IDLE:
@@ -332,7 +402,23 @@ func _process(real_delta: float) -> void:
 			speed = 0.0
 			_wait -= delta
 			if _wait <= 0.0:
-				_advance_stop()
+				if not _turned and _needs_turnaround():
+					# Leaving back the way we came: spend extra time reversing (station stays held).
+					_turned = true
+					_turning = true
+					_wait = Config.num("train.turnaround_seconds")
+				else:
+					_turning = false
+					_advance_stop()
+					state = State.MOVING
+		State.WAITING:
+			speed = 0.0
+			_wait -= delta
+			if _blocked == null or not _station_busy(_blocked):
+				state = State.MOVING
+			elif _wait <= 0.0:
+				# Gave up waiting: go in anyway (the claim in _pick_next takes the station over).
+				_yield_station = _blocked
 				state = State.MOVING
 		State.NO_ROUTE:
 			speed = 0.0
@@ -343,6 +429,7 @@ func _process(real_delta: float) -> void:
 			_move(delta)
 		State.IDLE:
 			speed = 0.0
+			_release_all()
 	_animate(delta)
 	_refresh_badge()
 
@@ -350,6 +437,70 @@ func _process(real_delta: float) -> void:
 func _advance_stop() -> void:
 	if not stops.is_empty():
 		stop_index = (stop_index + 1) % stops.size()
+
+
+func _exit_tree() -> void:
+	_release_all()
+
+
+# ---------------------------------------------------------------- station occupancy
+
+## A station other than this train holds right now.
+func _station_busy(st: Station) -> bool:
+	return is_instance_valid(st) and is_instance_valid(st.occupant) and st.occupant != self
+
+
+## The occupied station standing on tile c, if we must wait for it (null if free or yielded).
+func _blocker(c: Vector2i) -> Station:
+	var st: Station = world.stations.get(c)
+	if st == null or st == _yield_station or not _station_busy(st):
+		return null
+	return st
+
+
+## Take the station on tile c (if any) as we head in, replacing any train we gave up waiting for.
+func _claim(c: Vector2i) -> void:
+	var st: Station = world.stations.get(c)
+	if st == null:
+		return
+	st.occupant = self
+	if not _holds.has(st):
+		_holds[st] = false
+	if st == _yield_station:
+		_yield_station = null
+
+
+## Let go of stations we have left (or never reached because the plan changed).
+func _update_holds() -> void:
+	for st in _holds.keys():
+		if not is_instance_valid(st):
+			_holds.erase(st)
+		elif cell == st.cell:
+			_holds[st] = true
+		elif _holds[st] or next_cell != st.cell:
+			_release(st)
+
+
+func _release(st: Station) -> void:
+	_holds.erase(st)
+	if is_instance_valid(st) and st.occupant == self:
+		st.occupant = null
+
+
+func _release_all() -> void:
+	for st in _holds.keys():
+		_release(st)
+
+
+## Whether leaving the current STOP station for the next stop means going back the way we came.
+func _needs_turnaround() -> bool:
+	if stops.size() < 2 or _prev_cell == NO_CELL:
+		return false
+	var nxt: Station = stops[(stop_index + 1) % stops.size()]["station"]
+	if nxt.cell == cell:
+		return false
+	var path: Array[Vector2i] = world.network.find_path(cell, nxt.cell)
+	return path.size() >= 2 and path[1] == _prev_cell
 
 
 func _move(delta: float) -> void:
@@ -364,11 +515,16 @@ func _move(delta: float) -> void:
 		position = world.network.anchor(cell)
 		return
 	var seg := _segment_length(cell, next_cell)
-	var target_speed := _max_speed
+	# Top speed here: slower over sand, marsh, rivers... (the slower of this and the next tile),
+	# and eased down ahead of corners.
+	var target_speed := minf(_max_speed * minf(_terrain_speed(cell), _terrain_speed(next_cell)), _corner_limit(seg))
 	if stops[stop_index]["mode"] == StopMode.STOP:
 		# Brake so we come to rest exactly at the stop.
 		var dist_left := (_tiles_left - progress) * seg
 		target_speed = minf(target_speed, sqrt(2.0 * _brake * maxf(dist_left, 0.0)) + 25.0)
+	if _plan.size() > 2 and _blocker(_plan[2]) != null:
+		# The station after next tile is occupied: be ready to stop at the end of this segment.
+		target_speed = minf(target_speed, sqrt(2.0 * _brake * (1.0 - progress) * seg) + 25.0)
 	# Slow down to pass other trains; start braking early enough to be at passing
 	# speed by the time they are within passing distance. Two trains heading at each
 	# other close the gap twice as fast, hence the factor of 2.
@@ -390,10 +546,12 @@ func _move(delta: float) -> void:
 			break
 		# Reached the next tile; carry leftover movement into the following segment.
 		step -= room
+		_prev_cell = cell
 		cell = next_cell
 		next_cell = NO_CELL
 		progress = 0.0
 		position = world.network.anchor(cell)
+		_update_holds()
 		# Springy wake on the rails where the last carriage is now (it follows the train).
 		var pts := car_points()
 		world.network.add_wake(pts[pts.size() - 1])
@@ -446,16 +604,97 @@ func _pick_next() -> bool:
 			state = State.NO_ROUTE
 			_wait = 1.0
 			return false
+		var busy := _blocker(path[1])
+		if busy != null:
+			# One train per station: hold on this tile until it is free (or we run out of patience).
+			state = State.WAITING
+			speed = 0.0
+			_wait = Config.num("train.station_wait_timeout")
+			_blocked = busy
+			_plan = []
+			return false
+		_plan = path
 		next_cell = path[1]
 		_tiles_left = path.size() - 1
+		_blocked = null
+		_claim(next_cell)
+		_update_holds()
 		return true
 	return false
+
+
+## Fraction of top speed on tile c (config train.terrain_speed; 1.0 if not listed).
+func _terrain_speed(c: Vector2i) -> float:
+	return _terrain_factor.get(world.network.map.terrain_at(c), 1.0)
+
+
+## Speed limit now so that every corner in the next `_lookahead` tiles of the plan can be taken
+## at its own speed (speed factor from the turn angle of the drawn path: anchor -> edge midpoint
+## -> anchor), braking at `_brake`. seg is the length of the current segment cell -> next_cell.
+func _corner_limit(seg: float) -> float:
+	if _corner_curve.is_empty() or _plan.size() < 3 or _plan[0] != cell or _plan[1] != next_cell:
+		return INF
+	var net: TrackNetwork = world.network
+	var last := mini(_plan.size() - 1, 2 + _lookahead - 1)
+	var pts := PackedVector2Array()
+	for i in range(last + 1):
+		if i > 0:
+			pts.append(TrackNetwork.edge_mid(_plan[i - 1], _plan[i]))
+		pts.append(net.anchor(_plan[i]))
+	var along := progress * seg   # distance of the train along the polyline
+	var d := 0.0                  # distance of pts[k] along the polyline
+	var limit := INF
+	for k in range(1, pts.size() - 1):
+		d += pts[k - 1].distance_to(pts[k])
+		if d < along - 0.5:
+			continue
+		var a := pts[k] - pts[k - 1]
+		var b := pts[k + 1] - pts[k]
+		if a.length_squared() < 0.01 or b.length_squared() < 0.01:
+			continue
+		var v := _max_speed * _corner_factor(rad_to_deg(absf(a.angle_to(b))))
+		limit = minf(limit, sqrt(v * v + 2.0 * _brake * maxf(d - along, 0.0)))
+	return limit
+
+
+## Speed fraction for a turn of `deg` degrees: linear between the config points.
+func _corner_factor(deg: float) -> float:
+	var prev: Array = _corner_curve[0]
+	if deg <= prev[0]:
+		return prev[1]
+	for pt in _corner_curve:
+		if deg <= pt[0]:
+			return lerpf(prev[1], pt[1], (deg - prev[0]) / maxf(pt[0] - prev[0], 0.001))
+		prev = pt
+	return prev[1]
+
+
+func _build_speed_tables() -> void:
+	_corner_curve = []
+	var cf: Dictionary = Config.value("train.corner_speed_factor")
+	for k in cf:
+		_corner_curve.append([float(k), float(cf[k])])
+	_corner_curve.sort_custom(func(a, b): return a[0] < b[0])
+	_terrain_factor = {}
+	var names := GameData.Terrain.keys()
+	var ts: Dictionary = Config.value("train.terrain_speed")
+	for k in ts:
+		var idx := names.find(str(k).to_upper())
+		if idx >= 0:
+			_terrain_factor[GameData.Terrain[names[idx]]] = float(ts[k])
 
 
 func _arrive() -> void:
 	state = State.LOADING
 	speed = 0.0
 	_wait = _load_time
+	_turned = false
+	_turning = false
+	var here: Station = stops[stop_index]["station"]
+	if not _holds.has(here) and not _station_busy(here):
+		here.occupant = self  # e.g. a train placed straight onto its station
+		_holds[here] = true
+	_update_holds()
 	world.logistics.handle_stop(self, stop_index)
 	update_cars()
 	bounce()
@@ -525,11 +764,11 @@ func bounce() -> void:
 
 func update_cars() -> void:
 	_refresh_badge()
-	var n := cargo_count()
+	# Carriage i carries the i-th kind of cargo aboard (a container coloured by the resource);
+	# carriages beyond the kinds aboard stay empty flatbeds.
+	var kinds := cargo_types()
 	for i in _cars.size():
-		# Each car shows as loaded once the train carries its share of cargo.
-		var full := n > i * capacity / _cars.size()
-		set_art(_cars[i], CAR_FULL[(number + i) % CAR_FULL.size()] if full else CAR_EMPTY)
+		set_art(_cars[i], CAR_FULL[kinds[i] % CAR_FULL.size()] if i < kinds.size() else CAR_EMPTY)
 
 
 func _animate(delta: float) -> void:
