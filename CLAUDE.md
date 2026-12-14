@@ -16,14 +16,14 @@ producers, and pay a rising tax every 4-minute "year".
 
 ## Process for making changes
 
-Follow these steps in order for every request. Planning and small tasks run in forked subagents (`Agent`,
+Follow these steps in order for every request. Small implementation tasks run in forked subagents (`Agent`,
 `subagent_type: "fork"`, in the background). Parallel layer work, and test or playtest runs, run as Paseo
 agents so they show in the Paseo UI; see "Agents and snapshots".
 
-1. **Plan first.** Read `IMPLEMENTATION.md`, `WORK.md` and the affected code. Then draft, **in a fork**, a plan
+1. **Plan first.** Read `IMPLEMENTATION.md`, `WORK.md` and the affected code. Then draft a plan
    covering what needs doing and what will be done: the files and layers touched, config keys, doc updates and
-   any tests the user asked for. The main agent stays free to talk with the user, and starts a separate planning fork for any new
-   request. It checks each draft before presenting it.
+   any tests the user asked for. The main agent plans itself; a background planning fork is optional, for big
+   plans or when the user wants to keep talking meanwhile (check its draft before presenting it).
    **Skip the plan only** when the request says so ("do this right now", "without plan"). Then go straight to
    step 2 without waiting for confirmation.
 2. **Execute only after explicit approval** ("proceed", "go ahead", "continue", "yes"). Anything else, such as a
@@ -249,8 +249,8 @@ Which suites to pick when the user asks:
   (reads the diff and re-runs the import check) before reporting it. It does steps 3 and 4, and reports tests.
   Subagents only work on an approved plan and don't ask the user for confirmation.
 
-**Paseo agents.** Use these for parallel layer work and for test and playtest runs. Planning and small
-single-fork tasks stay as forks (they need this conversation; a Paseo agent starts cold).
+**Paseo agents.** Use these for parallel layer work and for test and playtest runs. Small single-fork
+tasks stay as forks (they need this conversation; a Paseo agent starts cold).
 - Call `list_profiles` first and use the profile the user names or whose notes fit. If there are none, use
   `claude/opus` and tell the user.
 - Mode: `acceptEdits` for implementation agents, `auto` for test and playtest agents. Never `bypassPermissions`

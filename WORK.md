@@ -1152,3 +1152,8 @@ Asked: triple goods per year, both production and demand (no plan).
 Asked: make a v0.2.2 feature branch and commit everything with full documentation.
 - New `CHANGELOG.md` (player-facing v0.2.2 summary); `CLAUDE.md` Docs lists it.
 - Branch `feature/v0.2.2` created from the working state; all v0.2.2 work committed there. Tag `v0.2.2` left at 0f9de31.
+
+## 2026-12-13: Planning no longer requires a subagent (doc-only)
+Asked: CLAUDE.md shouldn't force a subagent when making a plan.
+- `CLAUDE.md` step 1: the main agent drafts the plan itself. A background planning fork is optional, for big plans or to keep talking meanwhile. The process intro and the "Paseo agents" section no longer say planning runs in forks.
+- Tests: none (docs only).
