@@ -15,8 +15,12 @@ var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
 var new_towns_dialog: NewTownsDialog  # after the year report, when towns appeared
+var resource_changes_dialog: ResourceChangesDialog  # after the new year (and new towns) when towns' goods changed
+var difficulty_dialog: DifficultyDialog  # at the start of a game
 var win_dialog: WinDialog  # after the goal year is paid
 var confirm_dialog: ModalDialog  # a yes/no question, or null
+var settings_dialog: SettingsDialog  # from the top-left SettingsButton, or null
+var settings_button: Button
 var _endless_label: Label
 var stepper: ProgressStepper  # years 1..goal.win_year, top centre
 var info_content: Control  # the StationPanel currently shown
@@ -44,6 +48,7 @@ var _info: PanelContainer
 var _info_scroll: ScrollContainer
 var _toolbar: PanelContainer
 var speed_bar: SpeedBar
+var _start_hint: Label  # "Unpause to Start the Year"
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
 const TOOL_NAMES := ["Select", "Track", "Station", "Train", "Sign", "Bulldoze"]
@@ -94,7 +99,7 @@ func tool_hint(t: int) -> String:
 				Config.integer("costs.track"), Config.integer("costs.forest_clear"), Config.integer("costs.jungle_clear"),
 				Config.integer("costs.marsh_build"), Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
 		BuildController.Tool.STATION:
-			return "$%d. Only on a tile next to a town: place it on track, or on open land to lay the track too. It trades with that town and shares its stock with the town's other stations." % Config.integer("costs.station")
+			return "$%d. Place it on track, or on open land to lay the track too. Next to a town it trades with that town and shares its stock with the town's other stations; elsewhere it is a depot for interchanges and waypoints." % Config.integer("costs.station")
 		BuildController.Tool.TRAIN:
 			return "$%d. Place on track, then click stations for stops A and B." % Config.integer("costs.train")
 		BuildController.Tool.SIGN:
@@ -126,8 +131,12 @@ func controls_help_text() -> String:
 
 func _ready() -> void:
 	layer = 2
+	scale = Vector2.ONE * UiKit.ui_scale()  # all screen UI (config ui.scale)
 	root = Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# The layer is scaled, so the root covers the screen in Hud units (UiKit.ui_size), not the viewport.
+	root.position = Vector2.ZERO
+	root.size = UiKit.ui_size(main)
+	get_viewport().size_changed.connect(_on_resized)
 	# Shared padding for every panel, dialog and tooltip under the Hud (UiKit.theme).
 	root.theme = UiKit.theme()
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -137,6 +146,7 @@ func _ready() -> void:
 	_build_year()
 	_build_toolbar()
 	_build_info()
+	_build_settings_button()
 	train_list = TrainList.new(main)
 	root.add_child(train_list)
 	train_list.resized.connect(relayout_train_list)
@@ -354,6 +364,64 @@ func set_speed(s: float) -> void:
 	speed_bar.show_speed(s)
 
 
+## Top-left corner: "⚙ Settings" (SettingsButton) opens the SettingsDialog.
+func _build_settings_button() -> void:
+	settings_button = UiKit.button("⚙ Settings", func(): main.toggle_settings())
+	settings_button.name = "SettingsButton"
+	settings_button.tooltip_text = UiKit.tip("Settings: UI size and volume")
+	settings_button.add_theme_font_size_override("font_size", UiKit.size(16))
+	settings_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	settings_button.position = Vector2(UiKit.gap(4), UiKit.gap(4))
+	root.add_child(settings_button)
+
+
+## The UI scale changed (Settings): scale the layer and lay everything out again.
+func apply_ui_scale() -> void:
+	scale = Vector2.ONE * UiKit.ui_scale()
+	_on_resized()
+
+
+## Screen size or UI scale changed: the root covers the screen in Hud units, and every panel,
+## banner and open dialog is placed again.
+func _on_resized() -> void:
+	root.size = UiKit.ui_size(main)
+	relayout_info()
+	relayout_train_list()
+	relayout_cargo_setup()
+	if pick_banner and pick_banner.visible:
+		refresh_pick_banner.call_deferred()
+	if _toast and _toast.modulate.a > 0.01:
+		toast(_toast.text)
+	if finance_panel:
+		finance_panel.center_on_screen()
+	if settings_dialog:
+		settings_dialog.sync_values()
+	for ch in get_children():
+		if ch is ModalDialog:
+			ch._fit()
+	update_top()
+
+
+func show_settings() -> void:
+	close_settings()
+	settings_dialog = SettingsDialog.new()
+	add_child(settings_dialog)
+	settings_dialog.setup(main)
+
+
+func close_settings() -> void:
+	if settings_dialog:
+		settings_dialog.queue_free()
+		settings_dialog = null
+
+
+func toggle_settings() -> void:
+	if settings_dialog:
+		close_settings()
+	else:
+		show_settings()
+
+
 func _build_info() -> void:
 	_info = UiKit.panel()
 	_info_scroll = ScrollContainer.new()
@@ -374,11 +442,19 @@ func _build_toast() -> void:
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_toast)
 	_toast.modulate.a = 0.0
+	_start_hint = UiKit.label("Unpause to Start the Year", 30, Color(1.0, 0.92, 0.55))
+	_start_hint.name = "YearStartHint"
+	_start_hint.add_theme_color_override("font_outline_color", Color.BLACK)
+	_start_hint.add_theme_constant_override("outline_size", 8)
+	_start_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_start_hint.visible = false
+	root.add_child(_start_hint)
 
 
 # ---------------------------------------------------------------- top bar
 
 func update_top() -> void:
+	_update_start_hint()
 	var eco: Economy = main.economy
 	var tax: int = eco.tax()
 	var upkeep: int = main.upkeep_now()
@@ -432,6 +508,17 @@ func update_top() -> void:
 
 
 ## The line under the bar: "Tax $Y · Profit $Z" (Z red when negative). Only "Tax $Y" while the clock waits.
+## "Unpause to Start the Year", centred under the top bar while a new year waits for its first unpause.
+func _update_start_hint() -> void:
+	var show: bool = main.awaiting_year_start and main.speed == 0.0 and main.get_tree().paused == false \
+		and resource_changes_dialog == null and new_towns_dialog == null and dialog == null
+	_start_hint.visible = show
+	if show:
+		_start_hint.reset_size()
+		var vp := UiKit.ui_size(root)
+		_start_hint.position = Vector2((vp.x - _start_hint.size.x) * 0.5, below_year() + UiKit.gap(60))
+
+
 func _update_estimate(eco: Economy, due: int) -> void:
 	_tax_amount_label.text = "Tax " + GameData.format_money(due)
 	_estimate_sep.visible = eco.clock_started
@@ -532,7 +619,7 @@ func info_visible() -> bool:
 func _place_info() -> void:
 	if not info_content:
 		return
-	var vp := root.get_viewport_rect().size
+	var vp := UiKit.ui_size(root)
 	var want := info_content.get_combined_minimum_size()
 	# End the panel above the toolbar: the toolbar is wide enough to reach under it.
 	var top := below_year()
@@ -582,7 +669,7 @@ func _place_train_list() -> void:
 	var sz := train_list.get_combined_minimum_size()
 	if train_list.size != sz:
 		train_list.size = sz  # also shrinks it after a collapse or a removed row
-	var pos := Vector2(0.0, roundf(root.get_viewport_rect().size.y - sz.y))
+	var pos := Vector2(0.0, roundf(UiKit.ui_size(root).y - sz.y))
 	if train_list.position != pos:
 		train_list.position = pos
 
@@ -597,7 +684,7 @@ func refresh_pick_banner() -> void:
 		# Centred on screen; when a panel is open (Add stop) centred in the space left of it.
 		pick_banner.size = Vector2.ZERO
 		pick_banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		var vp := root.get_viewport_rect().size
+		var vp := UiKit.ui_size(root)
 		var right := _info.get_global_rect().position.x - 12.0 if _info.visible else vp.x
 		var w := pick_banner.get_combined_minimum_size().x
 		pick_banner.position = Vector2(maxf(12.0, (right - w) * 0.5), below_year())
@@ -642,12 +729,12 @@ func _place_cargo_setup() -> void:
 			return
 		var top := below_year()
 		var room := _toolbar.get_global_rect().position.y - 12.0 - top
-		var vw := root.get_viewport_rect().size.x
+		var vw := UiKit.ui_size(root).x
 		cargo_setup.fit(minf(vw * 0.9, SETUP_MAX_WIDTH) - 40.0, room)
 		cargo_setup.size = Vector2.ZERO
 		cargo_setup.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		var sz := cargo_setup.get_combined_minimum_size()
-		var vp := root.get_viewport_rect().size
+		var vp := UiKit.ui_size(root)
 		cargo_setup.size = sz
 		cargo_setup.position = Vector2(roundf((vp.x - sz.x) * 0.5), roundf(top + maxf(0.0, (room - sz.y) * 0.5)))
 		if pass_n == 0:
@@ -680,6 +767,34 @@ func close_new_towns_dialog() -> void:
 	if new_towns_dialog:
 		new_towns_dialog.queue_free()
 		new_towns_dialog = null
+
+
+## The resource-changes dialog (see Main.resource_changes); OK calls main.close_resource_changes.
+func show_resource_changes(changes: Array) -> void:
+	close_resource_changes_dialog()
+	resource_changes_dialog = ResourceChangesDialog.new()
+	add_child(resource_changes_dialog)
+	resource_changes_dialog.setup(changes, main)
+
+
+func close_resource_changes_dialog() -> void:
+	if resource_changes_dialog:
+		resource_changes_dialog.queue_free()
+		resource_changes_dialog = null
+
+
+## The difficulty dialog shown when a game starts; its buttons call main.set_difficulty.
+func show_difficulty() -> void:
+	close_difficulty_dialog()
+	difficulty_dialog = DifficultyDialog.new()
+	add_child(difficulty_dialog)
+	difficulty_dialog.setup(main)
+
+
+func close_difficulty_dialog() -> void:
+	if difficulty_dialog:
+		difficulty_dialog.queue_free()
+		difficulty_dialog = null
 
 
 ## The goal-year dialog (game still paused): WinRestart / WinContinue.

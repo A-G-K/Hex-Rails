@@ -1,6 +1,6 @@
 {
 	"_notes": [
-		"Every tunable value in Hex Rails lives in this file. Edit and restart the game.",
+		"Every tunable value in Hex Rails lives in this file. Edit and restart the game. data/difficulty.json overrides some of them (tax, upkeep growth, prices, starting money) per difficulty; the values here are the 'normal' ones.",
 		"Money values are in dollars; times are in seconds of game time.",
 		"resources: rarity is a weight (higher = more towns produce/demand it); tier 1 is available from the start, tier 2 and 3 only appear when towns grow.",
 		"production_per_year is the [min, max] range of units a producing town makes per year: it rolls one number in the range, and the whole batch is delivered at once (at the start, and again at every year end, replacing what is left). A town also rolls its yearly demand quota for a resource from the same range.",
@@ -95,6 +95,7 @@
 			"max_speed on straights; speed is cut for corners using the geometric turn angle (degrees) of the path through the next corner_lookahead_tiles tiles: corner_speed_factor maps an angle to a fraction of max_speed (linear in between).",
 			"terrain_speed: fraction of max_speed by terrain name (lowercase GameData.Terrain names); the slower of the current and next tile applies.",
 			"carriages * capacity_per_carriage is the train's total capacity; a train carries at most max_cargo_types different resources (one per carriage).",
+			"load_bob_seconds: how long a train bobs (hop and squash, locomotive then each carriage) when goods are loaded or unloaded.",
 			"station_wait_timeout: seconds a train waits for an occupied station before it gives up and re-plans. turnaround_seconds: extra stop time when a train leaves a STOP station back the way it came.",
 			"OBSOLETE (kept until the code that reads it is updated): capacity."
 		],
@@ -106,6 +107,7 @@
 		"terrain_speed": { "sand": 0.6, "marsh": 0.45, "river": 0.7, "water": 0.7 },
 		"capacity": 30,
 		"load_seconds": 0.5,
+		"load_bob_seconds": 0.5,
 		"turnaround_seconds": 1.0,
 		"station_wait_timeout": 20,
 		"carriages": 4,
@@ -118,6 +120,8 @@
 	"trade": {
 		"_notes": [
 			"station_build_radius: a station may only be built within this many hexes of a town tile (1 = adjacent). station_town_radius: the town a station trades with is the nearest one within this many hexes.",
+			"price_multiplier: scales every good's price (data/difficulty.json changes it per difficulty).",
+			"sale_bubble_seconds: a town's sales are shown as one '+$X' bubble (with base price and distance bonus) once this many seconds of game time have passed since its first unshown sale.",
 			"inventory_cap_per_resource: units of each resource a town's shared inventory (and an interchange station's storage) holds.",
 			"OBSOLETE (kept until the code that reads it is updated): station_storage_cap."
 		],
@@ -125,6 +129,8 @@
 		"station_town_radius": 1,
 		"inventory_cap_per_resource": 30,
 		"distance_bonus_per_tiles": 25,
+		"price_multiplier": 1.0,
+		"sale_bubble_seconds": 1.0,
 		"station_storage_cap": 400
 	},
 
@@ -168,10 +174,19 @@
 	},
 
 	"ui": {
-		"_notes": "Top bar countdown: yellow in the last tax_warn_seconds, red and pulsing in the last tax_alarm_seconds (also red whenever money is below the bill). train_list_max_height_frac: the bottom-left train list scrolls once it is taller than this fraction of the screen height.",
+		"_notes": "scale: size of all screen UI (the Hud canvas layer and everything in it; map text is not affected), the real UI scale that the Settings slider calls 100%. size_min/max/step: the Settings 'UI size' slider range, relative to scale (1.0 = 100% = scale). The player's choice is saved in user://settings.cfg (key ui_size). Top bar countdown: yellow in the last tax_warn_seconds, red and pulsing in the last tax_alarm_seconds (also red whenever money is below the bill). train_list_max_height_frac: the bottom-left train list scrolls once it is taller than this fraction of the screen height.",
 		"tax_warn_seconds": 30,
 		"tax_alarm_seconds": 10,
-		"train_list_max_height_frac": 0.4
+		"train_list_max_height_frac": 0.4,
+		"scale": 0.75,
+		"size_min": 0.7,
+		"size_max": 1.5,
+		"size_step": 0.05
+	},
+
+	"audio": {
+		"_notes": "default_volume: master volume 0..1 until the player changes it in Settings.",
+		"default_volume": 1.0
 	},
 
 	"input": {

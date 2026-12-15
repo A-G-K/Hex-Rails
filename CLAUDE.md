@@ -49,12 +49,13 @@ required.
 
 ```
 data/config.json     every tunable number + the resource list (read by Config)
+data/difficulty.json easy / normal / challenging presets: config keys each overrides (Config.set_difficulty)
 scenes/main.tscn     single Node2D -> scripts/main.gd; everything else is built in code
 scripts/
   main.gd            composition root, game loop, ALL player actions
-  core/              config, game_data, hex, sfx           (pure static helpers)
+  core/              config, settings (user://settings.cfg), game_data, hex, sfx   (pure static helpers)
   world/             world map, generation, towns, town labels
-  rail/              track network (+ track_bob.gdshader), tiles, signs, stations, trains, cargo, logistics
+  rail/              track network, tiles (each bobs under a train), signs, stations, trains, cargo, logistics
   economy/           economy
   ui/                HUD, UiKit and every panel/dialog (files listed in IMPLEMENTATION.md's Scripts table)
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
@@ -77,7 +78,8 @@ easy to break:
 - **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `place_train`,
   `place_sign`, `bulldoze`, `add_stop`, `remove_stop`, `cycle_stop_mode`, `toggle_stop_resource`,
   `sell_train`, `focus_train`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns`,
-  `cycle_speed`, `restart`, `open_train_setup`, `confirm_sell_train`, `continue_endless`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
+  `cycle_speed`, `restart`, `open_train_setup`, `confirm_sell_train`, `continue_endless`, `set_difficulty`,
+  `close_resource_changes`, `toggle_settings`, `set_ui_size`, `set_volume`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
   input code.
 - **Untyped back-references to Main** (`Train.world`, `BuildController.main`, `Hud.main`, `StationPanel.main`) aren't checked at parse time, so a renamed Main member fails only at runtime. Grep
   `scripts/` and `tests/` before renaming anything.
@@ -118,6 +120,8 @@ easy to break:
    - Every font size goes through `UiKit.size(n)`, in the UI and on the map. `UiKit.label/title/section/hint`
      already do it, and `add_theme_font_size_override` and `draw_string` calls must wrap their number. Check new
      text in screenshots, since bigger text needs room.
+   - The Hud layer is scaled by `UiKit.ui_scale()` (config `ui.scale` 0.75 × the player's Settings "UI size", 100% by default): UI layout must use `UiKit.ui_size(node)` (screen size in
+     Hud units), never the raw viewport size, and screen mouse positions are divided by `UiKit.ui_scale()`.
    - Every hand-set gap, separation or margin goes through `UiKit.gap(n)`. Tooltip text goes through
      `UiKit.tip()`.
    - Calls to action use `UiKit.big_button`. Pick up is always `UiKit.PICKUP_COLOR` (green) and drop off
@@ -129,7 +133,8 @@ easy to break:
    `CloseFinances`, `TrainList`, `TrainListToggle`, `TrainRow<n>`, `TrainSetup<n>`, `TrainSell<n>`,
    `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `StopUp<i>`, `StopDown<i>`, `StopRemove<i>`,
    `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
-   `WinContinue`, `ControlsHelp`, the toolbar buttons
+   `WinContinue`, `ResourceChangesOK`, `Difficulty_<preset>` (`easy`, `normal`, `challenging`), `SettingsButton`,
+   `SettingsUiScale`, `SettingsVolume`, `CloseSettings`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
    `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
 5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate the

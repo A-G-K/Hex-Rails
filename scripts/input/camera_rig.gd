@@ -54,6 +54,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		clamp_to_map()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed:
+		if get_viewport().gui_get_hovered_control() != null:
+			return  # the wheel over a panel or dialog (e.g. a scroll list at its end) never zooms the map
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			zoom_at(1.12)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:

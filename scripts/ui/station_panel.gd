@@ -37,10 +37,10 @@ func _init(m, t: Town, st: Station) -> void:
 	elif st:
 		add_child(UiKit.hint("Not near a town. Set a train's stop here to Drop off to store goods for another train to collect, or Pass through to use it as a waypoint."))
 	if t:
-		add_child(UiKit.section("Produces  (per year · left)"))
+		add_child(UiKit.section("Produces  (per year · in stock now)"))
 		_prod = VBoxContainer.new()
 		add_child(_prod)
-		add_child(UiKit.section("Demands  (wanted now · price)"))
+		add_child(UiKit.section("Demands  (per year · wanted now · price)"))
 		_dem = VBoxContainer.new()
 		add_child(_dem)
 		_growth = UiKit.label("", 14, Color(0.8, 0.9, 0.6))
@@ -60,9 +60,9 @@ func refresh() -> bool:
 		UiKit.clear(_prod)
 		UiKit.clear(_dem)
 		for r in town.production:
-			_prod.add_child(UiKit.resource_row(r, "%s · %d left" % [Town.per_year_text(town.production[r]), town.stock[r]]))
+			_prod.add_child(UiKit.resource_row(r, "%s · %d now" % [Town.per_year_text(town.production[r]), town.stock[r]]))
 		for r in town.demand:
-			_dem.add_child(UiKit.resource_row(r, "%d · $%d/unit" % [town.wanted(r), int(GameData.price(r))]))
+			_dem.add_child(UiKit.resource_row(r, "%s · %d now · $%d/unit" % [Town.per_year_text(int(town.demand_cap.get(r, 0))), town.wanted(r), int(GameData.price(r))]))
 		var step := town.next_growth()
 		if step.is_empty():
 			_growth.text = "Level %d (max) - %d units delivered" % [town.level, town.delivered]

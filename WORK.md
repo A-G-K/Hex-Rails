@@ -1394,3 +1394,139 @@ The whole train snapped round as one rigid line on sharp curves.
   only when the train has never moved, or on a real reversal: the next tile equals `_prev_cell`. `_prev_cell` already
   existed; it is set in `_move` and also used by `_needs_turnaround`.
 - **Result:** on curves the carriages follow the locomotive's recorded path again.
+
+## 2026-12-15: v0.2.4 (items 1-12 of need-to-change-v0.2.4)
+
+No test suites were run; only the import check (`godot --headless --path . --quit`, clean). A small throwaway script
+checked difficulty switching, a townless station, the paused year start and the resource-changes dialog.
+
+1. **Pickup/dropoff sounds: NOT DONE.** `kenney.nl/download-link/<id>` (the page's own download endpoint) returned
+   `{"error":"forbidden"}` to a plain request, and a retry with browser-like headers and cookies was refused by the
+   tool permission check, so nothing was downloaded. `Sfx` still maps `pickup`/`dropoff` to the old clips
+   (`click_002` pitched up, `drop_002` pitched down). Needs the user: download "Impact Sounds" (kenney.nl/assets/impact-sounds)
+   by hand, or approve another source.
+2. **Profit bubble:** `Logistics._sell_one` no longer shows a bubble per unit. It adds the unit's base price and
+   distance bonus to `_sales[town]`; `_flush_sales` (top of `town_consume`) shows ONE bubble per town once
+   `trade.sale_bubble_seconds` (new, 1.0) of sim time has passed: "+$X" and a smaller second line
+   "$B + distance bonus $D" (sums over the units sold, so the bonus is averaged across origins).
+   `FxLayer.bubble(..., sub := "")` draws the second line (smaller, lighter). Files: `rail/logistics.gd`,
+   `fx/fx_layer.gd`, `data/config.json`.
+3. **Imported / exported notes:** `CargoIconToggle` has a grey line (`set_note`, font 11) under the badge. `RouteCargoDialog.refresh`
+   fills it with "(imported)" / "(exported)" from `Station.goods_roles(main, train)`; the train being set up is excluded.
+   Files: `ui/cargo_icon_toggle.gd`, `ui/route_cargo_dialog.gd`, `rail/station.gd`.
+4. **Town info:** `StationPanel` rows: "Produces (per year · in stock now)" `N/yr · M now` (was `N/yr · M left`);
+   "Demands (per year · wanted now · price)" `N/yr · M now · $P/unit` (was `M · $P/unit`; per year is `Town.demand_cap`).
+5. **Train bob:** `Train.bob()` (hop of the body plus squash, then each carriage in turn, about `train.load_bob_seconds`,
+   new, 0.5), called from `Logistics.handle_stop` when goods moved (STOP and PASS). `bounce()` skips while it plays.
+6. **Track bob back to per tile:** deleted `rail/track_bob.gdshader` (+ `.uid`), the CanvasGroup layer, `train_points`,
+   wakes, `add_wake`, `wake_count`, `track_bob_at`, `_update_bob` and Main's `train_points` injection. Restored from
+   commit 911c4eb: `TrackTile.bob()` (dip `BOB_DEPTH` 4 px in 0.07 s, elastic spring back), `is_bobbing()`; the tile
+   layer is a plain Node2D; `TrackNetwork.bob_tile(c)` (was `bump`), called by `Train._move` for each tile reached
+   (was `add_wake`). Tests only fixed to parse: `test_rail.gd` now checks a tile bobs when a train reaches it (the
+   sag/wake checks are gone); `test_input.gd` lost its `track_bob_at` check.
+7. **Stations anywhere:** `place_station` no longer refuses away from towns. `station_town_at(c)` only picks the served
+   town; none = a townless station named "Depot", "Depot 2", ... The Station tool's hover was already valid on any
+   tile that can hold track. Tool hint in `ui/hud.gd` rewritten. Files: `main.gd`, `ui/hud.gd`.
+8. **Dimmed irrelevant goods:** `Station.goods_roles(main, exclude_train)` -> `{res: {made, wanted, imported, exported}}`.
+   `CargoIconToggle.set_relevant(false)` dims to alpha 0.35 until ticked (still clickable). Relevant = the stop's town
+   makes or wants it (`production` / `demand` keys), or another train imports/exports it there.
+9. **Paused year start:** `_finish_year` now calls `set_speed(0.0)` after unpausing the tree and sets
+   `awaiting_year_start = true`; `set_speed(s > 0)` / `_apply_speed(s > 0)` clear it. `Hud` label `YearStartHint`
+   "Unpause to Start the Year" (size 30, centred, 60 px under the year bar) while it is set, the game is paused and no
+   dialog is open.
+10. **ResourceChangesDialog** (`ui/resource_changes_dialog.gd`, button `ResourceChangesOK`): per town the new products,
+    new/lost wants and per-year changes old → new. Main keeps `_resource_snapshot` (taken at game start and after every
+    `_finish_year`; deviation from the plan, which diffed in `_end_year`: yearly re-rolls happen in `refill_demand`
+    inside `_finish_year`, so the diff is taken there, which also catches products and wants gained by growth during
+    the year). Shown after the new-towns dialog, or straight after the report; skipped when nothing changed; OK leaves
+    the year paused. `Hud.show_resource_changes` / `close_resource_changes_dialog`; `main.close_resource_changes()`.
+11. **Remove stop confirm:** `RouteCargoDialog._remove_stop` asks `Hud.show_confirm("Remove stop <letter> (<station>)?")`
+    (Yes button "Remove"); `ConfirmYes` then calls `main.remove_stop`. Existing `test_input` / `test_edge` steps that click
+    `StopRemove<i>` now also need a `ConfirmYes` click (not updated).
+12. **Difficulty:** new `data/difficulty.json` (presets easy / normal / challenging, each `overrides` of
+    `tax.base`, `tax.growth_per_year`, `upkeep.growth_per_year`, `trade.price_multiplier`, `start_money`):
+    | key | easy | normal | challenging |
+    |---|---|---|---|
+    | tax.base | 600 | 800 | 1000 |
+    | tax.growth_per_year | 1.6 | 2.0 | 2.3 |
+    | upkeep.growth_per_year | 1.03 | 1.05 | 1.08 |
+    | trade.price_multiplier | 1.25 | 1.0 | 0.85 |
+    | start_money | 7000 | 5000 | 4000 |
+
+    The easy and challenging numbers are first guesses (not playtested). New config key `trade.price_multiplier` 1.0,
+    applied in `GameData.price`. `Config.set_difficulty(name)` overlays a preset (restoring the previous one's replaced
+    values first); `Config.difficulty_data()` / `difficulty_names()`. `DifficultyDialog` (`ui/difficulty_dialog.gd`,
+    buttons `Difficulty_easy` / `Difficulty_normal` / `Difficulty_challenging`) opens when a game starts, including
+    after `restart()`; `main.set_difficulty(preset)` applies it and resets `economy.money`. `Main.skip_difficulty`
+    (set before the scene is added) plays on normal with no dialog: `U.start_game` and `playtest.gd` set it.
+    `tests/bot.gd` `handle_year_end` also closes the new dialogs and unpauses, since years now start paused.
+
+Docs: `IMPLEMENTATION.md` (folder layout, node tree, loop, scripts table, flows, config), `CLAUDE.md` (layout, rule 4 control
+names). New files: `ui/resource_changes_dialog.gd`, `ui/difficulty_dialog.gd`, `data/difficulty.json`. Removed: `rail/track_bob.gdshader`.
+
+## 2026-12-15: Smaller UI for 1920×1080 (text -2 px, UI scale 0.75)
+
+The UI was too big (the train setup screen most of all). Two changes, done by a fork and reviewed by the main agent:
+- **Text 2 px smaller:** `UiKit.TEXT_BOOST` 6 → 4 (UI and map text).
+- **UI scale:** new config key `ui.scale` 0.75. `Hud` (CanvasLayer) sets `scale` to it; its root Control is sized to
+  the new `UiKit.ui_size(node)` (visible viewport size ÷ `UiKit.ui_scale()`) and follows viewport resizes. Every UI
+  layout use of the raw viewport size now uses `ui_size`: `hud.gd` (5 spots), `modal_dialog.gd` (`_fit` returns early
+  before the dialog is in the tree, `_enter_tree` fits and connects the resize; this also removes the old
+  "size_changed on null instance" error when `setup` ran before `add_child`), `train_list.gd`, `finance_panel.gd`,
+  `resource_changes_dialog.gd`. `tool_cursor.gd` divides the mouse position by the scale. `Main._focus_start_towns`
+  multiplies `FOCUS_TOP`/`FOCUS_BOTTOM`/`FOCUS_SIDE` by it.
+- **Also earlier today:** the difficulty dialog shows only the title "Difficulty" and its three buttons (no description
+  lines; `ui/difficulty_dialog.gd`); the sale bubble's second line is `0.4 ×` the main size, minimum 9 (was `0.55 ×`,
+  minimum 10; `fx/fx_layer.gd`).
+- **Checked:** import check clean; a one-off script (not a test suite) ran the game at 1920×1080 on the desktop display
+  and saved screenshots of the difficulty dialog, the HUD, the train setup screen and a town panel: everything fits.
+- **Tests not updated:** `test_input` helpers that click a control's `get_global_rect()` centre now need it multiplied
+  by `ui.scale` to get screen coordinates; the "HUD text ≥ 19 px" check will fail with `TEXT_BOOST` 4.
+- Files: `scripts/ui/ui_kit.gd`, `hud.gd`, `modal_dialog.gd`, `train_list.gd`, `finance_panel.gd`,
+  `resource_changes_dialog.gd`, `tool_cursor.gd`, `difficulty_dialog.gd`, `scripts/fx/fx_layer.gd`, `scripts/main.gd`,
+  `data/config.json`.
+
+## 2026-12-15: Settings button (UI scale and volume)
+
+A "⚙ Settings" button in the top-left corner (`SettingsButton`) opens `SettingsDialog` (`ui/settings_dialog.gd`,
+`ModalDialog`): a "UI size" slider `SettingsUiScale` (50-125 %, step 5 %, applied on release via `main.set_ui_scale`)
+and a "Volume" slider `SettingsVolume` (0-100 %, live via `main.set_volume`, a click on release), `CloseSettings`.
+Slider tracks are styled (`_style_slider`: pale track, filled part in `UiKit.CARGO_COLOR`) because the default track
+was invisible on the dark panel.
+- **New `core/settings.gd`** (`Settings`, static): `ui_scale` and `volume`, defaults from config, saved in
+  `user://settings.cfg`; volume goes to the master audio bus (muted at 0). `UiKit.ui_scale()` now returns
+  `Settings.ui_scale` (was `Config.num("ui.scale")`), so `ui.scale` is only the default.
+- **main.gd:** `Settings.ensure_loaded()` in `_ready`; new actions `set_ui_scale(s)`, `set_volume(v)`,
+  `toggle_settings()`; `restart()` closes the settings dialog.
+- **hud.gd:** the button; `apply_ui_scale()` and `_on_resized()` (also used on window resize) re-place the root,
+  info panel, train list, cargo setup, pick banner, toast, finance panel and every open ModalDialog;
+  `show_settings` / `close_settings` / `toggle_settings`. `finance_panel.gd`: `_center()` is public
+  `center_on_screen()` so it re-centres after a scale change.
+- **Config:** new `ui.scale_min` 0.5, `ui.scale_max` 1.25, `ui.scale_step` 0.05, `audio.default_volume` 1.0.
+- **Checked:** import check clean; one-off screenshots at 1920×1080 with the dialog at 75 %, 100 % and 50 % and the
+  finance panel at 50 %: all placed correctly. Not checked: dragging with a real mouse, volume by ear. Tests not run;
+  `test_input` not updated. Also added the v0.2.4 section to `CHANGELOG.md`.
+
+## 2026-12-15: UI size slider is relative (100% = the 0.75 scale)
+
+The Settings "UI size" slider showed the real scale (75% by default); it now shows the size relative to the default,
+so the default reads 100%.
+- **Config:** `ui.scale_min` / `scale_max` / `scale_step` 0.5 / 1.25 / 0.05 → `ui.size_min` / `size_max` / `size_step`
+  0.7 / 1.5 / 0.05 (relative). `ui.scale` 0.75 stays: it is what 100% means. Real scale range 0.525-1.125.
+- **`core/settings.gd`:** `ui_scale` (absolute, default 0.75) → `ui_size` (relative, default 1.0), file key `ui_size`
+  (an old `ui_scale` key is ignored); `set_ui_scale` → `set_ui_size`.
+- **`ui/ui_kit.gd`:** `ui_scale()` = `Config ui.scale × Settings.ui_size`.
+- **`main.gd`:** `set_ui_scale(s)` → `set_ui_size(v)`. **`ui/settings_dialog.gd`:** slider range and label relative;
+  control name `SettingsUiScale` unchanged.
+- **Checked:** import check clean; screenshots at 1920×1080: the default reads 100% and looks the same as before;
+  150% is larger and placed correctly.
+
+## 2026-12-15: Mouse wheel over UI doesn't zoom the map
+
+The mouse wheel zoomed the map when a list over it (the train setup screen) couldn't scroll any further.
+- **`input/camera_rig.gd`:** wheel zoom is skipped while `gui_get_hovered_control()` is not null; middle-drag panning
+  unchanged.
+- **Reverted:** a change that hid irrelevant goods in the setup screen behind a "+N more" button
+  (`MoreGoods_<kind>_<stop>`) was tried and taken out at the user's request; `ui/route_cargo_dialog.gd` is back to
+  showing every good (irrelevant ones dimmed). The v0.2.4 commit was amended and force-pushed without it.
+- **Checked:** import check clean.

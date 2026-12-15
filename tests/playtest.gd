@@ -12,6 +12,7 @@ var max_years := int(OS.get_environment("YEARS")) if OS.get_environment("YEARS")
 
 func _initialize() -> void:
 	var main = load("res://scenes/main.tscn").instantiate()
+	main.skip_difficulty = true
 	root.add_child(main)
 	current_scene = main
 	await process_frame

@@ -17,6 +17,7 @@ static func check(cond: bool, msg: String) -> void:
 ## clock_waits is true, which keeps the real start's wait for the first train.
 static func start_game(tree: SceneTree, extra_towns := -1, clock_waits := false):
 	var main = load("res://scenes/main.tscn").instantiate()
+	main.skip_difficulty = true  # normal, without the difficulty dialog
 	tree.root.add_child(main)
 	tree.current_scene = main
 	# Main's _ready (which creates economy and world) is deferred when a node is added from

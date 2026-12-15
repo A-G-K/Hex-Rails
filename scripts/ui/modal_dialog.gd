@@ -68,7 +68,8 @@ func open(m, title: String, message: String, button_specs: Array, content: Contr
 			b.tooltip_text = UiKit.tip(spec["tooltip"])
 		row.add_child(b)
 		buttons[spec["name"]] = b
-	get_viewport().size_changed.connect(_fit)
+	if is_inside_tree() and not get_viewport().size_changed.is_connected(_fit):
+		get_viewport().size_changed.connect(_fit)
 	main.push_modal_pause()
 	_pushed = true
 	tree_exiting.connect(_release_pause)
@@ -76,13 +77,18 @@ func open(m, title: String, message: String, button_specs: Array, content: Contr
 
 ## Fill the viewport (anchors and offsets, so the panel is centred even when added late).
 func _fit() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not is_inside_tree():
+		return  # _enter_tree fits it
+	# The Hud layer is scaled (ui.scale): cover the screen in Hud units.
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	position = Vector2.ZERO
-	size = get_viewport_rect().size
+	size = UiKit.ui_size(self)
 
 
 func _enter_tree() -> void:
 	_fit()
+	if not get_viewport().size_changed.is_connected(_fit):
+		get_viewport().size_changed.connect(_fit)
 
 
 func _release_pause() -> void:

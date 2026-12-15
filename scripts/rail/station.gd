@@ -109,6 +109,28 @@ func shown_contents() -> Dictionary:
 	return Cargo.summary(storage) if _contents.visible else {}
 
 
+## What every good does at this station, for the train setup screen: {res: {made, wanted,
+## imported, exported}} (booleans, one entry per resource). made / wanted: the station's town
+## makes / wants it. imported: some OTHER train than `exclude_train` drops it off here;
+## exported: some other train picks it up here. `main` is Main (it knows the trains).
+func goods_roles(main, exclude_train: Train = null) -> Dictionary:
+	var out := {}
+	for r in GameData.res_count():
+		out[r] = {"made": town != null and town.production.has(r), "wanted": town != null and town.demand.has(r),
+			"imported": false, "exported": false}
+	for t: Train in main.trains:
+		if t == exclude_train:
+			continue
+		for i in t.stops.size():
+			if t.stops[i]["station"] != self:
+				continue
+			for r in t.stop_resources(i, Train.DROPOFF):
+				out[r]["imported"] = true
+			for r in t.stop_resources(i, Train.PICKUP):
+				out[r]["exported"] = true
+	return out
+
+
 ## Squash-and-stretch when a train loads or unloads here.
 func bob() -> void:
 	if _tween and _tween.is_valid():

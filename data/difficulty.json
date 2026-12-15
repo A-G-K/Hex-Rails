@@ -1,0 +1,44 @@
+{
+	"_notes": [
+		"Difficulty presets, chosen in the dialog at the start of a game (Main.set_difficulty -> Config.set_difficulty).",
+		"Each preset's 'overrides' maps a dotted data/config.json key to the value used instead of the one in config.json.",
+		"Any config.json number may be overridden here; 'normal' repeats the config.json values, so it plays exactly as config.json says.",
+		"tax.base and tax.growth_per_year set the yearly tax; upkeep.growth_per_year how fast upkeep rises; trade.price_multiplier scales every good's price (goods earned); start_money is the cash at the start."
+	],
+	"default": "normal",
+	"presets": {
+		"easy": {
+			"label": "Easy",
+			"description": "Lower tax, slower growth, better prices, more starting cash.",
+			"overrides": {
+				"tax.base": 600,
+				"tax.growth_per_year": 1.6,
+				"upkeep.growth_per_year": 1.03,
+				"trade.price_multiplier": 1.25,
+				"start_money": 7000
+			}
+		},
+		"normal": {
+			"label": "Normal",
+			"description": "The intended balance.",
+			"overrides": {
+				"tax.base": 800,
+				"tax.growth_per_year": 2.0,
+				"upkeep.growth_per_year": 1.05,
+				"trade.price_multiplier": 1.0,
+				"start_money": 5000
+			}
+		},
+		"challenging": {
+			"label": "Challenging",
+			"description": "Heavier tax, faster growth, lower prices, less cash.",
+			"overrides": {
+				"tax.base": 1000,
+				"tax.growth_per_year": 2.8,
+				"upkeep.growth_per_year": 1.08,
+				"trade.price_multiplier": 0.85,
+				"start_money": 4000
+			}
+		}
+	}
+}

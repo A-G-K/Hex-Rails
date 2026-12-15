@@ -19,8 +19,9 @@ static func res_name(r: int) -> String:
 	return Config.resources[r]["name"]
 
 
+## A good's price per unit: its config price times the difficulty's trade.price_multiplier.
 static func price(r: int) -> float:
-	return Config.resources[r]["price"]
+	return Config.resources[r]["price"] * Config.num("trade.price_multiplier")
 
 
 static func tier(r: int) -> int:

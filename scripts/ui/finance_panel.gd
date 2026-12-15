@@ -37,7 +37,7 @@ func _ready() -> void:
 	_summary = UiKit.label("", 14, UiKit.TEXT_2)
 	vb.add_child(_summary)
 	anchors_preset = Control.PRESET_CENTER
-	_center.call_deferred()
+	center_on_screen.call_deferred()
 
 
 func _key(col: Color, text: String, bar: bool) -> HBoxContainer:
@@ -51,9 +51,10 @@ func _key(col: Color, text: String, bar: bool) -> HBoxContainer:
 	return hb
 
 
-func _center() -> void:
+## Centre on the screen (in Hud units); Hud calls it again when the screen or UI scale changes.
+func center_on_screen() -> void:
 	reset_size()
-	var vp := get_viewport_rect().size
+	var vp := UiKit.ui_size(self)
 	position = (vp - size) * 0.5 + Vector2(0, -20)
 
 

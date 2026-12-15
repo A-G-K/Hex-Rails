@@ -332,6 +332,6 @@ func _fill_row(b: Button, t: Train) -> void:
 
 ## The scroll area grows with the rows up to ui.train_list_max_height_frac of the screen.
 func _update_size() -> void:
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1600, 900)
+	var vp := UiKit.ui_size(self) if is_inside_tree() else Vector2(1600, 900)
 	var cap := vp.y * Config.num("ui.train_list_max_height_frac")
 	_scroll.custom_minimum_size.y = minf(_rows.get_combined_minimum_size().y, cap)

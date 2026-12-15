@@ -65,6 +65,8 @@ var _yield_station: Station            # a station we gave up waiting for: enter
 var _turning := false                  # extra turnaround time is being served (status text)
 var _turned := false                   # the turnaround for this stop is already done
 var _anim_t := 0.0
+var _bob_tween: Tween
+var _car_tweens: Array[Tween] = []
 var _body: Node2D
 var _sprite: Sprite2D
 var _num_label: Label
@@ -559,9 +561,7 @@ func _move(delta: float) -> void:
 		progress = 0.0
 		position = world.network.anchor(cell)
 		_update_holds()
-		# Springy wake on the rails where the last carriage is now (it follows the train).
-		var pts := car_points()
-		world.network.add_wake(pts[pts.size() - 1])
+		world.network.bob_tile(cell)  # the tile dips under the train and springs back
 		if not _pick_next():
 			break
 
@@ -759,6 +759,8 @@ static func face(spr: Sprite2D, dir: Vector2) -> void:
 
 ## Little squash-and-stretch hop, used when stopping at a station.
 func bounce() -> void:
+	if is_bobbing():
+		return  # the load/unload bob is already playing
 	var tw := create_tween()
 	tw.tween_property(_body, "scale", Vector2(1.12, 0.88), 0.08)
 	tw.tween_property(_body, "scale", Vector2(0.94, 1.08), 0.1)
@@ -768,6 +770,38 @@ func bounce() -> void:
 		ct.tween_interval(0.08 * (i + 1))
 		ct.tween_property(_cars[i], "scale", Vector2(1.1, 0.9), 0.08)
 		ct.tween_property(_cars[i], "scale", Vector2.ONE, 0.14)
+
+
+## Hop and squash of the locomotive, then each carriage in turn, while goods are loaded or
+## unloaded (Logistics.handle_stop). Lasts about train.load_bob_seconds.
+func bob() -> void:
+	var total := Config.num("train.load_bob_seconds")
+	if _bob_tween and _bob_tween.is_valid():
+		_bob_tween.kill()
+	for ct in _car_tweens:
+		if ct.is_valid():
+			ct.kill()
+	_car_tweens.clear()
+	var q := total * 0.25
+	_body.position.y = 0.0
+	_body.scale = Vector2.ONE
+	_bob_tween = create_tween()
+	_bob_tween.set_parallel(true)
+	_bob_tween.tween_property(_body, "position:y", -6.0, q).set_ease(Tween.EASE_OUT)
+	_bob_tween.tween_property(_body, "scale", Vector2(0.92, 1.1), q)
+	_bob_tween.chain().tween_property(_body, "position:y", 0.0, q * 1.5).set_ease(Tween.EASE_IN)
+	_bob_tween.parallel().tween_property(_body, "scale", Vector2(1.1, 0.9), q * 1.5)
+	_bob_tween.chain().tween_property(_body, "scale", Vector2.ONE, q * 1.25)
+	for i in _cars.size():
+		var ct := create_tween()
+		ct.tween_interval(q * 0.5 * (i + 1))
+		ct.tween_property(_cars[i], "scale", Vector2(1.08, 0.88), q)
+		ct.tween_property(_cars[i], "scale", Vector2.ONE, q * 1.5)
+		_car_tweens.append(ct)
+
+
+func is_bobbing() -> bool:
+	return _bob_tween != null and _bob_tween.is_valid() and _bob_tween.is_running()
 
 
 ## When the train is about to leave in the opposite direction to how it last moved (or has
@@ -876,7 +910,7 @@ func conflict_distance(others: Array) -> float:
 
 
 ## World positions where this train weighs on the rails: the locomotive and each
-## visible carriage (TrackNetwork's track bob shader sags the rails there).
+## visible carriage.
 func car_points() -> PackedVector2Array:
 	var out := PackedVector2Array([position])
 	for car in _cars:

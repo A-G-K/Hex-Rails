@@ -924,7 +924,6 @@ func _initialize() -> void:
 		main.add_stop(vt, vs0)
 		await U.run_until(self, func(): return vt.state == Train.State.MOVING and vt.speed > 20.0, 600)
 		await frames(10)
-		U.check(main.network.track_bob_at(vt.position) > 0.99, "rails sag under the train on screen")
 		U.check(vt._sprite.texture == TrainViews.frame(vt._sprite.get_meta("art"), vt._heading) and TrainViews.frame_index(vt._heading) in [6, 18],
 			"train on the vertical run uses the straight up/down frame (%d)" % TrainViews.frame_index(vt._heading))
 		main.camera.position = vt.position

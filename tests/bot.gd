@@ -152,4 +152,10 @@ func handle_year_end() -> bool:
 	if main.economy.game_over:
 		return false
 	main.continue_after_year()
+	if main.hud.new_towns_dialog:
+		main.close_new_towns()
+	if main.hud.resource_changes_dialog:
+		main.close_resource_changes()
+	if main.awaiting_year_start:
+		main.set_speed(float(Config.value("speed.steps")[0]))  # every year starts paused
 	return true

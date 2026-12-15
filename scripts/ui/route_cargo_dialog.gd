@@ -4,7 +4,9 @@ extends PanelContainer
 ## _pick_station) and shows EVERY stop of the route at once, one row per stop in route
 ## order: the stop letter and station, then "↑ Pick up" (a wrapping flow of CargoIconToggle,
 ## each with the units waiting at the station, 0 included) and "↓ Drop off" (a flow marked
-## "(wanted)" where the town wants the good). Pass-through stops show the same icons
+## "(wanted)" where the town wants the good; every icon also has a small grey "(imported)" /
+## "(exported)" when ANOTHER train drops it off / picks it up at the station, and goods with no
+## role at the stop are dimmed until ticked: see Station.goods_roles). Pass-through stops show the same icons
 ## with a grey "passes through" under the station name (the train swaps cargo without stopping). Clicking an icon toggles it (Main.toggle_stop_resource) and stays here. At the bottom,
 ## "+ Add stop" (SetupAddStop) picks one more station and comes back here (Cancel too), and
 ## "Done ✓" (SetupDone) ends setup. Each stop's name has the town's flag and three small buttons:
@@ -269,10 +271,16 @@ func _move_stop(i: int, dir: int) -> void:
 		refresh.call_deferred()
 
 
+## Asks first ("Remove stop X?"); Yes removes it through Main.
 func _remove_stop(i: int) -> void:
-	if is_instance_valid(train) and i < train.stops.size():
-		main.remove_stop(train, i)
-		refresh.call_deferred()
+	if not is_instance_valid(train) or i >= train.stops.size():
+		return
+	var st: Station = train.stops[i]["station"]
+	var t := train
+	main.hud.show_confirm("Remove stop %s (%s)?" % [UiKit.stop_letter(i), st.display_name], func():
+		if is_instance_valid(t) and i < t.stops.size() and t.stops[i]["station"] == st:
+			main.remove_stop(t, i)
+			refresh.call_deferred(), "Remove")
 
 
 ## "↑ Pick up" / "↓ Drop off" label and its flow of icon toggles.
@@ -364,12 +372,23 @@ func refresh() -> bool:
 					_build()
 					main.hud.relayout_cargo_setup()).call_deferred()
 		return true
+	var roles := {}  # stop index -> Station.goods_roles
 	for key in _toggles:
 		var b: CargoIconToggle = _toggles[key]
 		var i := int(key.get_slice("_", 1))
 		if i >= train.stops.size():
 			continue
+		if not roles.has(i):
+			roles[i] = train.stops[i]["station"].goods_roles(main, train)
+		var role: Dictionary = roles[i][b.res]
 		b.set_pressed_no_signal(b.res in train.stop_resources(i, b.kind))
+		var notes := PackedStringArray()
+		if role["imported"]:
+			notes.append("(imported)")
+		if role["exported"]:
+			notes.append("(exported)")
+		b.set_note(" ".join(notes))
+		b.set_relevant(role["made"] or role["wanted"] or role["imported"] or role["exported"])
 		if b.kind == Train.PICKUP:
 			var n := pickup_count(train, i, b.res)
 			var town: Town = train.stops[i]["station"].town

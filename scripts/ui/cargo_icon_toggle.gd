@@ -2,17 +2,25 @@ class_name CargoIconToggle
 extends Button
 ## One good as a square toggle in RouteCargoDialog's pick-up / drop-off flows: the resource
 ## icon with a badge under it (the units waiting at the station for a pick-up toggle, 0
-## included; "(wanted)" for a drop-off toggle when the stop's town wants the good). Lit in
+## included; "(wanted)" for a drop-off toggle when the stop's town wants the good), then a
+## small grey note line: "(imported)" / "(exported)" when another train drops the good off /
+## picks it up at the station (Station.goods_roles). A good with no role at the stop is dimmed
+## (set_relevant) until it is ticked. Lit in
 ## the kind's colour when on (UiKit.PICKUP_COLOR green / UiKit.DROPOFF_COLOR orange, kept
 ## in the "on_color" meta like UiKit.colored_toggle). Named `<kind>_<stop>_<res>`.
 
 const ICON_SIZE := 36
 const BADGE_FONT := 13
+const NOTE_FONT := 11
+const NOTE_COLOR := Color(0.62, 0.64, 0.68)
+const DIM := 0.35
 
 var res := -1
 var kind := ""
 var _icon: TextureRect   # holds the icon texture for as long as the toggle lives
 var _badge: Label
+var _note: Label
+var _relevant := true
 
 
 func _init(r: int, k: String, stop: int, on_toggle: Callable) -> void:
@@ -41,9 +49,15 @@ func _init(r: int, k: String, stop: int, on_toggle: Callable) -> void:
 	_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(_badge)
-	var h := ICON_SIZE + UiKit.size(BADGE_FONT) + UiKit.gap(8)
+	_note = UiKit.label("", NOTE_FONT, NOTE_COLOR)
+	_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_note)
+	var h := ICON_SIZE + UiKit.size(BADGE_FONT) + UiKit.size(NOTE_FONT) + UiKit.gap(8)
 	custom_minimum_size = Vector2(maxf(ICON_SIZE + UiKit.gap(16), UiKit.size(BADGE_FONT) * 6.2), h)
-	toggled.connect(func(_on: bool): on_toggle.call())
+	toggled.connect(func(_on: bool):
+		update_dim()
+		on_toggle.call())
 
 
 ## The text under the icon ("12", "0", "(wanted)" or "").
@@ -53,3 +67,26 @@ func set_badge(text: String) -> void:
 
 func badge_text() -> String:
 	return _badge.text
+
+
+## The grey line under the badge ("(imported)", "(exported)", both, or "").
+func set_note(text: String) -> void:
+	_note.text = text
+
+
+func note_text() -> String:
+	return _note.text
+
+
+## False dims the toggle (a good with no role at this stop); a ticked one is always full colour.
+func set_relevant(relevant: bool) -> void:
+	_relevant = relevant
+	update_dim()
+
+
+func update_dim() -> void:
+	modulate = Color.WHITE if (_relevant or button_pressed) else Color(1, 1, 1, DIM)
+
+
+func is_dimmed() -> bool:
+	return modulate.a < 1.0

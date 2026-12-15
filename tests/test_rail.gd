@@ -194,30 +194,18 @@ func _sign_checks() -> void:
 			visited.append(t.cell)
 		return t.state == Train.State.LOADING, 60 * 30)
 	U.check(t.state == Train.State.LOADING and ring[5] in visited, "train drove the long way round to respect the sign: %s" % str(visited.map(func(c): return ring.find(c))))
-	# Track bob (shader): the rails sag under the train, not far from it, and spring back.
+	# Track bob: a tile dips when a train reaches it.
 	main.add_stop(t, main.place_station(ring[4]))
-	var sag := [0.0, 0.0, 0]  # max sag under the loco, max sag 400 px away, max wakes
+	var bobbed := [false]
 	await U.run_until(self, func():
-		if t.state == Train.State.MOVING:
-			sag[0] = maxf(sag[0], main.network.track_bob_at(t.position))
-			sag[1] = maxf(sag[1], absf(main.network.track_bob_at(t.position + Vector2(400, 0))))
-			sag[2] = maxi(sag[2], main.network.wake_count())
+		if t.state == Train.State.MOVING and main.network.tile(t.cell).is_bobbing():
+			bobbed[0] = true
 		return t.state == Train.State.LOADING and t.stop_index == 1, 60 * 30, 1.0)
-	U.check(sag[0] > 0.99, "rails sag fully under the locomotive (%.2f)" % sag[0])
-	U.check(sag[1] < 0.01, "rails far from the train stay at rest (%.2f)" % sag[1])
-	U.check(sag[2] > 0, "a passing train leaves spring-back wakes on the rails (%d)" % sag[2])
-	var pts: PackedVector2Array = t.car_points()
-	U.check(pts.size() == 1 + t._cars.filter(func(c): return c.visible).size(), "train reports its locomotive and each visible carriage to the track bob")
-	U.check(main.network.train_points.call().size() >= pts.size(), "Main feeds every train's cars to the track bob")
+	U.check(bobbed[0], "a track tile bobs when a train reaches it")
 	# Removing the spur re-points the sign at remaining track; bulldoze removes the sign.
 	while main.network.signs[r0] != to_spur:
 		main.place_sign(r0)
 	main.sell_train(t)
-	await U.run_until(self, func(): return main.network.wake_count() == 0, 120, 1.0)
-	var still := 0.0
-	for c in ring:
-		still = maxf(still, absf(main.network.track_bob_at(Hex.center(c))))
-	U.check(main.network.wake_count() == 0 and still < 0.001, "with no train the rails settle back to rest (%.3f)" % still)
 	main.bulldoze(spur)
 	U.check(main.network.signs.has(r0) and main.network.signs[r0] != to_spur, "sign re-points when its track is removed")
 	main.bulldoze(r0)

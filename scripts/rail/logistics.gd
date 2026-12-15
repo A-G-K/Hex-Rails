@@ -23,6 +23,7 @@ var fx: FxLayer
 var sfx: Sfx
 
 var _consume_clock := {}  # Town -> seconds since its last batch sale from its inventory
+var _sales := {}  # Town -> {base: int, bonus: int, age: float}: sales waiting for their one bubble
 
 
 func handle_stop(t: Train, idx: int) -> void:
@@ -32,6 +33,7 @@ func handle_stop(t: Train, idx: int) -> void:
 	var loaded := _pick_up(t, st, idx)
 	if sold or stashed or loaded:
 		st.bob()
+		t.bob()
 	st.refresh_label()
 	if st.town and (sold or stashed or loaded):
 		town_storage_changed.emit(st.town)
@@ -46,6 +48,7 @@ func handle_stop(t: Train, idx: int) -> void:
 ## sold one full interval after goods arrive and idle time never banks extra batches. What it
 ## doesn't buy stays in storage for other trains to pick up. The ONLY place towns buy.
 func town_consume(town: Town, delta := 0.0) -> void:
+	_flush_sales(town, delta)
 	var interval := Config.num("town.consume_batch_seconds")
 	if _best_sellable(town) < 0:
 		_consume_clock[town] = 0.0
@@ -101,8 +104,27 @@ func _sell_one(town: Town) -> bool:
 	var earned := int(round(GameData.price(best) * GameData.distance_bonus(lot["origin"], town.center)))
 	economy.earn(earned, 1)
 	town.inventory_earned += earned
-	fx.bubble(Hex.center(town.center) + Vector2(0, -30), "+" + GameData.format_money(earned), Color(0.45, 1.0, 0.45))
+	var base := int(round(GameData.price(best)))
+	var sale: Dictionary = _sales.get(town, {"base": 0, "bonus": 0, "age": 0.0})
+	sale["base"] += base
+	sale["bonus"] += earned - base
+	_sales[town] = sale
 	return true
+
+
+## Sales are one unit at a time, so each town's are gathered for trade.sale_bubble_seconds of
+## sim time and shown as ONE bubble: the total, with the base price and the distance bonus
+## (the sum of every unit's, so the bonus is averaged over the different origins).
+func _flush_sales(town: Town, delta: float) -> void:
+	if not _sales.has(town):
+		return
+	var sale: Dictionary = _sales[town]
+	sale["age"] += delta
+	if sale["age"] < Config.num("trade.sale_bubble_seconds"):
+		return
+	_sales.erase(town)
+	fx.bubble(Hex.center(town.center) + Vector2(0, -30), "+" + GameData.format_money(sale["base"] + sale["bonus"]), Color(0.45, 1.0, 0.45), 26,
+		"%s + distance bonus %s" % [GameData.format_money(sale["base"]), GameData.format_money(sale["bonus"])])
 
 
 ## How many units of r the stops after idx (in loop order) will take off the train.

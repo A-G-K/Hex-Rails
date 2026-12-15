@@ -3,6 +3,24 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.4 (2026-12-15)
+
+- **Difficulty:** a new game starts by picking Easy, Normal or Challenging (tax, tax growth, upkeep growth, prices and
+  starting money; set in `data/difficulty.json`).
+- **New year:** every year starts paused with "Unpause to Start the Year" under the top bar, and a new dialog lists what
+  each town now makes and wants (new goods, lost wants, per-year amounts old → new).
+- **Stations anywhere:** stations away from towns are depots ("Depot", "Depot 2", ...) for interchanges and waypoints.
+- **Sales:** one money bubble per town showing the total, with the base price and the distance bonus underneath.
+- **Train setup:** goods show "(imported)" / "(exported)" when another train drops them off / picks them up at that
+  station; goods with no use at a stop are greyed out until ticked; removing a stop asks first. The mouse wheel no
+  longer zooms the map while over a panel or dialog.
+- **Town info:** produced and demanded goods show both per year and right now.
+- **Animation:** trains hop when loading or unloading; each track tile dips under a passing train again (the track
+  shader is gone).
+- **UI:** everything is smaller to fit 1920×1080 (text 2 px smaller, UI at 75%). A Settings button (top left) sets the
+  UI size (70-150%, 100% = the new default) and the master volume; both are saved.
+- **Not done:** new pickup/dropoff sounds (the download from kenney.nl was refused); the old sounds stay.
+
 ## v0.2.3 (2026-12-14)
 
 - **Goal:** survive 10 years. A progress stepper at the top shows years 1-10 (year 10 is a star); after year 10 you win

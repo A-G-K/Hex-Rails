@@ -59,7 +59,7 @@ func _process(_delta: float) -> void:
 	if not _active:
 		return
 	var vp := get_viewport()
-	var p := vp.get_mouse_position()
+	var p := vp.get_mouse_position() / UiKit.ui_scale()  # screen -> Hud units (scaled layer)
 	var over_ui := vp.gui_get_hovered_control() != null
 	icon.visible = not over_ui and Rect2(Vector2.ZERO, size).has_point(p)
 	icon.position = p + ICON_OFFSET

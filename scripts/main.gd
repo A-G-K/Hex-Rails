@@ -49,12 +49,21 @@ var _year_upkeep := 0
 ## Open ModalDialogs: the first one pauses the speed (restored when the last closes).
 var _modal_count := 0
 var _modal_resume_speed := 0.0
+## True from the start of a new year (after its dialogs) until the player first unpauses; the
+## HUD shows "Unpause to Start the Year" meanwhile.
+var awaiting_year_start := false
+## Set before the scene is added (tests): don't show the difficulty dialog, play on normal.
+var skip_difficulty := false
+var _resource_snapshot := {}  # Town -> {production, demand}: what towns made and wanted at the year's start
 var restarting := false  # set by restart(): the old scene must not simulate before it is freed
 
 
 func _ready() -> void:
 	randomize()
 	Config.ensure_loaded()
+	Settings.ensure_loaded()
+	if skip_difficulty:
+		Config.set_difficulty("normal")
 	UiKit.apply_default_font_size()
 	# Bakes the trains' 3D views once (skipped headless); trains use 2D sprites until then.
 	var views := TrainViews.new()
@@ -98,11 +107,6 @@ func _ready() -> void:
 	logistics.sfx = sfx
 
 	world.is_tile_free = func(c: Vector2i) -> bool: return not network.has(c) and not stations.has(c)
-	network.train_points = func() -> PackedVector2Array:
-		var pts := PackedVector2Array()
-		for t in trains:
-			pts.append_array(t.car_points())
-		return pts
 	WorldGen.generate(world)
 	camera.zoom_changed.connect(_on_zoom)
 	for town in world.towns:
@@ -112,8 +116,26 @@ func _ready() -> void:
 	hud.main = self
 	add_child(hud)
 	_focus_start_towns()
-	if speed == 0.0:
+	_resource_snapshot = _take_resource_snapshot()
+	if not skip_difficulty:
+		hud.show_difficulty()
+	elif speed == 0.0:
 		_show_start_hint()
+
+
+## Difficulty dialog button: apply preset `preset` of data/difficulty.json (Config.set_difficulty),
+## reset the starting money to its value and close the dialog.
+func set_difficulty(preset: String) -> bool:
+	if not Config.set_difficulty(preset):
+		sfx.play("error")
+		return false
+	economy.money = Config.integer("start_money")
+	sfx.play("select")
+	hud.close_difficulty_dialog()
+	hud.update_top()
+	if speed == 0.0 and _fresh_start:
+		_show_start_hint()
+	return true
 
 
 ## "Press Space to start" once the HUD has been laid out, if the game is still paused.
@@ -163,11 +185,12 @@ func _focus_start_towns() -> void:
 		box = box.expand(Hex.center(t.center))
 	box = box.grow_individual(Hex.TILE_W * 1.5, Hex.ROW_H * 2.5, Hex.TILE_W * 1.5, Hex.ROW_H)  # label above each town
 	var vp := get_viewport().get_visible_rect().size
-	var band := Vector2(vp.x - 2.0 * FOCUS_SIDE, vp.y - FOCUS_TOP - FOCUS_BOTTOM)
+	var k := UiKit.ui_scale()  # the HUD bands shrink with the scaled UI
+	var band := Vector2(vp.x - 2.0 * FOCUS_SIDE * k, vp.y - (FOCUS_TOP + FOCUS_BOTTOM) * k)
 	var z := clampf(minf(band.x / box.size.x, band.y / box.size.y), CameraRig.MIN_ZOOM + 0.02, 0.8)
 	camera.set_zoom_level(z)
 	# Put the towns in the middle of the band, which sits a little above the screen centre.
-	camera.position = box.get_center() + Vector2(0.0, vp.y * 0.5 - (FOCUS_TOP + band.y * 0.5)) / z
+	camera.position = box.get_center() + Vector2(0.0, vp.y * 0.5 - (FOCUS_TOP * k + band.y * 0.5)) / z
 	camera.clamp_to_map()
 
 
@@ -313,7 +336,62 @@ func _finish_year() -> void:
 	economy.start_next_year()
 	for town in world.towns:
 		town.refill_demand()
+	var changes := resource_changes()
+	_resource_snapshot = _take_resource_snapshot()
 	get_tree().paused = false
+	# Every year starts paused: the player unpauses when ready (HUD: "Unpause to Start the Year").
+	set_speed(0.0)
+	awaiting_year_start = true
+	if not changes.is_empty():
+		hud.show_resource_changes(changes)
+
+
+## OK on the resource-changes dialog: close it; the year stays paused until the player unpauses.
+func close_resource_changes() -> void:
+	sfx.play("close")
+	hud.close_resource_changes_dialog()
+
+
+## What each town makes and wants per year right now, to diff against at the next year's start.
+func _take_resource_snapshot() -> Dictionary:
+	var out := {}
+	for t in world.towns:
+		out[t] = {"production": t.production.duplicate(), "demand": t.demand_cap.duplicate()}
+	return out
+
+
+## Per town, what changed since the last snapshot (the year's start): [{town, lines: [{res, text,
+## color}]}], towns with no change left out. Towns that appeared since aren't listed (the
+## new-towns dialog covers them).
+func resource_changes() -> Array:
+	var out := []
+	for t in world.towns:
+		if not _resource_snapshot.has(t):
+			continue
+		var was: Dictionary = _resource_snapshot[t]
+		var lines := []
+		_diff_lines(lines, was["production"], t.production, "Now makes", "Makes", "No longer makes", UiKit.PICKUP_COLOR)
+		_diff_lines(lines, was["demand"], t.demand_cap, "Now wants", "Wants", "No longer wants", UiKit.DROPOFF_COLOR)
+		if not lines.is_empty():
+			out.append({"town": t, "lines": lines})
+	return out
+
+
+func _diff_lines(lines: Array, old: Dictionary, now: Dictionary, new_text: String, change_text: String, lost_text: String, col: Color) -> void:
+	var keys := {}
+	for r in old:
+		keys[r] = true
+	for r in now:
+		keys[r] = true
+	var order := keys.keys()
+	order.sort()
+	for r in order:
+		if not old.has(r):
+			lines.append({"res": r, "color": col, "text": "%s %s" % [new_text, Town.per_year_text(int(now[r]))]})
+		elif not now.has(r):
+			lines.append({"res": r, "color": col, "text": lost_text})
+		elif int(old[r]) != int(now[r]):
+			lines.append({"res": r, "color": col, "text": "%s %d → %s" % [change_text, int(old[r]), Town.per_year_text(int(now[r]))]})
 
 
 ## Win dialog's Continue: keep playing past the goal year with no end, then show that year's
@@ -378,6 +456,9 @@ func restart() -> void:
 	hud.close_new_towns_dialog()
 	hud.close_win_dialog()
 	hud.close_confirm()
+	hud.close_settings()
+	hud.close_resource_changes_dialog()
+	hud.close_difficulty_dialog()
 	get_tree().paused = false
 	get_tree().reload_current_scene()
 
@@ -391,6 +472,7 @@ func set_speed(s: float) -> bool:
 	if s > 0.0:
 		_speed_before_pause = s
 		_fresh_start = false
+		awaiting_year_start = false
 	speed = s
 	_modal_resume_speed = 0.0
 	_setup_resume_speed = 0.0  # the player took over: setup no longer owns the pause
@@ -421,6 +503,25 @@ func cycle_speed() -> void:
 
 func is_sim_paused() -> bool:
 	return speed == 0.0
+
+
+## Settings dialog: set the relative UI size (1.0 = 100% = config ui.scale; saved via
+## Settings.set_ui_size) and re-lay the HUD out.
+func set_ui_size(v: float) -> void:
+	Settings.set_ui_size(v)
+	hud.apply_ui_scale()
+	sfx.play("select")
+
+
+## Settings dialog: set the master volume 0..1 (saved).
+func set_volume(v: float) -> void:
+	Settings.set_volume(v)
+
+
+## The top-left Settings button: open or close the settings dialog.
+func toggle_settings() -> void:
+	hud.toggle_settings()
+	sfx.play("open")
 
 
 func toggle_finances() -> void:
@@ -490,8 +591,8 @@ func station_cost(c: Vector2i) -> int:
 
 
 ## The town a station on c would serve: the nearest one with a tile within
-## trade.station_build_radius of c (1 = adjacent), or null if c is too far from every town.
-## Stations may only be built where this is not null.
+## trade.station_build_radius of c (1 = adjacent), or null if c is too far from every town
+## (the station is then a townless "Depot": storage for interchanges, or a waypoint).
 func station_town_at(c: Vector2i) -> Town:
 	var radius := Config.integer("trade.station_build_radius")
 	var best: Town = null
@@ -505,7 +606,8 @@ func station_town_at(c: Vector2i) -> Town:
 	return best
 
 
-## Build a station on c, which must be next to a town (station_town_at). On a tile without
+## Build a station on c, anywhere track can go (it serves the town next to it, if any; else
+## it is a "Depot", "Depot 2", ...). On a tile without
 ## track it lays the track first (both paid together, so it never builds just the track);
 ## that tile starts unlinked, like a clicked track tile, until track is dragged into it.
 func place_station(c: Vector2i) -> Station:
@@ -518,16 +620,12 @@ func place_station(c: Vector2i) -> Station:
 		hud.toast("Stations can't be built on mountains or towns.")
 		sfx.play("error")
 		return null
-	var town := station_town_at(c)
-	if town == null:
-		hud.toast("Stations must be built next to a town.")
-		sfx.play("error")
-		return null
+	var town := station_town_at(c)  # null away from towns: a depot (interchange / waypoint)
 	if not try_spend(station_cost(c), Hex.center(c)):
 		return null
 	if needs_track:
 		network.add_tile(c)
-	var base := town.name
+	var base := town.name if town else "Depot"
 	var station_name := base
 	var n := 2
 	while stations.values().any(func(s): return s.display_name == station_name):
@@ -726,6 +824,8 @@ func end_setup() -> void:
 ## Set the speed without the click sound or touching the speed memory (used by setup).
 func _apply_speed(s: float) -> void:
 	speed = s
+	if s > 0.0:
+		awaiting_year_start = false
 	hud.set_speed(s)
 
 

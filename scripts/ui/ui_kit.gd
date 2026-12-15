@@ -6,7 +6,7 @@ const TEXT_2 := Color(0.76, 0.76, 0.72)
 const SECTION := Color(0.65, 0.75, 0.9)
 ## Added to every text size in the game (UI and map). Sizes in code are the original
 ## design sizes; always pass them through size() (label/title/section/hint do it).
-const TEXT_BOOST := 6
+const TEXT_BOOST := 4
 const HINT_WIDTH := 380.0
 ## Extra space added to every gap and margin in the UI (see gap() and theme()).
 const PAD := 8
@@ -143,6 +143,19 @@ static func set_button_color(b: Button, col: Color, lit: bool) -> void:
 ## Main applies it at start-up via apply_default_font_size(); the Hud applies theme().
 static func apply_default_font_size() -> void:
 	ThemeDB.fallback_font_size = size(16)
+
+
+## Scale of all screen UI (the Hud canvas layer): config ui.scale times the player's relative
+## Settings.ui_size (1.0 = 100%).
+static func ui_scale() -> float:
+	Settings.ensure_loaded()
+	return Config.num("ui.scale") * Settings.ui_size
+
+
+## The screen size in Hud units (the viewport's visible size divided by ui_scale): what UI
+## layout under the Hud must use instead of the real viewport size.
+static func ui_size(node: CanvasItem) -> Vector2:
+	return node.get_viewport().get_visible_rect().size / ui_scale()
 
 
 ## The real font size for a design size n.
