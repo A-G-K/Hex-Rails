@@ -26,6 +26,11 @@ var permanent := {}    # res -> true for demands gained by growing
 var storage: Array = []
 ## Money earned by selling the inventory to the town (Logistics.town_consume adds to it).
 var inventory_earned := 0
+## Yearly stats, reset at year end (Main._finish_year): units trains dropped into this town's
+## stations, units they picked up from them, and income from selling goods to the town.
+var year_imported := 0
+var year_exported := 0
+var year_profit := 0
 ## Flag look (pattern + colours), rolled in world generation. See TownFlag.
 var flag := {}
 ## The map this town is on (set by WorldMap.add_town); used for the first-tier-2 rule.

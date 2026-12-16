@@ -3,6 +3,8 @@ extends SceneTree
 ## screenshots. Needs a display:
 ##   xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . --display-driver x11 --rendering-driver opengl3 -s tests/test_input.gd
 ## Set SHOT=<dir> to save screenshots.
+## (v0.2.5: the train, sign, stop-picking, setup-screen and train-list steps were removed with those
+## features; the UI rework adds line steps.)
 
 const U := preload("res://tests/test_util.gd")
 
@@ -209,7 +211,6 @@ func _initialize() -> void:
 
 	var route: Dictionary = U.find_trade_route(main, 14, 6)
 	var path: Array = route["path"]
-	var r: int = route["res"]
 	await look_at_cells(path)
 
 	# --- tools: number keys toggle a tool on and off; no tool = select mode
@@ -218,14 +219,9 @@ func _initialize() -> void:
 	await key(KEY_1)
 	U.check(main.controller.tool == BT.TRACK, "key 1 selects Track")
 	await check_lit("after key 1")
-	await key(KEY_4)
-	U.check(main.controller.tool == BT.SIGN, "key 4 selects Sign")
-	await check_lit("after key 4")
-	var sign_tip := tool_button(BT.SIGN).tooltip_text if tool_button(BT.SIGN) else ""
-	U.check("one-way" in sign_tip and "turn" in sign_tip, "the Sign button's tooltip explains signs: " + sign_tip)
-	await key(KEY_4)
+	await key(KEY_1)
 	U.check(main.controller.tool == BT.SELECT, "pressing the active tool's key puts it away")
-	await check_lit("after key 4 again")
+	await check_lit("after key 1 again")
 	var help_btn := find_control(main.hud, func(n): return n is Button and n.name == "ControlsHelp") as Button
 	U.check(help_btn != null and help_btn.tooltip_text.begins_with("Click a train, town or station"),
 		"the ? tooltip starts with what a click does with no tool")
@@ -234,7 +230,7 @@ func _initialize() -> void:
 	U.check(main.controller.tool == BT.SELECT, "Esc puts the tool away")
 	await check_lit("after Esc")
 
-	# --- icon toolbar: 5 big icon buttons (no Select), keybind number in the corner
+	# --- icon toolbar: big icon buttons (no Select), keybind number in the corner
 	var vp_rect := root.get_viewport().get_visible_rect()
 	U.check(find_control(main.hud, func(n): return n is Button and n.name == "Tool_Select") == null, "there is no Select button")
 	var n_buttons := 0
@@ -258,7 +254,7 @@ func _initialize() -> void:
 		await click_button(Hud.tool_button_name(i))
 		U.check(main.controller.tool == i, "clicking the %s icon selects it" % Hud.TOOL_NAMES[i])
 		await check_lit("after clicking %s" % Hud.TOOL_NAMES[i])
-	U.check(n_buttons == 5, "the toolbar has 5 tool buttons (%d)" % n_buttons)
+	U.check(n_buttons == Hud.toolbar_tools().size(), "the toolbar has a button for every tool (%d)" % n_buttons)
 	await click_button(Hud.tool_button_name(BT.BULLDOZE))
 	U.check(main.controller.tool == BT.SELECT, "clicking the active tool's icon puts it away")
 	await check_lit("after clicking Bulldoze again")
@@ -267,8 +263,8 @@ func _initialize() -> void:
 	U.check(main.controller.tool == BT.SELECT, "a click then the same tool's key toggles it off")
 	await check_lit("after click then key")
 	await key(KEY_1)
-	await click_button(Hud.tool_button_name(BT.TRAIN))
-	U.check(main.controller.tool == BT.TRAIN, "a key then another tool's icon switches tools")
+	await click_button(Hud.tool_button_name(BT.STATION))
+	U.check(main.controller.tool == BT.STATION, "a key then another tool's icon switches tools")
 	await check_lit("after key then click")
 	await click(root.get_viewport().get_visible_rect().size * 0.5, MOUSE_BUTTON_RIGHT)
 	U.check(main.controller.tool == BT.SELECT, "right-click puts the tool away")
@@ -351,192 +347,16 @@ func _initialize() -> void:
 	await click_cell(path[-1])
 	U.check(main.stations.size() == 2, "clicked two stations onto the track")
 	var sa: Station = main.stations[path[0]]
-	var sb: Station = main.stations[path[-1]]
-	U.check(is_equal_approx(sa._sprite.scale.x, Station.SPRITE_SCALE) and Station.SPRITE_SCALE > 0.72, "stations are drawn bigger (scale %.2f)" % Station.SPRITE_SCALE)
+	U.check(is_equal_approx(sa._sprites[0].scale.x, Station.SPRITE_SCALE) and Station.SPRITE_SCALE > 0.72, "stations are drawn bigger (scale %.2f)" % Station.SPRITE_SCALE)
 	await use_tool(BT.BULLDOZE)
 	await mouse_move(to_screen(Hex.center(sa.cell)))
 	await frames(2)
 	U.check(ghost.kind == BuildGhost.Kind.REMOVE_STATION, "Bulldoze shows a red hologram of the station it would remove")
 	U.check(main.controller.bulldoze_text(sa.cell).begins_with("Remove station +$"), "hover text says what bulldoze removes: " + main.controller.bulldoze_text(sa.cell))
 	await shot("bulldoze_ghost")
-	await use_tool(BT.TRAIN)
-	await mouse_move(to_screen(Hex.center(path[path.size() / 2])))
-	await frames(2)
-	U.check(ghost.kind == BuildGhost.Kind.TRAIN, "Train tool shows a train hologram on track")
 	await no_tool()
 	await frames(2)
 	U.check(not ghost.visible, "no tool, no hologram")
-
-	# --- place a train: it immediately asks for stops A and B
-	await use_tool(BT.TRAIN)
-	await click_cell(path[path.size() / 2])
-	U.check(main.controller.tool == BT.SELECT, "placing a train puts the Train tool away")
-	await check_lit("after placing a train")
-	var t: Train = main.trains[0] if main.trains.size() > 0 else null
-	U.check(t != null and main.controller.pick_train == t, "placing a train starts picking its stops")
-	var banner: PickBanner = main.hud.pick_banner
-	await frames(3)
-	U.check(not main.hud.info_visible() and main.selected_train == t and main.setup_train == t,
-		"while the new train is set up, its panel stays hidden (the train is still selected)")
-	U.check(banner.visible and "stop A" in banner.title_text() and "1 of 2" in banner._sub.text,
-		"a banner at the top asks for stop A (1 of 2): " + banner.title_text())
-	var br: Rect2 = banner.get_global_rect()
-	U.check(vp_rect.encloses(br) and absf(br.get_center().x - vp_rect.size.x * 0.5) < 4.0,
-		"the banner is on screen and centred (%s)" % br)
-	U.check(br.position.y >= main.hud.below_year() - 1.0, "the banner sits below the year panel")
-	var cancel_banner: Button = find_control(main.hud, func(n): return n.name == "CancelPickBanner")
-	U.check(cancel_banner != null and cancel_banner.get_meta("accent") == UiKit.CANCEL_COLOR, "the banner has a red Cancel button")
-	await shot("train_placed_pick_A")
-	await click(to_screen(Hex.center(path[1])), MOUSE_BUTTON_RIGHT)
-	U.check(main.controller.pick_train == t and main.controller.tool == BT.SELECT, "right-click doesn't cancel picking (nor turn on Bulldoze)")
-	await key(KEY_ESCAPE)
-	U.check(main.controller.pick_train == t and banner.visible, "Esc doesn't cancel picking either")
-	await click_cell(sa.cell)
-	U.check("stop B" in banner.title_text() and "2 of 2" in banner._sub.text, "then the banner asks for stop B: " + banner.title_text())
-	await click_cell(sb.cell)
-	U.check(t.stops.size() == 2 and t.stops[0]["station"] == sa and t.stops[1]["station"] == sb, "clicking two stations set stops A and B")
-	U.check(main.controller.pick_train == null and not banner.visible, "picking ends after B and the banner goes")
-	await frames(4)
-	var dlg: RouteCargoDialog = main.hud.cargo_setup
-	U.check(dlg != null and dlg.row_count() == 2, "the setup screen opens with a row for every stop (A and B)")
-	U.check(not main.hud.info_visible(), "the train panel is still hidden during the cargo setup")
-	if dlg == null:
-		U.finish(self)
-		return
-	await frames(3)
-	var dr: Rect2 = dlg.get_global_rect()
-	U.check(vp_rect.encloses(dr) and not dr.intersects(main.hud._toolbar.get_global_rect()) and dr.position.y >= main.hud.below_year() - 1.0,
-		"the setup screen is on screen, below the year panel and above the toolbar (%s)" % dr)
-	U.check(absf(dr.get_center().x - vp_rect.size.x * 0.5) < 4.0, "the setup screen is centred (%s)" % dr)
-	U.check(dlg.row(0).get_global_rect().position.y < dlg.row(1).get_global_rect().position.y, "one row per stop, in route order, stacked")
-	U.check(["SetupNothing", "SetupBack", "SetupSkip"].all(func(nm): return find_control(dlg, func(n): return n.name == nm) == null),
-		"no Nothing here / Back / Close step buttons any more")
-	var done_b: Button = find_control(dlg, func(n): return n.name == "SetupDone")
-	var add_stop_b: Button = find_control(dlg, func(n): return n.name == "SetupAddStop")
-	U.check(done_b != null and add_stop_b != null and done_b.size.y >= UiKit.BIG_BUTTON_H and add_stop_b.size.y >= UiKit.BIG_BUTTON_H
-		and add_stop_b.text.contains("Add stop"), "big Add stop and Done buttons at the bottom")
-	var pick_t: CargoIconToggle = dlg.toggle(Train.PICKUP, 0, r)
-	var drop_bt: CargoIconToggle = dlg.toggle(Train.DROPOFF, 1, r)
-	U.check(pick_t != null and drop_bt != null and pick_t.get_meta("on_color") == UiKit.PICKUP_COLOR and drop_bt.get_meta("on_color") == UiKit.DROPOFF_COLOR,
-		"A offers %s to pick up (green) and B to drop off (orange)" % GameData.res_name(r))
-	var pflow: Control = find_control(dlg, func(n): return n.name == "pickup_flow_0")
-	var dflow: Control = find_control(dlg, func(n): return n.name == "dropoff_flow_0")
-	U.check(pflow is HFlowContainer and dflow is HFlowContainer and pflow.get_global_rect().position.x < dflow.get_global_rect().position.x
-		and dlg.row(0).get_global_rect().position.x < pflow.get_global_rect().position.x,
-		"left to right: the station, the pick-up icons, the drop-off icons (wrapping flows)")
-	if RouteCargoDialog.SHOW_ALL_GOODS:
-		var n_res := GameData.res_count()
-		var counts_ok := true
-		for fi in 2:
-			for fk in [Train.PICKUP, Train.DROPOFF]:
-				var fl: Control = find_control(dlg, func(n): return n.name == "%s_flow_%d" % [fk, fi])
-				counts_ok = counts_ok and fl != null and fl.get_children().filter(func(c): return c is CargoIconToggle).size() == n_res
-		U.check(counts_ok, "every STOP row shows all %d resources in both flows (for now)" % n_res)
-	sa.town.stock[r] = 0.0
-	sb.town.demand[r] = 10.0
-	dlg.refresh()
-	await frames(2)
-	U.check(pick_t != null and pick_t.badge_text() == "0", "a pick-up icon shows its count even when it's 0: '%s'" % (pick_t.badge_text() if pick_t else ""))
-	var all_numbers := true
-	var all_on_screen := true
-	for key in dlg._toggles:
-		var tg: CargoIconToggle = dlg._toggles[key]
-		if tg.kind == Train.PICKUP:
-			all_numbers = all_numbers and tg.badge_text().is_valid_int()
-		var tr: Rect2 = tg.get_global_rect()
-		all_on_screen = all_on_screen and tr.position.x >= dr.position.x and tr.end.x <= dr.end.x  # rows may scroll vertically
-	U.check(all_numbers, "every pick-up icon shows a number")
-	U.check(all_on_screen, "every icon sits inside the setup screen's width (the flows wrap)")
-	U.check(drop_bt != null and drop_bt.badge_text() == "(wanted)", "a drop-off icon B's town wants says 'wanted'")
-	await shot("cargo_setup_all")
-	# Smaller window: still on screen and centred.
-	var swin := root.get_window()
-	var s_old := swin.size
-	swin.size = Vector2i(1280, 720)
-	await frames(3)
-	main.hud.relayout_cargo_setup()
-	await frames(4)
-	var svr := root.get_viewport().get_visible_rect()
-	U.check(svr.encloses(main.hud.cargo_setup.get_global_rect()), "the setup screen fits at %s (%s)" % [svr.size, main.hud.cargo_setup.get_global_rect()])
-	await shot("cargo_setup_1280")
-	swin.size = s_old
-	await frames(3)
-	main.hud.relayout_cargo_setup()
-	await frames(4)
-
-	# --- clicking icons toggles them and stays on the screen
-	U.check(await click_button("pickup_0_%d" % r), "clicked %s to pick up at A" % GameData.res_name(r))
-	await frames(3)
-	U.check(t.stop_resources(0, Train.PICKUP) == [r] and main.hud.cargo_setup == dlg and pick_t.button_pressed,
-		"A picks up %s and the setup screen stays open" % GameData.res_name(r))
-	U.check(await click_button("dropoff_1_%d" % r), "clicked %s to drop off at B" % GameData.res_name(r))
-	await frames(3)
-	U.check(t.stop_resources(1, Train.DROPOFF) == [r] and main.hud.cargo_setup == dlg, "B drops off %s; still open" % GameData.res_name(r))
-
-	# --- Add stop on the setup screen: picking hides it, Cancel brings it back unchanged
-	U.check(await click_button("SetupAddStop"), "clicked Add stop on the setup screen")
-	await frames(4)
-	U.check(main.hud.cargo_setup == null and main.controller.pick_train == t and main.hud.pick_banner.visible and not main.hud.info_visible(),
-		"Add stop hides the screen and asks for a station")
-	U.check(await click_button("CancelPickBanner"), "clicked the banner's Cancel")
-	await frames(4)
-	dlg = main.hud.cargo_setup
-	U.check(dlg != null and dlg.row_count() == 2 and t.stops.size() == 2 and t.stop_resources(0, Train.PICKUP) == [r],
-		"Cancel brings the setup screen back unchanged")
-	U.check(await click_button("SetupDone"), "clicked Done")
-	await frames(4)
-	U.check(main.hud.cargo_setup == null, "Done closes the setup screen")
-	U.check("Route ready" in main.hud.toast_text(), "and says the route is ready: " + main.hud.toast_text())
-	U.check(main.setup_train == null, "setup is over")
-
-	# --- let it deliver: bubble + sound + station bob + cargo badge
-	route["from"].stock[r] = 60.0
-	route["to"].demand[r] = 25.0
-	var income0: int = main.economy.totals["income"]
-	var bobbed := [false]
-	var badge_seen := [false]
-	var got_badge: bool = await U.run_until(self, func():
-		bobbed[0] = bobbed[0] or sa.is_bobbing() or sb.is_bobbing()
-		return r in t.badge_resources() and t.state == Train.State.MOVING and t.progress > 0.5, 60 * 60)
-	if got_badge:
-		badge_seen[0] = true
-		Engine.time_scale = 0.0
-		main.camera.position = t.position
-		main.camera.set_zoom_level(1.5)
-		main.camera.force_update_scroll()
-		await shot("train_cargo_badge")
-		Engine.time_scale = 1.0
-	U.check(badge_seen[0], "the train shows a %s icon while carrying it" % GameData.res_name(r))
-	U.check(not got_badge or t.badge_entries()[0][1] > 0, "the badge shows how many are aboard: %s" % str(t.badge_entries()))
-	var ok: bool = await U.run_until(self, func():
-		bobbed[0] = bobbed[0] or sa.is_bobbing() or sb.is_bobbing()
-		return main.economy.totals["income"] > income0, 60 * 90)
-	U.check(ok, "train delivered and earned %s" % GameData.format_money(main.economy.totals["income"] - income0))
-	U.check(main.fx.get_child_count() > 0, "money bubble")
-	U.check(bobbed[0], "a station bobbed during loading/unloading")
-	# Heading up-right: the train must be upright (never vertically flipped).
-	var up_right: bool = await U.run_until(self, func():
-		if t.state != Train.State.MOVING or t.next_cell.x < 0 or t.progress < 0.3:
-			return false
-		var d := Hex.center(t.next_cell) - Hex.center(t.cell)
-		return d.x > 1.0 and d.y < -1.0, 60 * 60)
-	if up_right:
-		Engine.time_scale = 0.0
-		main.camera.position = t.position
-		main.camera.set_zoom_level(1.6)
-		main.camera.force_update_scroll()
-		await shot("train_heading_up_right")
-		Engine.time_scale = 1.0
-		var fi := TrainViews.frame_index(t._heading)
-		U.check(t._sprite.texture == TrainViews.frame(t._sprite.get_meta("art"), t._heading) and fi >= 18 and fi < 24
-			and not t._sprite.flip_h and not t._sprite.flip_v and t._cars.all(func(c): return not c.flip_v),
-			"heading up-right the train shows its front-first 3D frame (%d), upright" % fi)
-	else:
-		print("  (route has no up-right segment on this map)")
-	await look_at_cells([sb.cell], 1.0)
-	await shot("delivery")
-
-	await _train_list_checks()
 
 	# --- town labels show numbers next to each resource
 	var label: TownLabel = main.town_labels[0]
@@ -593,18 +413,17 @@ func _initialize() -> void:
 	U.check(main.economy.year_time == yt_wait, "the year clock stands still before the first train")
 	var wline: Array = U.straight_land(main, 3)
 	U.build_path(main, wline)
-	await click_button(Hud.tool_button_name(BuildController.Tool.TRAIN))
-	await click_cell(wline[1])
-	U.check(main.economy.clock_started, "placing a train with the real Train tool starts the year clock")
-	main.controller.cancel_pick()
+	main.place_station(wline[0])
+	main.place_station(wline[2])
+	var wl: TrainLine = main.create_line([wline[0], wline[2]])
+	U.check(wl != null and not main.economy.clock_started, "a line without a train doesn't start the year clock")
+	U.check(main.buy_line_train(wl) != null and main.economy.clock_started, "buying the first train starts the year clock")
 	await process_frame
 	await process_frame
 	U.check(main.hud._tax_label.text.begins_with("Tax due in ")
 		and main.hud._tax_label.get_theme_font_size("font_size") == UiKit.size(Hud.TAX_FONT),
 		"top bar shows the big countdown once the clock runs: " + main.hud._tax_label.text)
-	for wt in main.trains.duplicate():
-		if wt.cell == wline[1]:
-			main.sell_train(wt)
+	main.delete_line(wl)
 	for wc in wline:
 		main.bulldoze(wc)
 
@@ -625,37 +444,12 @@ func _initialize() -> void:
 	U.check(main.hud.finance_panel.visible, "F opens the graph")
 	await key(KEY_F)
 
-	# --- one-way sign: place and flip by clicking
+	# --- bulldozing track bobs the screen the other way (lifts up)
 	var junction: Vector2i = path[2]
 	await look_at_cells([junction], 1.2)
-	await use_tool(BT.SIGN)
-	await mouse_move(to_screen(Hex.center(junction)))
-	await frames(2)
-	var predicted_dir: int = main.network.next_sign_dir(junction)
-	U.check(ghost.kind == BuildGhost.Kind.SIGN and ghost.sign_dir == predicted_dir, "sign hologram points where the click will set it")
-	await check_info_clear("with the Sign tool's two-line hint")
-	await shot("sign_ghost")
-	await click_cell(junction)
-	U.check(main.network.signs.has(junction), "clicking a track tile placed a sign")
-	var d1: int = main.network.signs[junction]
-	U.check(d1 == predicted_dir, "the sign matches its hologram")
-	await shot("sign_placed")
-	# Close-up of the signal: green lamp with the arrow over a dim red lamp.
-	var sign_zoom: float = main.camera.zoom.x
-	var sign_pos: Vector2 = main.camera.position
-	main.camera.position = Hex.center(junction)
-	main.camera.set_zoom_level(CameraRig.MAX_ZOOM)
-	await frames(3)
-	await shot("sign_signal_closeup")
-	main.camera.position = sign_pos
-	main.camera.set_zoom_level(sign_zoom)
-	await frames(2)
-	await click_cell(junction)
-	U.check(main.network.signs[junction] != d1, "clicking the sign flips its direction")
-	await shot("sign_flipped")
 	await use_tool(BT.BULLDOZE)
 	await click_cell(junction)
-	U.check(not main.network.signs.has(junction), "bulldoze removed the sign")
+	U.check(not main.network.has(junction), "bulldoze removed the track tile")
 	U.check(main.screen_bob.pulse_directions().has(ScreenBob.REMOVE), "bulldozing bobs the other way (lifts up)")
 	await frames(3)
 	await shot("screen_bob_remove")
@@ -884,7 +678,7 @@ func _initialize() -> void:
 	await shot("finances_big_text")
 	main.toggle_finances()
 
-	# --- trains from the 3D models: baked at start-up, every frame drawn (none blank)
+	# --- train models: baked at start-up, every frame drawn (none blank)
 	U.check(TrainViews.baked, "TrainViews baked the 3D train frames")
 	var blank := []
 	for sp in TrainViews.all_sprites():
@@ -903,14 +697,11 @@ func _initialize() -> void:
 			if opaque < 20:
 				blank.append("%s#%d" % [sp.get_file(), k])
 	U.check(blank.is_empty(), "every model has %d non-blank frames: %s" % [TrainViews.FRAMES, str(blank)])
-	U.check(await distinct_colors(Rect2i(tool_button(BT.TRAIN).get_global_rect())) > 8, "Train tool icon draws the 3D locomotive")
 
-	# --- straight vertical track, its hologram, a train on it, and NE / NW facing
+	# --- straight vertical track and its hologram
 	var vrun: Array = U.find_run(main, [5, 4], 7)
 	if vrun.size() == 7:
 		U.build_path(main, vrun.slice(0, 6))
-		var vs0: Station = main.place_station(vrun[0])
-		var vs1: Station = main.place_station(vrun[5])
 		await look_at_cells(vrun, 1.0)
 		await use_tool(BT.TRACK)
 		await mouse_move(to_screen(Hex.center(vrun[6])))
@@ -918,41 +709,6 @@ func _initialize() -> void:
 		U.check(ghost.visible and ghost.kind == BuildGhost.Kind.TRACK, "track hologram continues the vertical run")
 		await shot("vertical_track_ghost")
 		await no_tool()
-		var vt: Train = main.place_train(vrun[2])
-		main.controller.cancel_pick()
-		main.add_stop(vt, vs1)
-		main.add_stop(vt, vs0)
-		await U.run_until(self, func(): return vt.state == Train.State.MOVING and vt.speed > 20.0, 600)
-		await frames(10)
-		U.check(vt._sprite.texture == TrainViews.frame(vt._sprite.get_meta("art"), vt._heading) and TrainViews.frame_index(vt._heading) in [6, 18],
-			"train on the vertical run uses the straight up/down frame (%d)" % TrainViews.frame_index(vt._heading))
-		main.camera.position = vt.position
-		main.camera.set_zoom_level(1.4)
-		main.camera.force_update_scroll()
-		await shot("vertical_train_sag")
-		main.sell_train(vt)
-	for dirs in [[1], [2]]:
-		var drun: Array = U.find_run(main, dirs, 6)
-		if drun.size() != 6:
-			continue
-		U.build_path(main, drun)
-		var d0: Station = main.place_station(drun[0])
-		var d1s: Station = main.place_station(drun[-1])
-		var dt: Train = main.place_train(drun[1])
-		main.controller.cancel_pick()
-		main.add_stop(dt, d1s)
-		main.add_stop(dt, d0)
-		await U.run_until(self, func(): return dt.state == Train.State.MOVING and drun.find(dt.cell) >= 3, 1200)
-		var art: String = dt._sprite.get_meta("art", "")
-		U.check(dt._sprite.texture == TrainViews.frame(art, dt._heading) and not dt._sprite.flip_h,
-			"train heading %s shows its 3D frame %d, front first" % ["NE" if dirs[0] == 1 else "NW", TrainViews.frame_index(dt._heading)])
-		U.check(dt._cars.all(func(c): return not c.visible or c.texture == TrainViews.frame(c.get_meta("art"), c.get_meta("dir"))),
-			"carriages show 3D frames too")
-		main.camera.position = dt.position
-		main.camera.set_zoom_level(1.4)
-		main.camera.force_update_scroll()
-		await shot("train_heading_%s" % ("NE" if dirs[0] == 1 else "NW"))
-		main.sell_train(dt)
 
 	# --- year end dialog and bankruptcy (room for 2 new towns: the test map starts full)
 	var cap0: int = Config.data["map"]["town_count"]
@@ -1051,7 +807,7 @@ func _bottom_bar_checks() -> void:
 	for b in buttons:
 		one_row = one_row and absf(b.get_global_rect().get_center().y - cy) < 4.0
 		tips_ok = tips_ok and b.tooltip_text.strip_edges() != ""
-	U.check(buttons.size() == 1 + 5 + 1 + 1 + Config.value("speed.steps").size(), "strip holds Finances, 5 tools, ?, pause and the speeds (%d buttons)" % buttons.size())
+	U.check(buttons.size() == 1 + Hud.toolbar_tools().size() + 1 + 1 + Config.value("speed.steps").size(), "strip holds Finances, the tools, ?, pause and the speeds (%d buttons)" % buttons.size())
 	# Money and Finances sit at the left end of the strip, before the first tool.
 	var money_r: Rect2 = main.hud._money_label.get_global_rect()
 	var fin_btn := find_control(main.hud, func(n): return n is Button and n.name == "FinancesButton") as Button
@@ -1094,80 +850,3 @@ func _bottom_bar_checks() -> void:
 	await shot("bottom_bar_1280")
 	win.size = old_size
 	await frames(4)
-
-
-## The bottom-left train list: placed above the strip, one row per train, a real click on a
-## row glides the camera to the train and opens its panel, the wheel over it doesn't zoom,
-## it collapses, and it fits at 1280x720.
-func _train_list_checks() -> void:
-	main.deselect()
-	main.hud.refresh_info()
-	await frames(3)
-	var tl: TrainList = main.hud.train_list
-	var vr := root.get_viewport().get_visible_rect()
-	var r := tl.get_global_rect()
-	U.check(tl.visible and tl.row_count() == main.trains.size() and tl.row_count() > 0,
-		"train list shows one row per train (%d)" % tl.row_count())
-	U.check(absf(r.position.x) <= 1.0 and absf(r.end.y - vr.end.y) <= 1.0 and vr.encloses(r),
-		"train list sits flush in the screen's bottom-left corner (%s, screen bottom %.0f)" % [r, vr.end.y])
-	U.check(tl.get_parent() == main.hud._toolbar.get_parent() and tl.get_index() > main.hud._toolbar.get_index(),
-		"train list draws above the bottom strip (later in tree order)")
-	U.check(r.position.y >= main.hud.below_year(), "train list stays below the year panel (top %.0f)" % r.position.y)
-	var small := 0
-	for lbl in tl.find_children("*", "Label", true, false):
-		if lbl.is_visible_in_tree() and lbl.get_theme_font_size("font_size") < 19:
-			small += 1
-	U.check(small == 0, "train list text is at least 19 px (%d smaller)" % small)
-	await shot("train_list")
-	# A real click on a row: the camera glides to the train and its panel opens.
-	var t: Train = main.trains[0]
-	main.camera.position = Vector2.ZERO
-	await frames(2)
-	U.check(await click_button(TrainList.row_name(t)), "clicked the train's row")
-	await frames(int(Config.num("camera.focus_seconds") * 60.0) + 10)
-	var on_screen := to_screen(t.position)
-	U.check(vr.grow(-150).has_point(on_screen), "the clicked train is in view after the glide (%s)" % on_screen)
-	U.check(main.selected_train == t, "clicking the row selects the train")
-	await shot("train_list_focus")
-	# The wheel over the list doesn't zoom the map.
-	var z0: float = main.camera.zoom.x
-	var wp := tl.get_global_rect().get_center()
-	await mouse_move(wp)
-	for b in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		var ev := InputEventMouseButton.new()
-		ev.position = wp
-		ev.global_position = wp
-		ev.button_index = b
-		ev.pressed = true
-		Input.parse_input_event(ev)
-		await frames(2)
-	U.check(is_equal_approx(main.camera.zoom.x, z0), "the mouse wheel over the train list doesn't zoom the map")
-	main.deselect()
-	# Collapse and expand.
-	var h0: float = tl.get_global_rect().size.y
-	U.check(await click_button("TrainListToggle"), "clicked the collapse toggle")
-	await frames(3)
-	var rc := tl.get_global_rect()
-	U.check(tl.collapsed and rc.size.y < h0 and absf(rc.end.y - r.end.y) < 2.0, "collapsing shrinks the list to its header, still on the screen's bottom edge")
-	U.check(await click_button("TrainListToggle"), "clicked the toggle again")
-	await frames(3)
-	U.check(not tl.collapsed and tl.row_for(t).is_visible_in_tree(), "expanding shows the rows again")
-	# Smaller window: still bottom-left, above the strip, on screen.
-	var win := root.get_window()
-	var old_size := win.size
-	win.size = Vector2i(1280, 720)
-	await frames(4)
-	main.hud.relayout_train_list()
-	await frames(3)
-	var vr2 := root.get_viewport().get_visible_rect()
-	var r2 := tl.get_global_rect()
-	U.check(vr2.encloses(r2) and absf(r2.position.x) <= 1.0 and absf(r2.end.y - vr2.end.y) <= 1.0,
-		"train list fits at 1280x720, flush in the screen's bottom-left corner (%s)" % r2)
-	U.check(r2.position.y >= main.hud.below_year(), "at 1280x720 the train list stays below the year panel")
-	await shot("train_list_1280")
-	win.size = old_size
-	await frames(4)
-	main.hud.relayout_train_list()
-	await frames(2)
-
-

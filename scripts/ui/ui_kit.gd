@@ -121,6 +121,22 @@ static func big_button(text: String, col: Color, on_press: Callable, height := B
 	return b
 
 
+## A small button in a train line's colour showing its title ("Line 2"), for lists of lines.
+## lit = drawn brighter with a light border (the selected line).
+static func line_button(line: TrainLine, on_press: Callable, lit := false) -> Button:
+	var b := Button.new()
+	b.text = line.title()
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", size(14))
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
+	b.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	b.add_theme_constant_override("outline_size", 4)
+	set_button_color(b, line.color.darkened(0.25), lit)
+	b.pressed.connect(on_press)
+	return b
+
+
 ## Colour a big button; lit = drawn brighter with a light border (e.g. its list is open).
 static func set_button_color(b: Button, col: Color, lit: bool) -> void:
 	var states := {"normal": col if not lit else col.lightened(0.18), "hover": col.lightened(0.12 if not lit else 0.25),

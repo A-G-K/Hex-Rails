@@ -75,17 +75,18 @@ scripts/
   main.gd            composition root, game loop, ALL player actions
   core/              config, settings (user://settings.cfg), game_data, hex, sfx   (pure static helpers)
   world/             world map, generation, towns, town labels
-  rail/              track network, tiles (each bobs under a train), signs, stations, trains, cargo, logistics
+  rail/              track network, tiles (each bobs under a train), train lines + overlay, stations, trains, cargo, logistics
   economy/           economy
   ui/                HUD, UiKit and every panel/dialog (files listed in IMPLEMENTATION.md's Scripts table)
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
   fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
-tests/               SceneTree tests, test_util.gd, bot.gd, snapshot.sh, TEST_BRIEF.md
+tests/               SceneTree tests, test_util.gd, snapshot.sh, TEST_BRIEF.md (no train/line tests since v0.2.5)
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
 builds/              exported games (git-ignored, .gdignore'd); see BUILDING.md
                      builds/templates/4.7.2.stable/ holds the Windows export templates
-tools/               dev scripts (build.sh: versioned Windows build into the main checkout's builds/, run before commits)
+tools/               dev scripts (build.sh: versioned Windows build into the main checkout's builds/, run before commits;
+                     in a worktree it links the main checkout's builds/templates in for the export)
 export_presets.cfg   export presets ("Windows Desktop")
 paseo.json           Paseo scripts: play, editor, import-check (buttons in the Paseo UI)
 ```
@@ -97,9 +98,9 @@ It's a git repo, so commit only when the user agrees (step 4). `.godot/` is the 
 The build order, node tree, per-frame loop and signals are in IMPLEMENTATION.md. These are the parts that are
 easy to break:
 
-- **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `place_train`,
-  `place_sign`, `bulldoze`, `add_stop`, `remove_stop`, `cycle_stop_mode`, `toggle_stop_resource`,
-  `sell_train`, `focus_train`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns`,
+- **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `bulldoze`, `create_line`,
+  `delete_line`, `redraw_line`, `reorder_waypoint`, `set_line_color`, `focus_line`, `focus_cell`, `buy_line_train`, `sell_line_train`,
+  `toggle_stop_resource(line, i, kind, r)`, `open_line_setup`, `select_line`, `select_line_at`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns`,
   `cycle_speed`, `restart`, `open_train_setup`, `confirm_sell_train`, `continue_endless`, `set_difficulty`,
   `close_resource_changes`, `toggle_settings`, `set_ui_size`, `set_volume`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
   input code.
@@ -111,10 +112,13 @@ easy to break:
 - **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes run then: `Sfx`, `ScreenBob` and every
   `ModalDialog` (`YearDialog`, `NewTownsDialog`, `WinDialog`, confirms). Every open `ModalDialog` also sets game speed
   to 0 (`Main.push_modal_pause`/`pop_modal_pause`, counted).
+- **Train lines (v0.2.5):** trains belong to a `TrainLine` and loop its waypoints; there are no signs, no Train
+  tool and no stop picking. Trains are bought only from the Line panel (`buy_line_train`). `Main.stations` has one
+  entry per station TILE (stations span up to `station.max_tiles`); use `Main.station_list()` for unique stations.
 - **Train path:** trains go from anchor to shared edge midpoint to the next anchor (`network.anchor(c)`,
   `TrackNetwork.edge_mid`), not centre to centre, because chord tiles are drawn straight between edge midpoints.
-  Stations, signs and the hover outline stay at `Hex.center`. Trains re-plan with `network.find_path` at every
-  tile.
+  Stations and the hover outline stay at `Hex.center`. Trains plan each leg once with `network.find_path` (fastest, same both ways) and re-plan
+  only when the track, line or stop changes.
 - **Train pictures:** set a train sprite's art with `Train.set_art` and turn it with `Train.face`; never set
   `texture` or `flip_h` directly. `TrainViews` bakes the `.glb` files in `assets/trains/models/` into 24 frames at
   start-up. Headless tests see the 2D fallback, so 3D frames are only checked in `test_input`. A new train or
@@ -124,8 +128,8 @@ easy to break:
     and the opposite direction is `(d+3)%6`.
   - A resource is its **index** in the config `resources` array.
   - A cargo lot is `{res, n, origin}`, always handled through `Cargo.*`. `origin` drives the distance bonus.
-  - A stop is `{station, mode STOP|PASS, pickup:{res:true}, dropoff:{res:true}}`. Read it via
-    `train.stop_resources(i, Train.PICKUP|DROPOFF)`; PASS stops' lists are active too.
+  - A line stop is `{station (null = plain waypoint), pickup:{res:true}, dropoff:{res:true}}`, parallel to
+    `line.waypoints`. Read it via `line.stop_resources(i, TrainLine.PICKUP|DROPOFF)`.
   - Track mutations go through `TrackNetwork._touch()`, which invalidates the path cache.
   - Money moves only through `Economy.spend/refund/earn/pay_year_end`. `test_all` checks this every frame.
 
@@ -152,9 +156,10 @@ easy to break:
      renders as a white box. Keep it in a member or const.
    - Shaders are `.gdshader` files next to the script that preloads them, with their look exposed as uniforms.
 4. **Don't rename these control names without updating `test_input.gd` and `test_edge.gd`:** `FinancesButton`,
-   `CloseFinances`, `TrainList`, `TrainListToggle`, `TrainRow<n>`, `TrainSetup<n>`, `TrainSell<n>`,
-   `CancelPickBanner`, `SetupAddStop`, `SetupDone`, `SetupRow<i>`, `StopUp<i>`, `StopDown<i>`, `StopRemove<i>`,
-   `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
+   `CloseFinances`, `LineList`, `LineListToggle`, `LineRow<n>`, `LineBuyTrain`, `LineSellTrain`, `LineRedraw`,
+   `LineDelete`, `LineFocus`, `LineColor`, `LineStop<i>`, `LineStopUp<i>`, `LineStopDown<i>`, `LineTrainsToggle`,
+   `LineConfigureCargo`, `LineStopRemove<i>`, `LineAddStop`, `LineStatsTable`, `LineExpenses`, `LineTrain<n>`, `LineWarning`, `LineWarnBuy`, `LineAddStopFirst`, `LineInsertStop<i>`, `StationLine<n>`, `ModeHintCancel`, `ModeHintDone`, `SetupDone`, `SetupRow<i>`,
+   `MoreGoods_<kind>_<stop>`, `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
    `WinContinue`, `ResourceChangesOK`, `Difficulty_<preset>` (`easy`, `normal`, `challenging`), `SettingsButton`,
    `SettingsUiScale`, `SettingsVolume`, `CloseSettings`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
@@ -183,7 +188,7 @@ Run these only when the user asks for tests, inside a snapshot: replace `--path 
 ```bash
 godot --headless --path . --quit                                   # import / parse check
 godot --headless --fixed-fps 60 --path . -s tests/test_game.gd     # config, hex, generation, tax/upkeep, growth
-godot --headless --fixed-fps 60 --path . -s tests/test_rail.gd     # track, signs, routes, cargo, interchange, passing
+godot --headless --fixed-fps 60 --path . -s tests/test_rail.gd     # track, linking, chords (train checks removed in v0.2.5)
 godot --headless --fixed-fps 60 --path . -s tests/test_edge.gd     # invalid actions, route edits, bulldoze, year end
 godot --headless --fixed-fps 60 --path . -s tests/test_all.gd      # bot plays 3 years, per-frame invariants (~10 s)
 
@@ -191,7 +196,6 @@ godot --headless --fixed-fps 60 --path . -s tests/test_all.gd      # bot plays 3
 SHOT=<run>/results/shots xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . \
   --display-driver x11 --rendering-driver opengl3 -s tests/test_input.gd    # same for tests/test_all.gd
 
-BOT=greedy YEARS=8 godot --headless --fixed-fps 60 --path . -s tests/playtest.gd  # balance; BOT=greedy|steady|one|idle
 ```
 
 `ERROR: N resources still in use at exit` is shutdown noise, not a failure. Xvfb and Pillow aren't installed by
@@ -207,7 +211,7 @@ Which suites to pick when the user asks:
 | `economy/` | `test_game`, `test_edge` | `test_all` |
 | `ui/`, `input/`, `fx/` | `test_input` under Xvfb + screenshots | `test_edge` |
 | `main.gd` | everything | |
-| balance numbers | `playtest.gd` (several `BOT` styles) | `test_all` |
+| balance numbers | `test_all` (`playtest.gd`/`bot.gd` were removed in v0.2.5; no balance bot yet) | |
 
 **Writing tests** (only when the user asks for them):
 - Use `extends SceneTree` and `const U := preload("res://tests/test_util.gd")`, then `main = U.start_game(self)`
@@ -261,7 +265,7 @@ Which suites to pick when the user asks:
 | World/economy | `scripts/world/`, `scripts/economy/`, `core/game_data.gd` | `test_game` |
 | Rail | `scripts/rail/` | `test_rail`, `test_edge` |
 | UI/input | `scripts/ui/`, `scripts/input/`, `scripts/fx/` | `test_input` + screenshots |
-| QA/balance (Paseo, label `playtest`) | runs tests and `playtest.gd` in a snapshot via `tests/snapshot.sh`; doesn't edit the working copy | all |
+| QA/balance (Paseo, label `playtest`) | runs tests in a snapshot via `tests/snapshot.sh`; doesn't edit the working copy | all |
 | Test agent (Paseo, label `test`) | one snapshot run folder in `test-subagent/`; may fix bugs there only | the suites it's given |
 
 - **Shared files:** `main.gd`, `config.json`, `test_util.gd`, `test_input.gd`, `IMPLEMENTATION.md` and `WORK.md`

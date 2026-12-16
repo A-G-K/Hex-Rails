@@ -3,7 +3,7 @@ extends Button
 ## One good as a square toggle in RouteCargoDialog's pick-up / drop-off flows: the resource
 ## icon with a badge under it (the units waiting at the station for a pick-up toggle, 0
 ## included; "(wanted)" for a drop-off toggle when the stop's town wants the good), then a
-## small grey note line: "(imported)" / "(exported)" when another train drops the good off /
+## small grey note line: "imported" / "exported" when another train drops the good off /
 ## picks it up at the station (Station.goods_roles). A good with no role at the stop is dimmed
 ## (set_relevant) until it is ticked. Lit in
 ## the kind's colour when on (UiKit.PICKUP_COLOR green / UiKit.DROPOFF_COLOR orange, kept
@@ -69,7 +69,7 @@ func badge_text() -> String:
 	return _badge.text
 
 
-## The grey line under the badge ("(imported)", "(exported)", both, or "").
+## The grey line under the badge ("imported", "exported", both, or "").
 func set_note(text: String) -> void:
 	_note.text = text
 

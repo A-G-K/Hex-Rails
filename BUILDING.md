@@ -21,7 +21,7 @@ godot --headless --path . --export-release "Windows Desktop" builds/windows/HexR
 ## Versioned builds
 
 `tools/build.sh [version]` makes `builds/<ver>/HexRails-<ver>.exe`; run it before commits (see CLAUDE.md step 4).
-From a worktree it uses the main checkout's templates and moves the build into the main checkout's `builds/<ver>/`.
+From a worktree it links the main checkout's `builds/templates` in for the export (removed afterwards) and moves the build into the main checkout's `builds/<ver>/`.
 
 - Version: the argument; else `vX.Y.Z` from the branch name (`feature/v0.2.3` → `v0.2.3`); else
   `git describe --tags --abbrev=0`. `-dirty` is appended if tracked files have uncommitted changes.

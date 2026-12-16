@@ -105,9 +105,9 @@ static func upkeep_multiplier(year: int) -> float:
 
 
 ## Upkeep for a network of the given size in the given year.
-static func upkeep_for(year: int, trains: int, stations: int, track_tiles: int, signs: int) -> int:
+static func upkeep_for(year: int, trains: int, stations: int, track_tiles: int) -> int:
 	var base := trains * Config.num("upkeep.train") + stations * Config.num("upkeep.station") \
-		+ track_tiles * Config.num("upkeep.track_tile") + signs * Config.num("upkeep.sign")
+		+ track_tiles * Config.num("upkeep.track_tile")
 	return int(round(base * upkeep_multiplier(year)))
 
 

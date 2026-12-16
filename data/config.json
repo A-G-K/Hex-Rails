@@ -57,12 +57,16 @@
 
 	"goal": {
 		"_notes": "win_year: surviving (paying the tax of) this year wins the game.",
-		"win_year": 10
+		"win_year": 7
 	},
 
 	"start_money": 5000,
 	"year_seconds": 240,
-	"refund_rate": 0.5,
+	"_notes_refund": "refund_rate: the share of the build cost bulldozing or selling pays back (data/difficulty.json sets it per difficulty: 1.0 easy and normal, 0.4 challenging). refund_full_when_paused: while the game is paused bulldozing refunds the full cost (challenging turns this off).",
+	"refund_rate": 1.0,
+	"refund_full_when_paused": true,
+	"_notes_train_refund": "train_refund_rate: the share of costs.train that selling a train pays back, (default 1.0 = full refund; data/difficulty.json overrides it per preset: challenging 0.4). Unaffected by refund_full_when_paused.",
+	"train_refund_rate": 1.0,
 
 	"costs": {
 		"track": 20,
@@ -72,8 +76,12 @@
 		"river_bridge": 150,
 		"ocean_track": 600,
 		"station": 250,
-		"train": 400,
-		"sign": 30
+		"train": 400
+	},
+
+	"station": {
+		"_notes": "max_tiles: a station built next to an existing station extends it (one more tile, one train per tile) until it has this many connected tiles; after that, or if it would not stay connected, it is a new station.",
+		"max_tiles": 3
 	},
 
 	"tax": {
@@ -86,7 +94,6 @@
 		"train": 250,
 		"station": 50,
 		"track_tile": 2,
-		"sign": 5,
 		"growth_per_year": 1.05
 	},
 
@@ -96,7 +103,8 @@
 			"terrain_speed: fraction of max_speed by terrain name (lowercase GameData.Terrain names); the slower of the current and next tile applies.",
 			"carriages * capacity_per_carriage is the train's total capacity; a train carries at most max_cargo_types different resources (one per carriage).",
 			"load_bob_seconds: how long a train bobs (hop and squash, locomotive then each carriage) when goods are loaded or unloaded.",
-			"station_wait_timeout: seconds a train waits for an occupied station before it gives up and re-plans. turnaround_seconds: extra stop time when a train leaves a STOP station back the way it came.",
+			"load_seconds / unload_seconds: PER CARRIAGE: at each station stop a train unloads carriage by carriage (unload_seconds each), then loads carriage by carriage (load_seconds each); carriages with nothing to unload or load cost no time.",
+				"station_wait_timeout: seconds a train waits for an occupied station before it gives up and re-plans. turnaround_seconds: extra stop time when a train leaves a STOP station back the way it came.",
 			"OBSOLETE (kept until the code that reads it is updated): capacity."
 		],
 		"max_speed": 260,
@@ -106,7 +114,8 @@
 		"corner_lookahead_tiles": 4,
 		"terrain_speed": { "sand": 0.6, "marsh": 0.45, "river": 0.7, "water": 0.7 },
 		"capacity": 30,
-		"load_seconds": 0.5,
+		"load_seconds": 1,
+		"unload_seconds": 1,
 		"load_bob_seconds": 0.5,
 		"turnaround_seconds": 1.0,
 		"station_wait_timeout": 20,
@@ -178,6 +187,9 @@
 		"tax_warn_seconds": 30,
 		"tax_alarm_seconds": 10,
 		"train_list_max_height_frac": 0.4,
+		"line_arrow_every_tiles": 3,
+		"_notes_line_arrow_size": "line_arrow_size: multiplier on the direction arrowheads drawn along train lines (1.0 = the old v0.2.4 size).",
+		"line_arrow_size": 1.4,
 		"scale": 0.75,
 		"size_min": 0.7,
 		"size_max": 1.5,

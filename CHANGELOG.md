@@ -3,6 +3,41 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.5 (2026-12-16)
+
+- **Train lines:** trains are no longer placed. Use the new Line tool (key 3) to click waypoints along track (usually
+  stations), then buy and sell trains for that line in its panel. Edit a line by dragging it (add a stop), dragging a
+  stop (move) or right-clicking a stop (delete). A short hint with a Cancel button shows at the top while you do.
+- **Line panel:** stops, trains, buy/sell, this year's units moved and profit, cargo setup per station, Edit line.
+  Clicking track opens its line; click again to cycle through other lines on the same track.
+- **Signs removed.** Lines are drawn on the map in their own colour, bright when selected.
+- **Bigger stations:** build next to a station to extend it (up to 3 tiles); trains use the nearest free platform and
+  take 1 s to unload and 1 s to load.
+- **Station and town info** list their lines; towns show this year's imports, exports and profit.
+- **Train setup** shows only the goods that matter at each stop; the rest are behind "+N more".
+- **Bulldoze** also clears forest and jungle. Refunds: full on Easy and Normal, 40% on Challenging; selling a train
+  refunds 40%.
+- **Win** after 7 years (was 10).
+- **Line follow-up:** "Redraw" replaces dragging lines; lines loop back to stop 1 on their own (finish with Enter or
+  Done). The Line panel has a focus button, a colour picker, numbered stops you can click to focus and reorder, a
+  collapsible trains list, last year's stats and one "Configure Cargo" button. Lines show direction arrows and stop
+  numbers on the map. The Lines list is tidied and clicking a line focuses it. Cargo setup shows goods relevant
+  anywhere on the line at every stop, notes "imported"/"exported", and keeps "makes"/"wanted" when the year's
+  amount is used up.
+- **More line polish:** arrows are bigger and show both ways where a line runs back and forth; lines reach every
+  tile of bigger stations; redrawing pauses the game and hides the old line; add (+ Add stop) and remove (✕) stops
+  in the panel; per-good units and profit for this and last year, plus expected train expenses; Buy is on the right;
+  selling a train refunds fully except on Challenging; cargo setup notes "imported" next to "wanted".
+- **Fixes:** trains no longer wait at a stop when there is nothing to drop off or pick up; lines draw the way back
+  to stop 1 with its arrows; arrows slightly smaller.
+- Two-way arrows are spaced apart; trains unload and load one carriage at a time; "imported"/"exported" now count
+  other lines at any station of the same town (fixes missing "imported"); Buy/Sell sit inside the Trains list.
+- Town info boxes are more compact and always drawn on top; money bubbles rise from above them.
+- Trains bought together take turns loading; new trains start exactly on stop 1; the Lines list is plain clickable
+  rows; stops and trains in the Line panel glow on hover; the number of years to win is set per difficulty.
+- Trains take the fastest route (fewer slow tiles and sharp corners) and the same track both ways; lines with no
+  trains show a red warning; add stops between existing stops with small "+" buttons; quieter Loaded/Dropped bubbles.
+
 ## v0.2.4 (2026-12-15)
 
 - **Difficulty:** a new game starts by picking Easy, Normal or Challenging (tax, tax growth, upkeep growth, prices and
