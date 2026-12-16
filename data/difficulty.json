@@ -3,7 +3,7 @@
 		"Difficulty presets, chosen in the dialog at the start of a game (Main.set_difficulty -> Config.set_difficulty).",
 		"Each preset's 'overrides' maps a dotted data/config.json key to the value used instead of the one in config.json.",
 		"Any config.json number may be overridden here; 'normal' repeats the config.json values, so it plays exactly as config.json says.",
-		"tax.base and tax.growth_per_year set the yearly tax; upkeep.growth_per_year how fast upkeep rises; trade.price_multiplier scales every good's price (goods earned); start_money is the cash at the start."
+		"tax.base and tax.growth_per_year set the yearly tax; upkeep.growth_per_year how fast upkeep rises; trade.price_multiplier scales every good's price (goods earned); start_money is the cash at the start; refund_rate is the share of a build cost bulldozing or selling pays back (refund_full_when_paused: full refund while paused); train_refund_rate is what selling a train pays back; goal.win_year is how many years must be survived to win."
 	],
 	"default": "normal",
 	"presets": {
@@ -15,7 +15,11 @@
 				"tax.growth_per_year": 1.6,
 				"upkeep.growth_per_year": 1.03,
 				"trade.price_multiplier": 1.25,
-				"start_money": 7000
+				"start_money": 7000,
+				"goal.win_year": 7,
+				"train_refund_rate": 1.0,
+				"refund_rate": 1.0,
+				"refund_full_when_paused": true
 			}
 		},
 		"normal": {
@@ -26,7 +30,11 @@
 				"tax.growth_per_year": 2.0,
 				"upkeep.growth_per_year": 1.05,
 				"trade.price_multiplier": 1.0,
-				"start_money": 5000
+				"start_money": 5000,
+				"goal.win_year": 7,
+				"train_refund_rate": 1.0,
+				"refund_rate": 1.0,
+				"refund_full_when_paused": true
 			}
 		},
 		"challenging": {
@@ -37,7 +45,11 @@
 				"tax.growth_per_year": 2.8,
 				"upkeep.growth_per_year": 1.08,
 				"trade.price_multiplier": 0.85,
-				"start_money": 4000
+				"start_money": 4000,
+				"goal.win_year": 7,
+				"train_refund_rate": 0.4,
+				"refund_rate": 0.4,
+				"refund_full_when_paused": false
 			}
 		}
 	}

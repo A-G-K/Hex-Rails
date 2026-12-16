@@ -1557,3 +1557,119 @@ A build made in a Paseo worktree stayed in that worktree's git-ignored `builds/`
 Asked: project instructions for implementing a `need-to-change-vX.Y.Z` file.
 - `CLAUDE.md`: new subsection after process step 4: read the file without editing it, plan and decide one fork vs how many Paseo agents (by layer, with shared-file owners), then the normal process from step 2.
 - Tests: none (docs only).
+
+## 2026-12-16: v0.2.5 (need-to-change-v0.2.5): train lines, multi-tile stations, refunds, win year 7
+
+Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, tests), then UI/input (tools, panels).
+- **Train lines replace placing trains:** new `rail/train_line.gd` (TrainLine), `rail/line_overlay.gd`, `ui/line_panel.gd`,
+  `ui/line_list.gd` (replaces train_list), `ui/mode_hint.gd` (centred hint + `ModeHintCancel`). Line tool (key 3) create/edit
+  modes; trains bought/sold only in the Line panel; clicking track cycles the lines there (newest first). Trains loop waypoints.
+- **Removed:** signs (`rail/track_sign.gd`, `costs.sign`, `upkeep.sign`), Train/Sign tools, stop picking, `ui/pick_banner.gd`,
+  `ui/cargo_list.gd`, `ui/train_list.gd`; tests `bot.gd`, `playtest.gd` and every train/route/sign check in the suites (user's call).
+- **Stations:** up to `station.max_tiles` 3 connected tiles, one train per tile, nearest free tile; "Extending" preview; split refused.
+- **Config:** `goal.win_year` 10 → 7; `refund_rate` 0.5 → 1.0 (difficulty: easy/normal 1.0, challenging 0.4); new
+  `refund_full_when_paused` (false on challenging), `train_refund_rate` 0.4 (all presets); `train.load_seconds` 0.5 → 1;
+  new `train.unload_seconds` 1, `station.max_tiles` 3.
+- **Bulldoze** clears bare forest/jungle for `WorldMap.clear_cost`. **Stats:** Town/TrainLine yearly imports, exports, units, profit.
+- **Setup screen:** per line; the reverted "+N more" hidden goods (orphan commit a27c5f06) re-applied (`MoreGoods_<kind>_<stop>`).
+- Checked: import check clean; agents' throwaway headless line-flow scripts passed. Suites not run; no screenshots yet.
+
+## 2026-12-16: v0.2.5 follow-up: redraw, line panel rework, arrows, cargo relevance
+
+16-point list from the user; two parallel Paseo agents (rail: main.gd/rail; UI: ui/input).
+- Edit mode removed → `LineRedraw` + `Main.redraw_line`; `_loop_cells`; ModeHint `ModeHintDone`; stop 1 click finishes.
+- Line panel rewritten (`LineFocus`, `LineColor`, Stops card with `LineStop<i>`/`LineStopUp<i>`/`LineStopDown<i>`, Trains card
+  collapsed `LineTrainsToggle`, `LineLastYear`, `LineConfigureCargo`; removed `LineEdit`, `LineSetup<i>`). LineList rewritten, focuses.
+- Main: `set_line_color`, `focus_line`, `focus_cell`; TrainLine `last_year_units/profit`. Overlay arrows + stop numbers;
+  new config `ui.line_arrow_every_tiles` 3. goods_roles/setup badges use yearly lists (production, demand_cap/demand_year).
+- Known: no screenshot (no xvfb); Trains card re-collapses on panel rebuild; long station names may widen the panel.
+- Checked: import check clean, 120-frame smoke clean. No tests run.
+
+## 2026-12-17: v0.2.5 follow-up 2: both-way arrows, station stubs, stop add/remove, per-good stats, refunds
+
+11-point list; two parallel Paseo agents (rail, UI).
+- Overlay: both-direction arrows, `ui.line_arrow_size` 1.6 (new), outlined; stubs to every tile of multi-tile stations; `hidden_line`.
+- `train_refund_rate` config 0.4 → 1.0; difficulty easy/normal 0.4 → 1.0, challenging 0.4.
+- TrainLine `year_by_res`/`last_year_by_res`; `Main.line_expenses`. Panel: `LineStatsTable`, `LineExpenses`, `LineStopRemove<i>`,
+  `LineAddStop` (BuildController add-stop mode), Sell left/Buy right; removed `LineStats`, `LineLastYear`. Redraw pauses (modal pause).
+- LineList rows padded (MarginContainer). Setup notes imported/exported count all lines at that station, shown with "(wanted)".
+- Checked: import check clean, 120-frame smoke clean. No screenshots (no xvfb), no tests run.
+
+## 2026-12-17: v0.2.5 fixes: no idle unload/load wait, loop-back leg drawn, smaller arrows
+
+- `rail/train.gd`: `_units_aboard()`; the unload wait (`train.unload_seconds`) is 0 when nothing was dropped off, the load
+  wait (`train.load_seconds`) 0 when nothing was picked up (Logistics still runs both).
+- `rail/line_overlay.gd`: every leg is drawn including last stop → stop 1 (2-stop lines lacked the return leg); a leg with no
+  arrow gets one at its middle (two if two-way), skipped when an earlier leg already arrowed that track both ways.
+- `config.json`: `ui.line_arrow_size` 1.6 → 1.4. Checked: import check and 120-frame smoke clean. No tests run.
+
+## 2026-12-17: v0.2.5 fixes: staggered two-way arrows, town-level imports, per-carriage loading, Buy/Sell in Trains card
+
+- `rail/line_overlay.gd`: two-way arrow pairs 8 px further apart, each shifted 3 px along its travel direction.
+- `ui/route_cargo_dialog.gd`: bug: imported/exported only counted other lines at the SAME station, so a line feeding another
+  station of the same town didn't show. `_flows_at` now counts every station of the town (depot: itself), other lines only;
+  `line_relevance` uses the same rule.
+- `rail/logistics.gd` (`unload_cargo/load_cargo(..., only)`), `rail/train.gd` (`_steps` queue): unload then load one carriage
+  (good) at a time, `train.unload_seconds` / `train.load_seconds` per carriage that moves something; config _notes updated.
+- `ui/line_panel.gd`: plain `LineSellTrain`/`LineBuyTrain` in `LineTrainButtons` inside the Trains card; header "Trains (n) · $X each".
+- Checked: import check, 120-frame smoke clean. Not played; no tests.
+
+## 2026-12-17: Town labels on top and more compact; sale bubbles start above the label
+
+- `main.gd`: town label layer z_index 50, FxLayer z 60; Logistics gets a `label_top` callable.
+- `world/town_label.gd`: `top_point()` (8 px above the label, zoom-aware); compact: margin gap(6) → gap(1), rows gap(2) → gap(-4),
+  header gap(4) → gap(0), in-row gap(3) → gap(-3), title 22 → 18, flag 48×32 → 33×22, role 13 → 12, icons 24 → 20,
+  numbers 15 → 13 (width 22 → 18), captions 14 → 12, NEW tag 14 → 12.
+- `rail/logistics.gd`: "+$X" sale bubble starts at the label's top (fallback 30 px above the town centre).
+- Checked: import check and 120-frame smoke clean. Not seen on screen.
+
+## 2026-12-17: Buy/Sell always visible in the Line panel
+
+- `ui/line_panel.gd`: `LineTrainButtons` (Sell left, Buy right) no longer hides with the collapsed Trains list; it stays in
+  the Trains card below the list. Checked: import check clean.
+
+## 2026-12-17: Bought trains take turns loading, plain Lines list, hover glow, win year per difficulty, exact spawn tile
+
+- `rail/train.gd`: a train at its station stop waits (WAITING, no timeout) while another train works that tile, then runs
+  `_arrive` per carriage, so trains bought together no longer load all at once.
+- `main.buy_line_train`: spawns exactly on the first station stop's waypoint cell (free-tile search removed).
+- `ui/line_list.gd`: rows are plain PanelContainers (no box), hover tint, click → select_line + focus_line, selected text brighter.
+- `ui/line_panel.gd`: hover glow + hand cursor on `LineStop<i>` and train rows `LineTrain<n>` (click focuses the train).
+- `world/town_label.gd`: `ICON_GAP` +2 px after each good. `data/difficulty.json`: `goal.win_year` 7 in every preset.
+- Checked: import check and 120-frame smoke clean.
+
+## 2026-12-17: Fastest consistent routing, no-train warning, insert-stop buttons, quieter cargo bubbles
+
+- Investigation: `find_path` was an unweighted BFS (tile count only, ties broken by neighbour order from the start tile, so
+  A→B and B→A could take different equal tracks) and trains re-planned every tile.
+- `rail/track_network.gd`: Dijkstra on estimated travel time over (tile, entry dir) states: length / (max_speed × terrain factor)
+  + corner loss (V−v)²/(2V)·(1/braking + 1/acceleration) using the corner curve; integer costs, deterministic ties; always
+  searched from the lower Hex.id end and reversed. `rail/train.gd`: trains plan each leg once (`_leg_path`), re-plan only on
+  stop/network/line change or when off route.
+- `rail/logistics.gd` + `fx/fx_layer.gd`: Loaded/Dropped bubbles size 15 → 12, alpha 0.6 (bubble bg follows colour alpha).
+- No-train warning: `LineWarning` + `LineWarnBuy` (line panel), red "0 trains" in LineList, static red "No trains" map tag.
+- Stops card: `LineAddStopFirst`, `LineAddStop` (end), `LineInsertStop<i>` faded "+" between stops (grow on hover);
+  `BuildController.begin_add_stop(line, index)`.
+- Checked: import check, 120-frame smoke clean; throwaway route checks passed (symmetry, slow tile avoided). No tests.
+
+## 2026-12-17: Line panel: uniform "+" add-stop buttons, smaller no-trains warning above Configure Cargo
+
+- `ui/line_panel.gd`: `LineAddStopFirst` / `LineInsertStop<i>` / `LineAddStop` share the small faded "+" (grow on hover), each
+  full row width and ≥ 28 px tall; `LineWarning` moved above `LineConfigureCargo`, text 15 → 13, `LineWarnBuy` height 52 → 36.
+- Checked: import check, 120-frame smoke clean.
+
+## 2026-12-17: Tighter "+" add-stop buttons
+
+- `ui/line_panel.gd`: "+" buttons have 0 content margins in every state, rows 28 → 20 px (full width), glyph size 18
+  (24 on hover); stops list and card separation gap(-8) = 0 px. Checked: import check, 120-frame smoke clean.
+
+## 2026-12-17: Line panel: "+ Add stop" hover text, plain Buy/Sell, panel shrinks, warning in Trains card, "Redraw line"
+
+- `ui/line_panel.gd`: "+" reveals "+ Add stop" on hover; Buy/Sell text without money; after any section shows/hides or
+  rows rebuild, deferred `reset_size()` + `hud.relayout_info()` (panel kept its old height when the warning hid);
+  `LineWarning` moved inside the Trains card above Sell/Buy (visible when collapsed), hides `LineBuyTrain` and disables
+  Sell while shown; `LineRedraw` text "Redraw line". Checked: import check, 120-frame smoke clean.
+
+## 2026-12-17: "+ Add stop" hover text 2 px smaller
+
+- `ui/line_panel.gd`: the "+" button's hover font size 24 → 22 (resting "+" stays 18). Checked: import check clean.

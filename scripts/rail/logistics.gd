@@ -21,21 +21,50 @@ signal town_storage_changed(town: Town)
 var economy: Economy
 var fx: FxLayer
 var sfx: Sfx
+## Town -> world point just above its TownLabel (set by Main), where sale bubbles start.
+var label_top: Callable
 
 var _consume_clock := {}  # Town -> seconds since its last batch sale from its inventory
 var _sales := {}  # Town -> {base: int, bonus: int, age: float}: sales waiting for their one bubble
 
 
+## Both phases at once (unload, then load). Trains run them apart: unload_cargo on arrival,
+## load_cargo after train.unload_seconds.
 func handle_stop(t: Train, idx: int) -> void:
-	var st: Station = t.stops[idx]["station"]
-	var sold := _drop_off(t, st, idx)
-	var stashed := _stash_unwanted(t, st)
-	var loaded := _pick_up(t, st, idx)
-	if sold or stashed or loaded:
+	unload_cargo(t, idx)
+	load_cargo(t, idx)
+
+
+## The unload phase of a stop: drop off the stop's list, then stash goods nobody on the line wants.
+## `only` >= 0 limits it to that one resource (one carriage: Train unloads carriage by carriage).
+## Returns whether anything moved.
+func unload_cargo(t: Train, idx: int, only := -1) -> bool:
+	var st: Station = t.line.station_at(idx)
+	if st == null:
+		return false
+	var sold := _drop_off(t, st, idx, only)
+	var stashed := _stash_unwanted(t, st, only)
+	_finish_phase(t, st, sold or stashed)
+	return sold or stashed
+
+
+## The load phase of a stop: pick up the stop's list (`only` >= 0: just that resource, one
+## carriage). Returns whether anything was loaded.
+func load_cargo(t: Train, idx: int, only := -1) -> bool:
+	var st: Station = t.line.station_at(idx)
+	if st == null:
+		return false
+	var moved := _pick_up(t, st, idx, only)
+	_finish_phase(t, st, moved)
+	return moved
+
+
+func _finish_phase(t: Train, st: Station, moved: bool) -> void:
+	if moved:
 		st.bob()
 		t.bob()
 	st.refresh_label()
-	if st.town and (sold or stashed or loaded):
+	if st.town and moved:
 		town_storage_changed.emit(st.town)
 
 
@@ -104,6 +133,15 @@ func _sell_one(town: Town) -> bool:
 	var earned := int(round(GameData.price(best) * GameData.distance_bonus(lot["origin"], town.center)))
 	economy.earn(earned, 1)
 	town.inventory_earned += earned
+	town.year_profit += earned
+	var line = lot.get("line")  # the line whose train delivered this lot
+	if line != null:
+		line.year_units += 1
+		line.year_profit += earned
+		var by: Dictionary = line.year_by_res.get(best, {"units": 0, "profit": 0})
+		by["units"] += 1
+		by["profit"] += earned
+		line.year_by_res[best] = by
 	var base := int(round(GameData.price(best)))
 	var sale: Dictionary = _sales.get(town, {"base": 0, "bonus": 0, "age": 0.0})
 	sale["base"] += base
@@ -123,7 +161,8 @@ func _flush_sales(town: Town, delta: float) -> void:
 	if sale["age"] < Config.num("trade.sale_bubble_seconds"):
 		return
 	_sales.erase(town)
-	fx.bubble(Hex.center(town.center) + Vector2(0, -30), "+" + GameData.format_money(sale["base"] + sale["bonus"]), Color(0.45, 1.0, 0.45), 26,
+	var at: Vector2 = label_top.call(town) if label_top.is_valid() else Hex.center(town.center) + Vector2(0, -30)
+	fx.bubble(at, "+" + GameData.format_money(sale["base"] + sale["bonus"]), Color(0.45, 1.0, 0.45), 26,
 		"%s + distance bonus %s" % [GameData.format_money(sale["base"]), GameData.format_money(sale["bonus"])])
 
 
@@ -134,7 +173,7 @@ func downstream_want(t: Train, idx: int, r: int) -> int:
 	for k in range(1, t.stops.size()):
 		var j := (idx + k) % t.stops.size()
 		var s: Dictionary = t.stops[j]
-		if s["station"] == here or r not in t.stop_resources(j, Train.DROPOFF):
+		if s["station"] == null or s["station"] == here or r not in t.stop_resources(j, Train.DROPOFF):
 			continue
 		var town: Town = s["station"].town
 		if town == null:
@@ -152,49 +191,53 @@ func _route_drops(t: Train, r: int) -> bool:
 	return false
 
 
-func _drop_off(t: Train, st: Station, idx: int) -> bool:
+func _drop_off(t: Train, st: Station, idx: int, only := -1) -> bool:
 	var drop := t.stop_resources(idx, Train.DROPOFF)
 	if drop.is_empty():
 		return false
 	var stored := {}
 	for lot in t.cargo.duplicate():
 		var r: int = lot["res"]
-		if r not in drop:
+		if r not in drop or (only >= 0 and r != only):
 			continue
 		var k := mini(lot["n"], storage_room(st, r))
 		if k > 0:
-			Cargo.add(st.storage, r, k, lot["origin"])
+			Cargo.add(st.storage, r, k, lot["origin"], t.line)  # a later sale is credited to this line
 			lot["n"] -= k
 			stored[r] = stored.get(r, 0) + k
+			if st.town:
+				st.town.year_imported += k
 		if lot["n"] <= 0:
 			t.cargo.erase(lot)
 	if not stored.is_empty():
-		fx.bubble(st.position + Vector2(0, 40), "Dropped " + Cargo.describe(stored), Color(1.0, 0.85, 0.55), 15)
+		fx.bubble(st.position + Vector2(0, 40), "Dropped " + Cargo.describe(stored), Color(1.0, 0.85, 0.55, 0.6), 12)
 		if sfx:
 			sfx.play("dropoff")
 	return not stored.is_empty()
 
 
-func _stash_unwanted(t: Train, st: Station) -> bool:
+func _stash_unwanted(t: Train, st: Station, only := -1) -> bool:
 	var moved := false
 	for lot in t.cargo.duplicate():
 		var r: int = lot["res"]
-		if _route_drops(t, r):
+		if _route_drops(t, r) or (only >= 0 and r != only):
 			continue
 		t.cargo.erase(lot)
 		if st.town and st.town.stock.has(r) and lot["origin"] == st.cell:
 			st.town.stock[r] += lot["n"]  # its own goods going back to the town stock
 		else:
-			Cargo.add(st.storage, r, mini(lot["n"], maxi(st.storage_space(r), 0)), lot["origin"])
+			Cargo.add(st.storage, r, mini(lot["n"], maxi(st.storage_space(r), 0)), lot["origin"], t.line)
 		moved = true
 	return moved
 
 
-func _pick_up(t: Train, st: Station, idx: int) -> bool:
+func _pick_up(t: Train, st: Station, idx: int, only := -1) -> bool:
 	var loaded := {}
 	var order := t.stop_resources(idx, Train.PICKUP)
 	order.sort_custom(func(a, b): return GameData.price(a) > GameData.price(b))
 	for r: int in order:
+		if only >= 0 and r != only:
+			continue
 		var space := t.space_for(r)  # 0 when 4 other kinds are aboard, else what's left of r's carriage
 		if space <= 0:
 			continue
@@ -215,9 +258,11 @@ func _pick_up(t: Train, st: Station, idx: int) -> bool:
 			n += fresh
 		if n > 0:
 			loaded[r] = n
+			if st.town:
+				st.town.year_exported += n
 	if loaded.is_empty():
 		return false
-	fx.bubble(st.position + Vector2(0, 70), "Loaded " + Cargo.describe(loaded), Color(0.75, 0.88, 1.0), 15)
+	fx.bubble(st.position + Vector2(0, 70), "Loaded " + Cargo.describe(loaded), Color(0.75, 0.88, 1.0, 0.6), 12)
 	if sfx:
 		sfx.play("pickup")
 	return true

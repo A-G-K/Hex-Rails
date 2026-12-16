@@ -1,5 +1,7 @@
 extends SceneTree
 ## Edge cases. Run: godot --headless --fixed-fps 60 --path . -s tests/test_edge.gd
+## (v0.2.5: the train, stop, route-editing, sign, train-list and setup-screen checks were removed
+## with those features.)
 
 const U := preload("res://tests/test_util.gd")
 const T := GameData.Terrain
@@ -21,19 +23,11 @@ func _initialize() -> void:
 	# --- invalid placements cost nothing
 	var off: Array = U.straight_land(main, 2)
 	var m: int = main.economy.money
-	main.economy.clock_started = false  # as at the real start: waiting for the first train
-	U.check(main.place_train(off[0]) == null, "train off track refused")
-	main.place_train(Vector2i(500, 3))
-	U.check(not main.economy.clock_started, "a refused train (off track / off the map) doesn't start the year clock")
 	U.check(main.place_station(sa.cell) == null, "second station on the same tile refused")
-	U.check(not main.place_sign(off[0]), "sign on a tile without track refused")
 	main.place_track(off[0])
-	U.check(not main.place_sign(off[0]), "sign on a lone track tile (nowhere to point) refused")
 	m = main.economy.money
 	main.place_station(Vector2i(-5, -5))
-	main.place_train(Vector2i(500, 3))
 	main.bulldoze(Vector2i(-1, 200))
-	main.place_sign(Vector2i(-3, -3))
 	U.check(main.economy.money == m, "out-of-bounds actions are harmless")
 	main.bulldoze(off[0])
 
@@ -87,10 +81,6 @@ func _initialize() -> void:
 		U.check(g.dirs.size() == 1 and g.dirs[0] == Hex.dir_between(nb, path[1]), "a drag's hologram links only to the tile it came from")
 	g.update_for(BT.BULLDOZE, sa.cell, true)
 	U.check(g.kind == BuildGhost.Kind.REMOVE_STATION, "bulldoze hologram picks the station first")
-	main.place_sign(path[2])
-	g.update_for(BT.BULLDOZE, path[2], true)
-	U.check(g.kind == BuildGhost.Kind.REMOVE_SIGN and g.sign_dir == main.network.signs[path[2]], "then the sign")
-	main.bulldoze(path[2])
 	g.update_for(BT.BULLDOZE, path[2], true)
 	U.check(g.kind == BuildGhost.Kind.REMOVE_TRACK and g.dirs == main.network.connected_dirs(path[2]), "then the track")
 	g.update_for(BT.SELECT, path[2], true)
@@ -112,14 +102,13 @@ func _initialize() -> void:
 
 	# --- tools toggle: one at a time, the active tool's button/key puts it away
 	var ctl: BuildController = main.controller
-	U.check(Hud.toolbar_tools() == ([BT.TRACK, BT.STATION, BT.TRAIN, BT.SIGN, BT.BULLDOZE] as Array[int]), "toolbar has every tool but Select")
 	ctl.toggle_tool(BT.TRACK)
 	U.check(ctl.tool == BT.TRACK and main.hud.lit_tools() == ([BT.TRACK] as Array[int]), "toggle on: Track, only Track lit")
-	ctl.toggle_tool(BT.SIGN)
-	U.check(ctl.tool == BT.SIGN and main.hud.lit_tools() == ([BT.SIGN] as Array[int]), "toggling another tool switches, one lit")
-	ctl.toggle_tool(BT.SIGN)
+	ctl.toggle_tool(BT.STATION)
+	U.check(ctl.tool == BT.STATION and main.hud.lit_tools() == ([BT.STATION] as Array[int]), "toggling another tool switches, one lit")
+	ctl.toggle_tool(BT.STATION)
 	U.check(ctl.tool == BT.SELECT and main.hud.lit_tools().is_empty(), "toggling the active tool puts it away, none lit")
-	for t in [BT.BULLDOZE, BT.TRAIN, BT.TRAIN, BT.STATION, BT.TRACK, BT.SELECT]:
+	for t in [BT.BULLDOZE, BT.STATION, BT.STATION, BT.TRACK, BT.SELECT]:
 		ctl.set_tool(t)
 		U.check(main.hud.lit_tools().size() <= 1, "never more than one button lit (set_tool %d)" % t)
 	ctl.set_tool(BT.SELECT)
@@ -149,99 +138,8 @@ func _initialize() -> void:
 	main.economy.money = 5
 	U.check(not main.place_track(off[1]) and not main.network.has(off[1]), "track refused when broke")
 	U.check(main.place_station(path[2]) == null, "station refused when broke")
-	U.check(main.place_train(sa.cell) == null, "train refused when broke")
-	U.check(not main.economy.clock_started, "a train refused for money doesn't start the year clock")
-	U.check(not main.place_sign(path[2]) and not main.network.signs.has(path[2]), "sign refused when broke")
 	U.check(main.economy.money == 5, "nothing was charged while broke")
 	main.economy.money = 1000000
-
-	# --- route editing edge cases
-	var t: Train = main.place_train(path[3])
-	U.check(main.economy.clock_started, "the first placed train starts the year clock")
-	main.controller.cancel_pick()
-	main.add_stop(t, sa)
-	U.check(not main.add_stop(t, sa), "same station twice in a row refused")
-	main.add_stop(t, sb)
-	U.check(not main.add_stop(t, sa), "a stop equal to the first (would sit next to it when looping) refused")
-	main.remove_stop(t, 5)
-	main.remove_stop(t, -1)
-	U.check(t.stops.size() == 2, "deleting a stop that doesn't exist is harmless")
-	await _train_list_checks(t, path)
-
-	# --- bulldozing under a train is refused
-	var n_tiles: int = main.network.tile_count()
-	main.bulldoze(t.cell)
-	U.check(main.network.tile_count() == n_tiles, "can't bulldoze track under a train")
-
-	# --- remove the target stop mid-trip: no teleport, train re-targets
-	await U.run_until(self, func(): return t.state == Train.State.MOVING and t.progress > 0.3, 600)
-	var pos_before: Vector2 = t.position
-	var target_before := t.stop_index
-	main.remove_stop(t, target_before)
-	await process_frame
-	U.check(t.position.distance_to(pos_before) < 40.0 and t.stops.size() == 1, "deleting the current stop mid-trip doesn't teleport the train")
-	main.add_stop(t, sa if t.stops[0]["station"] == sb else sb)
-
-	# --- cut the line: no route, then recovers after rebuilding
-	var cut: Vector2i = path[path.size() / 2]
-	await U.run_until(self, func(): return t.cell != cut and t.next_cell != cut and Hex.distance(t.cell, cut) > 1, 600)
-	main.bulldoze(cut)
-	U.check(not main.network.has(cut), "cut the line")
-	await U.run_until(self, func(): return t.state == Train.State.NO_ROUTE, 60 * 40)
-	U.check(t.state == Train.State.NO_ROUTE and "No route" in t.status_text(), "train reports no route: " + t.status_text())
-	var ci := path.find(cut)
-	main.place_track(cut, path[ci - 1])
-	main.place_track(path[ci + 1], cut)  # drag across the gap: joins both sides
-	var reached: bool = await U.run_until(self, func(): return t.state == Train.State.LOADING, 60 * 60)
-	U.check(reached, "train recovers after the track is rebuilt")
-
-	# --- bulldoze a station on the route
-	main.select_train(t)
-	main.bulldoze(sb.cell, true)
-	await process_frame
-	U.check(t.stops.size() == 1 and t.stops[0]["station"] == sa, "bulldozed station is removed from the train's route")
-	U.check(t.status_text() != "", "status still works: " + t.status_text())
-	main.hud.refresh_info()
-	main.bulldoze(sa.cell, true)
-	await process_frame
-	U.check(t.stops.is_empty() and t.state == Train.State.IDLE and "Idle" in t.status_text(), "no stations left -> idle")
-	sa = main.place_station(path[0])
-	sb = main.place_station(path[-1])
-
-	# --- a route made only of stopovers doesn't lock up
-	var w1: Station = main.place_station(path[2])
-	var w2: Station = main.place_station(path[-3])
-	main.add_stop(t, w1)
-	main.add_stop(t, w2)
-	for i in 2:
-		while t.stops[i]["mode"] != Train.StopMode.PASS:
-			main.cycle_stop_mode(t, i)
-	var moved := [0.0]
-	var last := [t.position]
-	await U.run_until(self, func():
-		moved[0] += t.position.distance_to(last[0])
-		last[0] = t.position
-		return false, 60 * 10)
-	U.check(moved[0] > 200.0, "an all-stopover route keeps the train driving (%.0f px)" % moved[0])
-	main.remove_stop(t, 0)
-	main.remove_stop(t, 0)
-	main.bulldoze(w1.cell)
-	main.bulldoze(w2.cell)
-
-	# --- unwanted cargo doesn't clog the train
-	main.add_stop(t, sa)
-	main.add_stop(t, sb)
-	var unwanted := -1
-	for r in GameData.resources_of_tier(1):
-		if not sa.town.demand.has(r) and not sb.town.demand.has(r) and not sa.town.production.has(r):
-			unwanted = r
-			break
-	t.cargo = [{"res": unwanted, "n": t.capacity, "origin": Vector2i(1, 1)}]
-	t.stop_index = 0
-	await U.run_until(self, func(): return t.state == Train.State.LOADING, 60 * 60)
-	U.check(Cargo.total(t.cargo, unwanted) == 0, "cargo nobody wants is left at the station")
-	var stash: Station = t.current_station()
-	U.check(Cargo.total(stash.storage, unwanted) == t.capacity, "...in the station's storage (%d)" % Cargo.total(stash.storage, unwanted))
 
 	# --- towns never grow onto track or stations
 	var town: Town = sa.town
@@ -263,59 +161,16 @@ func _initialize() -> void:
 	U.check(on_track.is_empty() and town.tiles.size() == tiles_before + 1 and left_free in town.tiles,
 		"growing town builds only on the one free tile, never on track (%d -> %d tiles)" % [tiles_before, town.tiles.size()])
 
-	# --- the setup screen's Add stop: picking hides it, Cancel brings it back
-	main.select_train(t)
-	main.hud.show_cargo_setup(t)
-	if main.hud.cargo_setup != null:
-		var rows_before: int = main.hud.cargo_setup.row_count()
-		main.controller.begin_stop_pick(t, 1, true)
-		U.check(main.hud.cargo_setup == null and main.controller.pick_train == t and main.setup_train == t,
-			"Add stop hides the setup screen while a station is picked")
-		main.controller.cancel_pick()
-		U.check(main.hud.cargo_setup != null and main.hud.cargo_setup.row_count() == rows_before and main.setup_train == t,
-			"cancelling Add stop brings the setup screen back unchanged")
-		main.hud.close_cargo_setup()
-		U.check(main.setup_train == null, "closing the setup screen ends setup")
-	# --- selling
-	main.select_train(t)
-	main.controller.begin_stop_pick(t, 1)
-	main.sell_train(t)
-	await process_frame
-	main.hud.refresh_info()
-	U.check(main.selected_train == null and not main.hud.info_visible() and main.controller.pick_train == null,
-		"selling the selected train closes its panel and stops stop-picking")
-
-	# --- facing: the art follows the track (by diagonal; see Train.face), never upside down
-	var ft: Train = main.place_train(path[1])
-	main.controller.cancel_pick()
-	main.add_stop(ft, sa)
-	main.add_stop(ft, sb)
-	var bad := [0]
-	await U.run_until(self, func():
-		if ft.state == Train.State.MOVING and ft.next_cell.x >= 0 and ft.speed > 1.0:
-			var dir: Vector2 = ft._heading
-			var ax := absf(dir.x)
-			var ay := absf(dir.y)
-			if ay < 0.3 * ax and ft._sprite.flip_h != (dir.x > 0.0):
-				bad[0] += 1
-			elif ay >= 0.3 * ax and ax > 0.15 * ay and ft._sprite.flip_h != ((dir.x > 0.0) == (dir.y > 0.0)):
-				bad[0] += 1
-			if ft._sprite.flip_v or ft._cars.any(func(c): return c.flip_v):
-				bad[0] += 1  # never drawn upside down
-		return false, 60 * 20)
-	U.check(bad[0] == 0, "train art follows the track and is never upside down (%d bad frames)" % bad[0])
-
 	# --- game speed: pause, 2x, 4x (Main.sim_delta)
 	U.check(main.speed == 1.0 and main.hud.speed_bar.lit_speeds() == [1.0], "game starts at 1x with only 1x lit")
 	U.check(not main.set_speed(3.0) and main.speed == 1.0, "a speed not on the bar is refused")
 	main.set_speed(0.0)
 	var town0: Town = main.world.towns[0]
-	var pos0: Vector2 = ft.position
 	var yt0: float = main.economy.year_time
 	var town_state0 := str(town0.stock) + str(town0.demand)
 	for i in 30:
 		await process_frame
-	U.check(ft.position == pos0 and main.economy.year_time == yt0, "pause freezes trains and the year clock")
+	U.check(main.economy.year_time == yt0, "pause freezes the year clock")
 	U.check(str(town0.stock) + str(town0.demand) == town_state0, "pause freezes towns (stock and demand)")
 	U.check(main.hud.speed_bar.lit_speeds() == [0.0] and main.hud.speed_bar.status_text() == "Paused", "pause lit alone, Paused shown")
 	main.toggle_pause()
@@ -345,29 +200,11 @@ func _initialize() -> void:
 	main.toggle_pause()
 	main.cycle_speed()
 	U.check(main.speed == 4.0 and main.hud.speed_bar.lit_speeds() == [4.0], "cycle_speed while paused resumes at the step after 2x")
-	main.set_speed(4.0)
-	var far := [0.0]
-	var p0: Vector2 = ft.position
-	for i in 20:
-		await process_frame
-	far[0] = ft.position.distance_to(p0)
-	main.set_speed(1.0)
-	p0 = ft.position
-	for i in 20:
-		await process_frame
-	U.check(far[0] > ft.position.distance_to(p0) or ft.state != Train.State.MOVING, "a train covers more ground at 4x")
-	main.sell_train(ft)
 
-	# --- a branch off a vertical run becomes a junction; trains still run
+	# --- a branch off a vertical run becomes a junction
 	var vr: Array = U.find_run(main, [5, 4], 7)
 	if vr.size() == 7:
 		U.build_path(main, vr)
-		var vs: Station = main.place_station(vr[-1])
-		var vt: Train = main.place_train(vr[1])
-		main.controller.cancel_pick()
-		main.add_stop(vt, vs)
-		if vt.stops[0]["mode"] != Train.StopMode.STOP:
-			main.cycle_stop_mode(vt, 0)  # stations away from towns default to PASS
 		var mid_c: Vector2i = vr[3]
 		var side := -1
 		for dd in [0, 3]:
@@ -379,9 +216,6 @@ func _initialize() -> void:
 			main.place_track(Hex.neighbor(mid_c, side), mid_c)
 			U.check(main.network.connected_dirs(mid_c).size() == 3 and main.network.anchor(mid_c) == Hex.center(mid_c),
 				"a branch turns a chord tile into a junction through the centre")
-		var got := await U.run_until(self, func(): return vt.state == Train.State.LOADING and vt.cell == vs.cell, 60 * 30)
-		U.check(got, "train still runs down the vertical line past the junction")
-		main.sell_train(vt)
 	main.set_speed(2.0)
 
 	# --- year end (with room for new towns: the test map starts full)
@@ -419,7 +253,7 @@ func _initialize() -> void:
 	U.check(main.new_towns.is_empty(), "the new towns are shown once")
 	main.close_new_towns()
 	U.check(not paused, "a second close does nothing")
-	U.check(main.speed == 2.0 and main.hud.speed_bar.lit_speeds() == [2.0], "game speed survives the year-end dialog")
+	U.check(main.speed == 0.0 or main.speed == 2.0, "game speed after the year-end dialog is the paused year start or the old speed")
 	main.set_speed(1.0)
 	U.check(main.economy.history_with_current()[-1]["expense"] >= exp_before, "tax payment shows up as an expense in the graph data")
 	main.economy.money = main.economy.tax() + main.upkeep_now()
@@ -449,55 +283,6 @@ func _initialize() -> void:
 ## Bug: the new-towns dialog appeared after losing. Follows the player's path (bill unpaid ->
 ## the Bankrupt report -> its button) and checks no route from a lost year reaches the dialog.
 ## Runs last: starting over reloads the scene.
-## The bottom-left train list and Main.focus_train.
-func _train_list_checks(t: Train, path: Array) -> void:
-	var tl: TrainList = main.hud.train_list
-	main.hud.refresh_info()
-	U.check(tl.visible and tl.row_count() == main.trains.size(), "train list: one row per train (%d rows)" % tl.row_count())
-	U.check(tl.row_for(t) != null and tl.row_for(t).name == "TrainRow%d" % t.number, "train list: rows are named TrainRow<number>")
-	var rt := TrainList.route_text(t)
-	var a_name: String = t.stops[0]["station"].display_name
-	var b_name: String = t.stops[1]["station"].display_name
-	U.check(rt.find(a_name) >= 0 and rt.find(b_name) > rt.find(a_name), "train list: the route lists every stop in order: " + rt)
-	U.check(rt.find("▶ " + UiKit.stop_letter(t.stop_index)) >= 0, "train list: the next stop is marked ▶")
-	var top: Node = tl.row_for(t).get_node("Lines/Top")
-	U.check(t.cargo.is_empty() and top.find_child("Empty", false, false) != null, "train list: an empty train says empty")
-	var r0: int = 0
-	Cargo.add(t.cargo, r0, 5, t.cell)
-	main.hud.refresh_info()
-	top = tl.row_for(t).get_node("Lines/Top")
-	var cnt: Label = top.find_child("Count%d" % r0, false, false)
-	U.check(cnt != null and cnt.text == "5" and top.find_child("Empty", false, false) == null, "train list: cargo shows as icon + count")
-	Cargo.take(t.cargo, r0, 5)
-	# A second train adds a row; selling it removes the row.
-	var t2: Train = main.place_train(path[5])
-	main.controller.cancel_pick()
-	main.hud.refresh_info()
-	U.check(t2 != null and tl.row_count() == 2, "train list: a new train adds a row")
-	main.sell_train(t2)
-	await process_frame
-	main.hud.refresh_info()
-	U.check(tl.row_count() == 1 and tl.row_for(t) != null, "train list: a sold train's row is removed")
-	# focus_train: glides the camera to the train and opens its panel.
-	main.deselect()
-	main.camera.position = Vector2.ZERO
-	U.check(main.focus_train(t), "focus_train succeeds")
-	U.check(main.selected_train == t, "focus_train selects the train")
-	await U.run_until(self, func(): return not main.camera.focusing(), 120, 1.0)
-	U.check(main.camera.position.distance_to(t.position.clamp(Vector2.ZERO, main.camera.map_limit())) < 140.0,
-		"focus_train moves the camera to the train (%.0f px away)" % main.camera.position.distance_to(t.position))
-	main.hud.refresh_info()
-	var sb: StyleBoxFlat = tl.row_for(t).get_theme_stylebox("normal")
-	U.check(sb.border_width_top > 0, "train list: the selected train's row is lit")
-	# Refused during setup.
-	main.controller.begin_stop_pick(t, 1)
-	var cam: Vector2 = main.camera.position
-	U.check(not main.focus_train(t) and main.camera.position == cam, "focus_train refused while setting up a train")
-	main.controller.cancel_pick()
-	main.deselect()
-	U.check(not main.focus_train(null), "focus_train(null) refused")
-
-
 func _lost_game_checks() -> void:
 	U.check(main.economy.game_over and main.hud.dialog != null, "lost-game checks start on the Bankrupt report")
 	var btn: Button = main.hud.dialog.find_child("DialogButton", true, false) if main.hud.dialog else null

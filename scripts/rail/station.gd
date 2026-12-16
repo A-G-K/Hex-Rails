@@ -1,10 +1,13 @@
 class_name Station
 extends Node2D
-## A station on a track tile. Near a town it trades with that town; anywhere it can
-## also store goods dropped off by trains (an interchange) or just be a waypoint.
+## A station on one to station.max_tiles connected hex tiles (Main.place_station extends a station
+## when built next to it). Near a town it trades with that town; anywhere it can also store goods
+## dropped off by trains (an interchange). One train per tile may stand in it at a time.
 
 var display_name: String
-var cell: Vector2i
+var cell: Vector2i        # the first tile (tiles[0]); the name label hangs under the group
+## Every tile of the station. Main.stations maps each of these cells to this Station.
+var tiles: Array[Vector2i] = []
 var town: Town          # null when the station isn't near a town
 ## Cargo lots waiting here (see Cargo). A station at a town shares the town's inventory
 ## (Town.storage), so all of a town's stations see the same goods; a townless station
@@ -12,12 +15,12 @@ var town: Town          # null when the station isn't near a town
 var storage: Array:
 	get:
 		return town.storage if town else _own_storage
-## The train that holds this station right now (heading in, loading, or just leaving), or
-## null. Only one train at a time may enter; see Train._pick_next.
-var occupant: Train
+## The train that holds each tile right now (heading in, loading, or just leaving): cell -> Train.
+## Only one train per tile may enter; see Train._pick_next.
+var occupants := {}
 
 var _own_storage: Array = []
-var _sprite: Sprite2D
+var _sprites: Array[Sprite2D] = []
 var _label: Label
 var _contents: PanelContainer   # icons + counts of stored goods, under the name
 var _contents_row: HBoxContainer
@@ -33,14 +36,11 @@ const CONTENTS_Y := 60.0  # stored-goods row, under the name (name is UiKit.size
 
 func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
 	cell = c
+	tiles = [c]
 	town = near_town
 	display_name = station_name
 	position = Hex.center(c)
-	_sprite = Sprite2D.new()
-	_sprite.texture = load(TEXTURE)
-	_sprite.scale = Vector2.ONE * SPRITE_SCALE
-	_sprite.position = SPRITE_OFFSET
-	add_child(_sprite)
+	_add_sprite(c)
 	_label = Label.new()
 	_label.add_theme_font_size_override("font_size", UiKit.size(14))
 	_label.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -64,6 +64,87 @@ func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
 	refresh_label()
 
 
+func _add_sprite(c: Vector2i) -> void:
+	var spr := Sprite2D.new()
+	spr.texture = load(TEXTURE)
+	spr.scale = Vector2.ONE * SPRITE_SCALE
+	spr.position = Hex.center(c) - position + SPRITE_OFFSET
+	add_child(spr)
+	_sprites.append(spr)
+
+
+func has_tile(c: Vector2i) -> bool:
+	return tiles.has(c)
+
+
+## Whether tile c could join this station: not already part of it, next to one of its tiles, the
+## group still under station.max_tiles, every tile within station.max_tiles of c (so the group
+## stays connected: c touches a tile and the tiles touch each other).
+func can_extend_with(c: Vector2i) -> bool:
+	var most := Config.integer("station.max_tiles")
+	if tiles.has(c) or tiles.size() >= most or not _connected(tiles):
+		return false
+	var touches := false
+	for t in tiles:
+		if Hex.distance(c, t) > most:
+			return false
+		if Hex.distance(c, t) == 1:
+			touches = true
+	return touches
+
+
+## Add tile c (the caller checked can_extend_with and paid).
+func add_tile(c: Vector2i) -> void:
+	tiles.append(c)
+	_add_sprite(c)
+	refresh_label()
+
+
+## Drop tile c from the station (bulldozed). The station frees itself's tile claim; the caller
+## frees the node when no tile is left.
+func remove_tile(c: Vector2i) -> void:
+	var i := tiles.find(c)
+	if i < 0:
+		return
+	tiles.remove_at(i)
+	_sprites[i].queue_free()
+	_sprites.remove_at(i)
+	occupants.erase(c)
+	if not tiles.is_empty():
+		cell = tiles[0]
+		refresh_label()
+
+
+## The tile of this station that the world position/centre `p` is nearest to.
+func nearest_tile(from: Vector2i) -> Vector2i:
+	var best := tiles[0]
+	for t in tiles:
+		if Hex.distance(from, t) < Hex.distance(from, best):
+			best = t
+	return best
+
+
+## The train standing on tile c (or heading in / leaving), or null.
+func occupant_at(c: Vector2i) -> Train:
+	var t = occupants.get(c)
+	return t if is_instance_valid(t) else null
+
+
+static func _connected(cells: Array[Vector2i]) -> bool:
+	if cells.size() <= 1:
+		return true
+	var seen := {cells[0]: true}
+	var queue: Array[Vector2i] = [cells[0]]
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_back()
+		for d in 6:
+			var n := Hex.neighbor(c, d)
+			if cells.has(n) and not seen.has(n):
+				seen[n] = true
+				queue.append(n)
+	return seen.size() == cells.size()
+
+
 func storage_total() -> int:
 	return Cargo.total(storage)
 
@@ -76,7 +157,15 @@ func storage_space(r: int) -> int:
 func refresh_label() -> void:
 	_label.text = display_name
 	_label.reset_size()
-	_label.position = Vector2(-_label.size.x * 0.5, LABEL_Y)
+	# The name hangs under the group: centred on its tiles, below the lowest one.
+	var mid := 0.0
+	var low := 0.0
+	for t in tiles:
+		var off := Hex.center(t) - position
+		mid += off.x
+		low = maxf(low, off.y)
+	mid /= maxf(tiles.size(), 1)
+	_label.position = Vector2(mid - _label.size.x * 0.5, low + LABEL_Y)
 	# Stored goods: icon + count for the biggest piles.
 	for ch in _contents_row.get_children():
 		_contents_row.remove_child(ch)
@@ -101,7 +190,7 @@ func refresh_label() -> void:
 		more.add_theme_font_size_override("font_size", UiKit.size(13))
 		_contents_row.add_child(more)
 	_contents.reset_size()
-	_contents.position = Vector2(-_contents.size.x * 0.5, CONTENTS_Y)
+	_contents.position = Vector2(mid - _contents.size.x * 0.5, low + CONTENTS_Y)
 
 
 ## Stored goods shown on the map (townless stations only; a town's are on its TownLabel), {res: units}.
@@ -111,22 +200,22 @@ func shown_contents() -> Dictionary:
 
 ## What every good does at this station, for the train setup screen: {res: {made, wanted,
 ## imported, exported}} (booleans, one entry per resource). made / wanted: the station's town
-## makes / wants it. imported: some OTHER train than `exclude_train` drops it off here;
-## exported: some other train picks it up here. `main` is Main (it knows the trains).
-func goods_roles(main, exclude_train: Train = null) -> Dictionary:
+## makes / wants it. imported: some line other than `exclude_line` drops it off here;
+## exported: some other line picks it up here. `main` is Main (it knows the lines).
+func goods_roles(main, exclude_line: TrainLine = null) -> Dictionary:
 	var out := {}
 	for r in GameData.res_count():
-		out[r] = {"made": town != null and town.production.has(r), "wanted": town != null and town.demand.has(r),
+		out[r] = {"made": town != null and town.production.has(r), "wanted": town != null and (town.demand_cap.has(r) or town.demand_year.has(r)),
 			"imported": false, "exported": false}
-	for t: Train in main.trains:
-		if t == exclude_train:
+	for line: TrainLine in main.lines:
+		if line == exclude_line:
 			continue
-		for i in t.stops.size():
-			if t.stops[i]["station"] != self:
+		for i in line.stops.size():
+			if line.stops[i]["station"] != self:
 				continue
-			for r in t.stop_resources(i, Train.DROPOFF):
+			for r in line.stop_resources(i, TrainLine.DROPOFF):
 				out[r]["imported"] = true
-			for r in t.stop_resources(i, Train.PICKUP):
+			for r in line.stop_resources(i, TrainLine.PICKUP):
 				out[r]["exported"] = true
 	return out
 
@@ -136,11 +225,16 @@ func bob() -> void:
 	if _tween and _tween.is_valid():
 		_tween.kill()
 	var k := SPRITE_SCALE
-	_sprite.scale = Vector2(k, k)
+	_set_squash(Vector2(k, k))
 	_tween = create_tween()
-	_tween.tween_property(_sprite, "scale", Vector2(k * 1.17, k * 0.83), 0.08)
-	_tween.tween_property(_sprite, "scale", Vector2(k * 0.92, k * 1.11), 0.1)
-	_tween.tween_property(_sprite, "scale", Vector2(k, k), 0.14)
+	_tween.tween_method(_set_squash, Vector2(k, k), Vector2(k * 1.17, k * 0.83), 0.08)
+	_tween.tween_method(_set_squash, Vector2(k * 1.17, k * 0.83), Vector2(k * 0.92, k * 1.11), 0.1)
+	_tween.tween_method(_set_squash, Vector2(k * 0.92, k * 1.11), Vector2(k, k), 0.14)
+
+
+func _set_squash(s: Vector2) -> void:
+	for spr in _sprites:
+		spr.scale = s
 
 
 func is_bobbing() -> bool:

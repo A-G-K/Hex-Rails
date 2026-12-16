@@ -1,5 +1,7 @@
 class_name Cargo
-## Helpers for cargo "lots": {res: int, n: int, origin: Vector2i}.
+## Helpers for cargo "lots": {res: int, n: int, origin: Vector2i, line: TrainLine (optional)}.
+## `line` is the line whose train last dropped the lot off at a station (set by Logistics), so a
+## later sale is credited to it; lots picked up fresh from a town have none.
 ## `origin` is the station cell where the goods were first picked up from a town, so
 ## profit is based on the whole trip even when goods change trains at an interchange.
 
@@ -12,19 +14,22 @@ static func total(lots: Array, r: int = -1) -> int:
 	return n
 
 
-static func add(lots: Array, r: int, n: int, origin: Vector2i) -> void:
+static func add(lots: Array, r: int, n: int, origin: Vector2i, line = null) -> void:
 	if n <= 0:
 		return
 	for lot in lots:
-		if lot["res"] == r and lot["origin"] == origin:
+		if lot["res"] == r and lot["origin"] == origin and lot.get("line") == line:
 			lot["n"] += n
 			return
-	lots.append({"res": r, "n": n, "origin": origin})
+	var lot := {"res": r, "n": n, "origin": origin}
+	if line != null:
+		lot["line"] = line
+	lots.append(lot)
 
 
 static func add_lots(lots: Array, more: Array) -> void:
 	for lot in more:
-		add(lots, lot["res"], lot["n"], lot["origin"])
+		add(lots, lot["res"], lot["n"], lot["origin"], lot.get("line"))
 
 
 ## Remove up to n units of resource r (oldest lots first) and return them as lots.
@@ -37,7 +42,10 @@ static func take(lots: Array, r: int, n: int) -> Array:
 			i += 1
 			continue
 		var k := mini(n, lot["n"])
-		out.append({"res": r, "n": k, "origin": lot["origin"]})
+		var piece := {"res": r, "n": k, "origin": lot["origin"]}
+		if lot.has("line"):
+			piece["line"] = lot["line"]
+		out.append(piece)
 		lot["n"] -= k
 		n -= k
 		if lot["n"] <= 0:

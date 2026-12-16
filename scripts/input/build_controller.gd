@@ -1,19 +1,24 @@
 class_name BuildController
 extends Node2D
-## Map input: the active tool, clicking/sweeping to build, picking route stops for a
-## train, and the hover overlay (highlight, cost or refund text, selected train's stops)
-## with a hologram preview of the build (BuildGhost child).
+## Map input: the active tool, clicking/sweeping to build, creating and editing train lines
+## (waypoints picked on the map, previewed by Main.overlay), and the hover overlay (highlight,
+## cost or refund text) with a hologram preview of the build (BuildGhost child).
 ## Dragging Track or Bulldoze uses an invisible brush: a circle round the cursor that only takes a
 ## cell when that cell's centre is inside it (see brush_radius / drag_target), so wobbling near a
 ## cell edge doesn't flip between neighbours. The brush shrinks as the mouse moves faster, so a
 ## quick stroke only takes the cells it really crosses and Hex.line fills the gaps (track only)
 ## with a straight run. A plain click still takes the nearest cell.
-## Right-click: puts a tool away; with no tool, closes an open panel, or else turns on
-## Bulldoze. It never cancels stop picking (nor does Esc): only the Cancel buttons do.
+## Line tool (create mode): each click on track adds a stop (no final stop needed: the line loops
+## back to stop 1); Enter, the mode hint's Done button, or clicking stop 1 again (2+ stops) finishes;
+## right-click removes the last one (none left: puts the tool away).
+## Redraw (begin_redraw, from the Line panel): the same mode for an existing line (redraw_target);
+## finishing calls Main.redraw_line instead of create_line.
+## Right-click otherwise: puts a tool away; with no tool, closes an open panel, or else turns on
+## Bulldoze.
 
-## SELECT means no build tool is active: clicks select trains, stations and towns.
+## SELECT means no build tool is active: clicks select trains, lines, stations and towns.
 ## It has no toolbar button; clicking the active tool's button (or key) returns to it.
-enum Tool { SELECT, TRACK, STATION, TRAIN, SIGN, BULLDOZE }
+enum Tool { SELECT, TRACK, STATION, LINE, BULLDOZE }
 const NO_CELL := Vector2i(-1, -1)
 ## The hex direction each edge of Hex.corners faces (edge i runs from corner i to i+1).
 const EDGE_DIRS := [1, 0, 5, 4, 3, 2]
@@ -22,18 +27,25 @@ var main
 var tool := Tool.SELECT
 var hover := NO_CELL
 var dragging := false
-var pick_train: Train      # train whose route stops are being picked, or null
-var picks_left := 0
-var picks_total := 0       # how many stops this pick asked for (PickBanner's "1 of 2")
-var _pick_first := 0       # index of the first stop added by this pick
-var _reopen_setup := false # this pick came from the setup dialog's Add stop: Cancel goes back to it
+## Waypoints picked so far while the Line tool is active (the unfinished line).
+var line_cells: Array[Vector2i] = []
+## The line being redrawn (Line tool in redraw mode), or null when creating a new line.
+var redraw_target: TrainLine
+## The line getting a new last stop (add-stop pick mode from the Line panel), or null.
+var add_stop_line: TrainLine
+## Where the add-stop pick inserts the new stop (-1 = append at the end).
+var add_stop_index := -1
 
+var _redraw_paused := false
 var _drag_last := NO_CELL
 var ghost: BuildGhost
 ## Smoothed mouse speed in screen px/s (real time; drives brush_radius).
 var mouse_speed := 0.0
 var _mouse_screen := Vector2.ZERO
 var _mouse_moved := 0.0   # screen px moved since the last _process
+var _preview_key := ""
+
+const CREATE_HINT := "Click stations to add stops · loops back to stop 1"
 
 
 func _ready() -> void:
@@ -46,8 +58,11 @@ func _ready() -> void:
 func set_tool(t: int) -> void:
 	tool = t
 	dragging = false
-	cancel_pick()
+	line_cells.clear()  # leaving (or re-entering) the Line tool discards an unfinished line
+	_release_redraw()
+	add_stop_line = null
 	main.hud.set_tool(t)
+	_sync_mode()
 	queue_redraw()
 
 
@@ -57,33 +72,132 @@ func toggle_tool(t: int) -> void:
 	set_tool(Tool.SELECT if tool == t else t)
 
 
-## Next `count` station clicks become route stops for `train`. from_setup: started by the
-## setup dialog's Add stop, so cancelling reopens that dialog instead of ending setup.
-func begin_stop_pick(train: Train, count: int, from_setup := false) -> void:
-	pick_train = train
-	picks_left = count
-	picks_total = count
-	_pick_first = train.stops.size()
-	_reopen_setup = from_setup
-	main.hud.close_cargo_setup(false)
-	main.begin_setup(train)
-	main.hud.refresh_info()
+## Redraw mode for `line` (the Line panel's "Redraw"): the Line tool, but finishing replaces
+## this line's stops (Main.redraw_line) instead of creating a new line.
+func begin_redraw(line: TrainLine) -> void:
+	if line == null or not main.lines.has(line):
+		return
+	set_tool(Tool.LINE)
+	redraw_target = line
+	# The game is paused while redrawing and the old route is hidden; _release_redraw undoes both.
+	main.push_modal_pause()
+	_redraw_paused = true
+	main.overlay.hidden_line = line
+	main.sfx.play("select")
+	_sync_mode()
 	queue_redraw()
 
 
-func cancel_pick() -> void:
-	if pick_train:
-		var t := pick_train
-		pick_train = null
-		picks_left = 0
-		var back := _reopen_setup
-		_reopen_setup = false
-		main.hud.refresh_info()
+## Leave redraw mode (if on): resume the game and show the old route again. Safe to call twice.
+func _release_redraw() -> void:
+	if _redraw_paused:
+		_redraw_paused = false
+		main.pop_modal_pause()
+		main.overlay.hidden_line = null
+	redraw_target = null
+
+
+## "+ Add stop" (Line panel): the next click on a track tile adds it as a stop of `line`, inserted
+## at `index` (-1 = appended as the last stop).
+func begin_add_stop(line: TrainLine, index := -1) -> void:
+	if line == null or not main.lines.has(line):
+		return
+	set_tool(Tool.SELECT)
+	add_stop_line = line
+	add_stop_index = index if index >= 0 and index <= line.waypoints.size() else -1
+	main.sfx.play("select")
+	_sync_mode()
+	queue_redraw()
+
+
+## Whether create / redraw mode (Line tool) is on (the mode hint is showing).
+func in_line_mode() -> bool:
+	return tool == Tool.LINE
+
+
+## Whether the add-stop pick mode is on.
+func in_add_stop_mode() -> bool:
+	return add_stop_line != null
+
+
+## The mode hint's Cancel button: discards the unfinished line (a redraw keeps the old line) or
+## leaves the add-stop pick mode.
+func cancel_mode() -> void:
+	if add_stop_line != null:
+		add_stop_line = null
+		_sync_mode()
 		queue_redraw()
-		if back and is_instance_valid(t):
-			main.hud.show_cargo_setup(t)  # Add stop from the setup dialog: go back to it
-		if main.hud.cargo_setup == null and main.setup_train == t:
-			main.end_setup()
+	elif tool == Tool.LINE:
+		set_tool(Tool.SELECT)
+
+
+## Add-stop mode click on c: append it as the last stop and leave the mode.
+func _add_stop_click(c: Vector2i) -> void:
+	if not Hex.in_bounds(c):
+		return
+	if not main.network.has(c):
+		main.hud.toast("Stops must be on track.")
+		main.sfx.play("error")
+		return
+	var line := add_stop_line
+	var at := _add_index(line)
+	if main.add_waypoint(line, at, c):
+		add_stop_line = null
+		_sync_mode()
+		queue_redraw()
+
+
+## The insert index of the pending add-stop (clamped; the end when appending).
+func _add_index(line: TrainLine) -> int:
+	if add_stop_index < 0 or add_stop_index > line.waypoints.size():
+		return line.waypoints.size()
+	return add_stop_index
+
+
+## Show or hide the mode hint strip for the current mode, and refresh the line preview.
+func _sync_mode() -> void:
+	if add_stop_line != null:
+		var at := _add_index(add_stop_line)
+		var text := "Click track to add a stop at the end"
+		if at == 0:
+			text = "Click track to add a stop at the start"
+		elif at < add_stop_line.waypoints.size():
+			text = "Click track to add a stop between %d and %d" % [at, at + 1]
+		main.hud.show_mode_hint(text, cancel_mode, Callable())
+	elif tool == Tool.LINE:
+		var text := CREATE_HINT
+		if redraw_target != null:
+			text = "Redraw %s: click stops · Enter to finish" % redraw_target.title()
+		main.hud.show_mode_hint(text, cancel_mode, finish_line)
+	else:
+		main.hud.hide_mode_hint()
+	_update_preview()
+
+
+## Feed the overlay the line being created or redrawn (including the hovered cell), or clear it.
+func _update_preview() -> void:
+	var cells: Array[Vector2i] = []
+	var col := Color(1, 1, 1, 0.9)
+	var hover_ok: bool = Hex.in_bounds(hover) and main.network.has(hover)
+	if tool == Tool.LINE:
+		if redraw_target != null:
+			col = Color(redraw_target.color.lightened(0.3), 0.95)
+		cells = line_cells.duplicate()
+		var closing: bool = line_cells.size() >= 2 and hover == line_cells[0]
+		if hover_ok and not closing and (cells.is_empty() or cells.back() != hover):
+			cells.append(hover)
+	elif add_stop_line != null:
+		col = Color(add_stop_line.color.lightened(0.3), 0.95)
+		for w in add_stop_line.waypoints:
+			cells.append(w)
+		if hover_ok:
+			cells.insert(_add_index(add_stop_line), hover)
+	var key := "%s|%s" % [str(cells), col]
+	if key == _preview_key:
+		return
+	_preview_key = key
+	main.overlay.preview_color = col
+	main.overlay.preview_waypoints = cells
 
 
 ## Kept as harmless shims: Main.place_track now shows its own "-$X" bubble on every tile as
@@ -140,6 +254,10 @@ func _update_speed(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_speed(delta)
+	if redraw_target != null and not main.lines.has(redraw_target):
+		set_tool(Tool.SELECT)  # the line was deleted meanwhile
+	if add_stop_line != null and not main.lines.has(add_stop_line):
+		set_tool(Tool.SELECT)
 	var h := Hex.from_pixel(get_global_mouse_position())
 	if dragging and _brushes():
 		# While brushing, the highlight follows what the brush would take (or stays on the
@@ -149,9 +267,9 @@ func _process(delta: float) -> void:
 	if h != hover:
 		hover = h
 		queue_redraw()
-	if main.selected_train:
-		queue_redraw()
-	var preview := tool != Tool.SELECT and not pick_train and Hex.in_bounds(hover)
+		if in_line_mode() or add_stop_line != null:
+			_update_preview()
+	var preview := tool != Tool.SELECT and Hex.in_bounds(hover)
 	var was_shown := ghost.visible
 	ghost.update_for(tool if preview else Tool.SELECT, hover, preview and _hover_valid(), drag_from())
 	if ghost.visible != was_shown:
@@ -183,27 +301,36 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_1: toggle_tool(Tool.TRACK)
 			KEY_2: toggle_tool(Tool.STATION)
-			KEY_3: toggle_tool(Tool.TRAIN)
-			KEY_4: toggle_tool(Tool.SIGN)
-			KEY_5: toggle_tool(Tool.BULLDOZE)
+			KEY_3: toggle_tool(Tool.LINE)
+			KEY_4: toggle_tool(Tool.BULLDOZE)
+			KEY_ENTER, KEY_KP_ENTER:
+				if tool == Tool.LINE:
+					finish_line()
 			KEY_F: main.toggle_finances()
 			KEY_SPACE: main.toggle_pause()
 			KEY_ESCAPE:
-				if pick_train:
-					_pick_cancel_hint()
-				else:
-					set_tool(Tool.SELECT)
-					main.deselect()
+				set_tool(Tool.SELECT)
+				main.deselect()
 
 
-## Right-click: never cancels stop picking; puts a tool away; with no tool it closes
-## the open panel, or (nothing selected) turns on Bulldoze.
+## Right-click: the Line tool removes the last waypoint (none left: puts the tool away); other
+## tools are put away; with no tool it closes the open panel, or (nothing selected) turns on Bulldoze.
 func on_right_click() -> void:
 	dragging = false
 	flush_drag_cost()
-	if pick_train:
-		_pick_cancel_hint()
-	elif tool != Tool.SELECT:
+	if add_stop_line != null:
+		cancel_mode()
+		return
+	if tool == Tool.LINE:
+		if line_cells.is_empty():
+			set_tool(Tool.SELECT)
+		else:
+			line_cells.pop_back()
+			main.sfx.play("close")
+			_update_preview()
+			queue_redraw()
+		return
+	if tool != Tool.SELECT:
 		set_tool(Tool.SELECT)
 	elif main.hud.info_visible():
 		main.deselect()
@@ -211,14 +338,9 @@ func on_right_click() -> void:
 		set_tool(Tool.BULLDOZE)
 
 
-func _pick_cancel_hint() -> void:
-	main.hud.toast("Click a station, or press Cancel to stop choosing stations.")
-	main.sfx.play("error")
-
-
 func _on_press(c: Vector2i) -> void:
-	if pick_train:
-		_pick_station(c)
+	if add_stop_line != null:
+		_add_stop_click(c)
 		return
 	match tool:
 		Tool.SELECT:
@@ -231,34 +353,12 @@ func _on_press(c: Vector2i) -> void:
 				flush_drag_cost()
 		Tool.STATION:
 			main.place_station(c)
-		Tool.TRAIN:
-			main.place_train(c)
-		Tool.SIGN:
-			main.place_sign(c)
+		Tool.LINE:
+			_line_click(c)
 		Tool.BULLDOZE:
 			dragging = true
 			_drag_last = c
 			main.bulldoze(c)
-
-
-func _pick_station(c: Vector2i) -> void:
-	if not main.stations.has(c):
-		main.hud.toast("Click on a station (outlined in yellow), or press Cancel.")
-		main.sfx.play("error")
-		return
-	if not main.add_stop(pick_train, main.stations[c]):
-		return
-	picks_left -= 1
-	if picks_left <= 0:
-		# Stops chosen: the setup dialog shows every stop of the route with its cargo.
-		var t := pick_train
-		pick_train = null
-		_reopen_setup = false
-		main.hud.show_cargo_setup(t)
-		if main.hud.cargo_setup == null and main.setup_train == t:
-			main.end_setup()  # nothing to ask (pass-through stops)
-	main.hud.refresh_info()
-	queue_redraw()
 
 
 ## A drag reached cell c (the brush target; NO_CELL between centres does nothing). Track
@@ -279,21 +379,73 @@ func _on_drag(c: Vector2i) -> void:
 		main.bulldoze(c)
 
 
+# ---------------------------------------------------------------- lines
+
+## Line tool click on c: add a stop (refused with a toast unless it is track connected to the
+## last stop), or finish (without adding c) when c is stop 1 again and there are 2+ stops.
+func _line_click(c: Vector2i) -> void:
+	if not Hex.in_bounds(c):
+		return
+	if not main.network.has(c):
+		main.hud.toast("Waypoints must be on track.")
+		main.sfx.play("error")
+		return
+	if line_cells.size() >= 2 and c == line_cells[0]:
+		finish_line()
+		return
+	if not line_cells.is_empty() and c == line_cells.back():
+		return
+	if not line_cells.is_empty() and main.network.find_path(line_cells.back(), c).is_empty():
+		main.hud.toast("That track isn't connected to the last waypoint.")
+		main.sfx.play("error")
+		return
+	line_cells.append(c)
+	main.sfx.play("select")
+	_update_preview()
+	queue_redraw()
+
+
+## Finish the picked stops (needs 2+; the line loops back to stop 1): create the line and open
+## its panel, or (redraw mode) replace the stops of redraw_target. Leaves the Line tool.
+func finish_line() -> void:
+	if tool != Tool.LINE:
+		return
+	if line_cells.size() < 2:
+		main.hud.toast("A line needs at least 2 stops.")
+		main.sfx.play("error")
+		return
+	if redraw_target != null:
+		var target := redraw_target
+		if not main.redraw_line(target, line_cells.duplicate()):
+			return  # Main said why
+		set_tool(Tool.SELECT)
+		main.select_line(target)
+		return
+	var line: TrainLine = main.create_line(line_cells.duplicate())
+	if line == null:
+		return  # Main said why
+	set_tool(Tool.SELECT)
+	main.hud.toast("Buy a train to run this line", 4.0)
+
+
 # ---------------------------------------------------------------- overlay
 
 func _hover_valid() -> bool:
 	match tool:
 		Tool.TRACK: return main.network.has(hover) or main.world.can_hold_track(hover)
 		Tool.STATION: return not main.stations.has(hover) and (main.network.has(hover) or main.world.can_hold_track(hover))
-		Tool.TRAIN: return main.network.has(hover)
-		Tool.SIGN: return not main.network.connected_dirs(hover).is_empty()
+		Tool.LINE:
+			if not main.network.has(hover):
+				return false
+			return line_cells.is_empty() or hover == line_cells.back() \
+				or not main.network.find_path(line_cells.back(), hover).is_empty()
 		Tool.BULLDOZE: return main.network.has(hover) or main.stations.has(hover)
 	return true
 
 
 ## The town under the cursor while no tool is active (its tiles glow, see _draw_town_glow).
 func _hover_town() -> Town:
-	if tool != Tool.SELECT or pick_train or not Hex.in_bounds(hover):
+	if tool != Tool.SELECT or not Hex.in_bounds(hover):
 		return null
 	return main.world.town_at.get(hover)
 
@@ -322,22 +474,10 @@ func _draw() -> void:
 	var glow := _hover_town()
 	if glow:
 		_draw_town_glow(glow)
-	var t: Train = main.selected_train
-	if t and is_instance_valid(t):
-		for i in t.stops.size():
-			var col: Color = UiKit.stop_color(i)
-			var p := Hex.center(t.stops[i]["station"].cell)
-			draw_polyline(_closed(Hex.corners(p, 0.92)), col, 5.0)
-			var tag := UiKit.stop_letter(i)
-			draw_string_outline(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(34), 6, Color.BLACK)
-			draw_string(font, p + Vector2(-10, -40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(34), col)
-	if pick_train:
-		for c in main.stations:
-			draw_polyline(_closed(Hex.corners(Hex.center(c), 0.9)), Color(1, 0.95, 0.3), 4.0)
 	if not Hex.in_bounds(hover):
 		return
 	var center := Hex.center(hover)
-	if tool == Tool.SELECT and not pick_train:
+	if tool == Tool.SELECT:
 		draw_polyline(_closed(Hex.corners(center, 0.96)), Color(1, 1, 1, 0.5), 2.0)
 		return
 	var valid := _hover_valid()
@@ -362,16 +502,21 @@ func _draw() -> void:
 		Tool.STATION:
 			if valid:
 				text = station_cost_text(hover)
-				var town: Town = main.world.town_near(hover)
+				var ext: Station = main.station_extend_target(hover)
+				var town: Town = ext.town if ext else main.world.town_near(hover)
 				if town:
 					for tc in town.tiles:
 						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.9)), Color(0.4, 0.9, 1.0), 3.0)
-		Tool.TRAIN:
+				if ext:
+					text = "Extending " + text
+					for tc in ext.tiles:
+						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.86)), Color(1.0, 0.9, 0.35), 4.0)
+		Tool.LINE:
 			if valid:
-				text = "$%d" % Config.integer("costs.train")
-		Tool.SIGN:
-			if valid:
-				text = "Flip sign" if main.network.signs.has(hover) else "One-way sign $%d" % Config.integer("costs.sign")
+				var closing: bool = line_cells.size() >= 2 and hover == line_cells[0]
+				text = "Finish (loops back to stop 1)" if closing else "Add stop %d" % (line_cells.size() + 1)
+			else:
+				text = "Needs track" if not main.network.has(hover) else "Not connected"
 		Tool.BULLDOZE:
 			text = bulldoze_text(hover)
 	if text != "":
@@ -406,13 +551,14 @@ func station_cost_text(c: Vector2i) -> String:
 func bulldoze_text(c: Vector2i) -> String:
 	if main.stations.has(c):
 		return "Remove station +%s" % GameData.format_money(main._refund_of("costs.station"))
-	if main.network.signs.has(c):
-		return "Remove sign +%s" % GameData.format_money(main._refund_of("costs.sign"))
 	if main.network.has(c):
 		for t in main.trains:
 			if t.cell == c or t.next_cell == c:
 				return "A train is on this track"
 		return "Remove track +%s" % GameData.format_money(main._refund_of("costs.track"))
+	var clear: int = main.clear_cost(c)
+	if clear > 0:
+		return "Clear %s -%s" % ["forest" if main.world.terrain_at(c) == GameData.Terrain.FOREST else "jungle", GameData.format_money(clear)]
 	return ""
 
 

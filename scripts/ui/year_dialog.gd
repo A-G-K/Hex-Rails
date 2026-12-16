@@ -20,7 +20,7 @@ func setup(rep: Dictionary, lost: bool, m) -> void:
 		["Expenditures", null, true],
 		["Construction", -rep["construction"], false],
 		["Annual tax", -rep["tax"], false],
-		["Upkeep (%d trains, %d stations, %d track, %d signs)" % [rep["trains"], rep["stations"], rep["track"], rep["signs"]], -rep["upkeep"], false],
+		["Upkeep (%d trains on %d lines, %d stations, %d track)" % [rep["trains"], rep["lines"], rep["stations"], rep["track"]], -rep["upkeep"], false],
 		["", null, false],
 		["Tax + upkeep due now", -rep["due"], false],
 		["Money before payment", rep["money_before"], false],

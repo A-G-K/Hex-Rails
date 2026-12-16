@@ -1,10 +1,11 @@
 class_name ToolIcon
 extends Control
 ## The picture on one toolbar button, drawn from the game's own art: a real piece of track (TrackTile.draw_rails) for Track, the station and locomotive
-## sprites, the sign arrow in its ring, and a dust puff with a red cross for Bulldoze.
+## sprite, a coloured polyline with dots for Line (drawn in code), and a dust puff with a red cross for Bulldoze.
 ## Also draws the tool's keybind number in the top-left corner.
 
 const PUFF := "res://assets/fx/puff.png"
+const LINE_COLOR := Color(0.35, 0.85, 1.0)
 const KEY_COLOR := Color(1.0, 0.9, 0.45)
 const KEY_FONT := 13  # small enough for the 64 px buttons
 
@@ -24,8 +25,6 @@ func _init(t: int, key: String) -> void:
 	add_to_group(TrainViews.LISTENERS)  # redraw with the 3D train once it is baked
 	match t:
 		BuildController.Tool.STATION: _tex_main = load(Station.TEXTURE)
-		BuildController.Tool.TRAIN: _tex_main = load(Train.SPRITES[1])
-		BuildController.Tool.SIGN: _tex_main = TrackSign.ARROW
 		BuildController.Tool.BULLDOZE: _tex_main = load(PUFF)
 
 
@@ -41,14 +40,15 @@ func _draw() -> void:
 			draw_set_transform(Vector2.ZERO)
 		BuildController.Tool.STATION:
 			_tex(_tex_main, c + Vector2(0, s * 0.04), s * 0.86)
-		BuildController.Tool.TRAIN:
-			# The 3D model heading down-left when baked (TrainViews), else the 2D sprite.
-			var ft := TrainViews.frame(Train.SPRITES[1], Vector2(-1, 0.6))
-			_tex(ft if ft else _tex_main, c + (Vector2(0, s * 0.08) if ft else Vector2.ZERO), s * 0.8)
-		BuildController.Tool.SIGN:
-			# The railway signal, foot at the bottom, its arrow pointing east as an example.
-			var k := s * 0.8 / TrackSign.HEIGHT
-			TrackSign.draw_signal(self, c + Vector2(0, TrackSign.HEIGHT * k * 0.5), Vector2.RIGHT, k)
+		BuildController.Tool.LINE:
+			# A coloured route with a dot on each waypoint.
+			var pts := PackedVector2Array([c + Vector2(-0.34, 0.26) * s, c + Vector2(-0.1, -0.2) * s,
+				c + Vector2(0.14, 0.12) * s, c + Vector2(0.34, -0.26) * s])
+			draw_polyline(pts, Color(0, 0, 0, 0.6), 9.0, true)
+			draw_polyline(pts, LINE_COLOR, 5.0, true)
+			for p in pts:
+				draw_circle(p, 6.5, Color(0.08, 0.1, 0.14))
+				draw_circle(p, 4.0, Color.WHITE)
 		BuildController.Tool.BULLDOZE:
 			_tex(_tex_main, c, s * 0.66, Color(0.85, 0.78, 0.68))
 			var a := s * 0.2

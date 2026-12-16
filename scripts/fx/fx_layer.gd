@@ -7,7 +7,7 @@ extends Node2D
 func bubble(where: Vector2, text: String, col: Color, size: int = 26, sub := "") -> void:
 	var l: Control
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.07, 0.1, 0.85)
+	sb.bg_color = Color(0.05, 0.07, 0.1, 0.85 * col.a)  # a see-through colour makes a see-through bubble
 	sb.set_corner_radius_all(14)
 	sb.set_content_margin_all(UiKit.gap(6))
 	sb.content_margin_left = UiKit.gap(12)

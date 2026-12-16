@@ -1,7 +1,7 @@
 extends Node2D
 ## Composition root. Builds the world, rail network, economy and UI, runs the game
 ## loop and the yearly tax, and exposes the player actions that tools and panels call
-## (place_track, place_station, place_train, route editing, bulldoze, signs...).
+## (place_track, place_station, train lines and their trains, bulldoze...).
 
 var economy: Economy
 var logistics: Logistics
@@ -14,17 +14,21 @@ var sfx: Sfx
 var screen_bob: ScreenBob
 var hud: Hud
 
-var stations := {}  # Vector2i -> Station
+var stations := {}  # Vector2i (every tile of a station) -> Station
 var trains: Array[Train] = []
+## Every train line, oldest first. Trains are bought per line (buy_line_train).
+var lines: Array[TrainLine] = []
 var town_labels: Array[TownLabel] = []
-var selected_train: Train
+## The selected line: drawn thick by the LineOverlay, its info is what the UI shows.
+var selected_line: TrainLine
+## Draws the lines on the map; the UI sets overlay.preview_waypoints while creating or editing one.
+var overlay: LineOverlay
 ## Towns added since the start (at year ends, or by tests); feeds GameData.towns_due.
 var towns_added := 0
 ## Towns added at the last year end, announced when the player presses Continue.
 var new_towns: Array[Town] = []
-## Train being set up (stop picking, then the cargo dialog), after placing it or Add
-## route. It stays selected but its panel is hidden until end_setup().
-var setup_train: Train
+## Line whose setup screen (cargo lists) is open (open_line_setup); the game is paused meanwhile.
+var setup_line: TrainLine
 ## Simulation speed: 0 = paused, else one of config speed.steps. See sim_delta().
 var speed := 1.0
 ## True once the player chose to keep playing after the win year (win dialog's Continue).
@@ -35,6 +39,8 @@ var _station_layer: Node2D
 var _label_layer: Node2D
 var _train_layer: Node2D
 var _next_train_number := 1
+var _next_line_number := 1
+var _line_click_cell := Vector2i(-1, -1)  # the tile of the last select_line_at click (clicking it again cycles)
 var _label_timer := 0.0
 var _info_timer := 0.0
 var _speed_before_pause := 1.0
@@ -82,13 +88,19 @@ func _ready() -> void:
 	network = TrackNetwork.new()
 	network.map = world
 	add_child(network)
+	overlay = LineOverlay.new()
+	overlay.main = self
+	overlay.network = network
+	add_child(overlay)
 	_station_layer = _layer()
 	_label_layer = _layer()
+	_label_layer.z_index = 50  # town labels above trains, badges, station names and the line overlay
 	_train_layer = _layer()
 	controller = BuildController.new()
 	controller.main = self
 	add_child(controller)
 	fx = FxLayer.new()
+	fx.z_index = 60  # bubbles above town labels
 	add_child(fx)
 	camera = CameraRig.new()
 	add_child(camera)
@@ -105,6 +117,9 @@ func _ready() -> void:
 			l.refresh())
 	logistics.fx = fx
 	logistics.sfx = sfx
+	logistics.label_top = func(town: Town) -> Vector2:
+		var l := label_for(town)
+		return l.top_point() if l != null else Hex.center(town.center) + Vector2(0, -30)
 
 	world.is_tile_free = func(c: Vector2i) -> bool: return not network.has(c) and not stations.has(c)
 	WorldGen.generate(world)
@@ -268,7 +283,12 @@ func _process(real_delta: float) -> void:
 
 
 func upkeep_now() -> int:
-	return GameData.upkeep_for(economy.year, trains.size(), stations.size(), network.tile_count(), network.signs.size())
+	return GameData.upkeep_for(economy.year, trains.size(), stations.size(), network.tile_count())
+
+
+## This year's expected train upkeep for one line (its trains' share of the year-end bill).
+func line_expenses(line: TrainLine) -> int:
+	return int(round(line.trains.size() * Config.num("upkeep.train") * GameData.upkeep_multiplier(economy.year)))
 
 
 ## The year clock ran out: preview the bill and show the report. The tax and upkeep are NOT
@@ -283,7 +303,7 @@ func _end_year() -> void:
 		"year": economy.year, "income": economy.year_stats["income"], "construction": economy.year_stats["construction"],
 		"refunds": economy.year_stats["refunds"], "deliveries": economy.year_stats["deliveries"],
 		"tax": tax, "upkeep": upkeep, "due": tax + upkeep, "money_before": economy.money,
-		"trains": trains.size(), "stations": stations.size(), "track": network.tile_count(), "signs": network.signs.size(),
+		"trains": trains.size(), "stations": stations.size(), "track": network.tile_count(), "lines": lines.size(),
 	}
 	controller.dragging = false
 	controller.flush_drag_cost()
@@ -336,6 +356,16 @@ func _finish_year() -> void:
 	economy.start_next_year()
 	for town in world.towns:
 		town.refill_demand()
+		town.year_imported = 0
+		town.year_exported = 0
+		town.year_profit = 0
+	for line in lines:
+		line.last_year_units = line.year_units
+		line.last_year_profit = line.year_profit
+		line.year_units = 0
+		line.year_profit = 0
+		line.last_year_by_res = line.year_by_res.duplicate(true)
+		line.year_by_res = {}
 	var changes := resource_changes()
 	_resource_snapshot = _take_resource_snapshot()
 	get_tree().paused = false
@@ -546,14 +576,21 @@ func give_refund(amount: int, where: Vector2) -> void:
 	fx.bubble(where, "+" + GameData.format_money(amount), Color(0.7, 0.9, 1.0), 18)
 
 
-## What bulldozing something that cost `cost_key` pays back: refund_rate of its base cost,
-## or all of it while the simulation is paused (speed 0). The build controller's bulldoze
-## hover text reads this too, so the number shown is the number paid.
+## What bulldozing something that cost `cost_key` pays back: refund_rate of its base cost (set per
+## difficulty), or all of it while the simulation is paused (speed 0) when refund_full_when_paused
+## is on (not on challenging). The build controller's bulldoze hover text reads this too, so the
+## number shown is the number paid.
 func _refund_of(cost_key: String, allow_full := true) -> int:
 	var cost := Config.integer(cost_key)
-	if allow_full and is_sim_paused():
+	if allow_full and is_sim_paused() and bool(Config.value("refund_full_when_paused")):
 		return cost
 	return int(cost * Config.num("refund_rate"))
+
+
+## What selling a train pays back: train_refund_rate of costs.train, in every difficulty and
+## paused or not.
+func train_refund() -> int:
+	return int(Config.integer("costs.train") * Config.num("train_refund_rate"))
 
 
 # ---------------------------------------------------------------- building
@@ -620,11 +657,19 @@ func place_station(c: Vector2i) -> Station:
 		hud.toast("Stations can't be built on mountains or towns.")
 		sfx.play("error")
 		return null
-	var town := station_town_at(c)  # null away from towns: a depot (interchange / waypoint)
+	var extend := station_extend_target(c)
+	var town := extend.town if extend else station_town_at(c)  # null away from towns: a depot
 	if not try_spend(station_cost(c), Hex.center(c)):
 		return null
 	if needs_track:
 		network.add_tile(c)
+	if extend:
+		extend.add_tile(c)
+		stations[c] = extend
+		_sync_lines()
+		screen_bob.pulse(Hex.center(c))
+		sfx.play("place")
+		return extend
 	var base := town.name if town else "Depot"
 	var station_name := base
 	var n := 2
@@ -635,75 +680,84 @@ func place_station(c: Vector2i) -> Station:
 	_station_layer.add_child(st)
 	st.setup(c, town, station_name)
 	stations[c] = st
+	_sync_lines()
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
 	return st
 
 
-func place_train(c: Vector2i) -> Train:
-	if not network.has(c):
-		hud.toast("Trains must be placed on a track tile.")
-		sfx.play("error")
+## The station a new station tile on c would join instead of standing alone: one next to c that
+## has room (fewer than station.max_tiles tiles, and stays connected). Null if c is a station
+## already or there is none; the new tile is then a separate station. The UI previews with this.
+func station_extend_target(c: Vector2i) -> Station:
+	if stations.has(c):
 		return null
-	if not try_spend(Config.integer("costs.train"), Hex.center(c)):
-		return null
-	var t := Train.new()
-	t.world = self
-	t.number = _next_train_number
-	_next_train_number += 1
-	t.cell = c
-	_train_layer.add_child(t)
-	trains.append(t)
-	economy.clock_started = true  # the year (and tax) clock starts with the first train
-	screen_bob.pulse(Hex.center(c))
-	sfx.play("place")
-	controller.set_tool(BuildController.Tool.SELECT)
-	deselect()
-	sfx.play("select")
-	controller.begin_stop_pick(t, 2)  # begin_setup; the Hud's PickBanner asks for stops A and B
-	return t
+	var best: Station = null
+	for d in 6:
+		var st: Station = stations.get(Hex.neighbor(c, d))
+		if st != null and st != best and st.can_extend_with(c) and (best == null or st.tiles.size() > best.tiles.size()):
+			best = st
+	return best
 
 
-func place_sign(c: Vector2i) -> bool:
-	if network.connected_dirs(c).is_empty():
-		hud.toast("Signs go on track tiles that connect to other track.")
-		sfx.play("error")
-		return false
-	if not network.signs.has(c) and not try_spend(Config.integer("costs.sign"), Hex.center(c)):
-		return false
-	network.cycle_sign(c)
-	screen_bob.pulse(Hex.center(c))
-	sfx.play("build")
-	return true
+## The distinct stations, each once (`stations` has an entry per tile).
+func station_list() -> Array[Station]:
+	var out: Array[Station] = []
+	for st in stations.values():
+		if not out.has(st):
+			out.append(st)
+	return out
 
 
-## Remove what is on c (station, then sign, then track). A station that is on any train's
-## route asks first (ConfirmDialog) unless `confirmed`: its Yes calls bulldoze(c, true).
+## What clearing the forest or jungle on c costs when bulldozing it (what laying track there
+## would clear; the same WorldMap.clear_cost): 0 when there is nothing to clear, or c has track or a
+## station (bulldozing those removes them instead). The bulldoze hover text reads this.
+func clear_cost(c: Vector2i) -> int:
+	if network.has(c) or stations.has(c) or not Hex.in_bounds(c):
+		return 0
+	return world.clear_cost(c)
+
+
+## Remove what is on c: a station tile (asks first when it is on a line, unless `confirmed`), else
+## track, else clear forest or jungle (for clear_cost). Refunds follow _refund_of.
 func bulldoze(c: Vector2i, confirmed := false) -> void:
 	if stations.has(c):
 		var st: Station = stations[c]
-		if not confirmed and _station_on_route(st):
+		var rest := st.tiles.filter(func(t): return t != c)
+		if not rest.is_empty() and not Station._connected(rest):
+			hud.toast("That would split the station.")
+			sfx.play("error")
+			return
+		if not confirmed and not lines_for_station(st).is_empty():
 			controller.dragging = false
-			hud.show_confirm("Station %s is on a train's route. Bulldoze it anyway? The stop is removed from every route." % st.display_name,
+			hud.show_confirm("Station %s is on a line. Bulldoze this tile anyway? %s" % [st.display_name,
+				"The stop is removed from every line." if rest.is_empty() else "The stop stays while the station has other tiles."],
 				func(): bulldoze(c, true), "Bulldoze")
 			return
 		for t in trains:
-			t.forget_station(st)
+			t.forget_cell(c)
 		stations.erase(c)
-		st.queue_free()
+		st.remove_tile(c)
+		if st.tiles.is_empty():
+			st.queue_free()
+		_sync_lines()
 		give_refund(_refund_of("costs.station"), Hex.center(c))
 		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 		sfx.play("build")
 		_after_route_change()
 		return
-	if network.signs.has(c):
-		network.remove_sign(c)
-		give_refund(_refund_of("costs.sign"), Hex.center(c))
-		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
-		sfx.play("build")
-		return
 	if not network.has(c):
+		var cost := clear_cost(c)
+		if cost > 0 and try_spend(cost, Hex.center(c)):
+			world.clear_forest(c)
+			screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
+			sfx.play("build")
 		return
+	for line in lines:
+		if line.waypoints.has(c):
+			hud.toast("This track is a waypoint of %s. Remove the waypoint first." % line.title())
+			sfx.play("error")
+			return
 	for t in trains:
 		if t.cell == c or t.next_cell == c:
 			hud.toast("A train is on this track. Move or sell it first.")
@@ -715,71 +769,286 @@ func bulldoze(c: Vector2i, confirmed := false) -> void:
 	sfx.play("build")
 
 
-## Whether any train has station st as a stop.
-func _station_on_route(st: Station) -> bool:
-	for t in trains:
-		for s in t.stops:
-			if s["station"] == st:
-				return true
-	return false
-
-
 # ---------------------------------------------------------------- trains & routes
 
-func add_stop(t: Train, st: Station) -> bool:
-	if not t.add_stop(st):
-		hud.toast("That station is already the stop before or after this one.")
+## Create a train line through `cells` (track cells in loop order; at least 2, every one with track,
+## consecutive ones different, and connected by track). Costs nothing: trains are bought per line
+## (buy_line_train). Returns the new line (selected), or null (toast + error sound).
+func create_line(cells: Array) -> TrainLine:
+	cells = _loop_cells(cells)
+	var why := _waypoints_problem(cells)
+	if why != "":
+		hud.toast(why)
+		sfx.play("error")
+		return null
+	var line := TrainLine.new(_next_line_number, TrainLine.pick_color(lines))
+	_next_line_number += 1
+	for c in cells:
+		line.waypoints.append(c)
+		line.stops.append(TrainLine.make_stop(c, stations))
+	lines.append(line)
+	select_line(line)
+	_after_route_change()
+	return line
+
+
+## Replace the line's waypoints with `cells` (loop order, same rules as create_line) and keep its
+## trains: each restarts at the line's first station stop and re-plans. A station that is still on the
+## line keeps its pick-up / drop-off lists. Refused with a toast + error sound. True on success.
+func redraw_line(line: TrainLine, cells: Array) -> bool:
+	if not lines.has(line):
+		return false
+	cells = _loop_cells(cells)
+	var why := _waypoints_problem(cells)
+	if why != "":
+		hud.toast(why)
 		sfx.play("error")
 		return false
+	var old_stops: Array[Dictionary] = line.stops.duplicate()
+	var used := {}
+	line.waypoints.clear()
+	line.stops.clear()
+	for c in cells:
+		var stop := TrainLine.make_stop(c, stations)
+		var st = stop["station"]
+		if st != null and not used.has(st):
+			for o in old_stops:
+				if o["station"] == st:
+					stop = o
+					break
+			used[st] = true
+		line.waypoints.append(c)
+		line.stops.append(stop)
+	line.sync_stations(stations)
+	line._path_key = ""
+	var first := line.first_station_index()
+	for t in line.trains:
+		t.stop_index = first
+		if t.state != Train.State.MOVING:
+			t.state = Train.State.MOVING
+			t.speed = 0.0
 	sfx.play("select")
 	_after_route_change()
 	return true
 
 
-func remove_stop(t: Train, i: int) -> void:
-	t.remove_stop(i)
+## The loop list without a trailing repeat of its first cell (lines loop back to stop 1 by themselves).
+func _loop_cells(cells: Array) -> Array:
+	var out := cells.duplicate()
+	if out.size() > 2 and out[-1] == out[0]:
+		out.pop_back()
+	return out
+
+
+func set_line_color(line: TrainLine, c: Color) -> void:
+	if line == null:
+		return
+	line.color = c
+	overlay.queue_redraw()
+	_after_route_change()
+
+
+## Glide the camera to the middle of the line's waypoints (zoom unchanged).
+func focus_line(line: TrainLine) -> void:
+	if line == null or line.waypoints.is_empty():
+		return
+	var sum := Vector2.ZERO
+	for c in line.waypoints:
+		sum += Hex.center(c)
+	camera.focus_on(sum / line.waypoints.size())
+
+
+func focus_cell(c: Vector2i) -> void:
+	camera.focus_on(Hex.center(c))
+
+
+## "" if `cells` can be a line's waypoints, else why not (a toast text).
+func _waypoints_problem(cells: Array) -> String:
+	if cells.size() < 2:
+		return "A line needs at least 2 waypoints."
+	for i in cells.size():
+		var c: Vector2i = cells[i]
+		if not network.has(c):
+			return "Waypoints must be on track."
+		if c == cells[(i + 1) % cells.size()]:
+			return "Neighbouring waypoints must differ."
+	for i in cells.size():
+		if network.find_path(cells[i], cells[(i + 1) % cells.size()]).is_empty():
+			return "The waypoints aren't all connected by track."
+	return ""
+
+
+## Insert a waypoint on `cell` so it becomes waypoint i of the line (0..size). The cell needs track
+## and a track path to its new neighbours. Refused with a toast + error sound otherwise.
+func add_waypoint(line: TrainLine, i: int, cell: Vector2i) -> bool:
+	if not lines.has(line) or i < 0 or i > line.size():
+		return false
+	var cells: Array = line.waypoints.duplicate()
+	cells.insert(i, cell)
+	return _apply_waypoints(line, cells, func(): line.insert_waypoint(i, cell, stations))
+
+
+## Put waypoint i of the line on another track cell (its cargo lists are kept only if it is the
+## same station). Refused like add_waypoint.
+func move_waypoint(line: TrainLine, i: int, cell: Vector2i) -> bool:
+	if not lines.has(line) or i < 0 or i >= line.size():
+		return false
+	var cells: Array = line.waypoints.duplicate()
+	cells[i] = cell
+	return _apply_waypoints(line, cells, func(): line.set_waypoint(i, cell, stations))
+
+
+## Swap waypoint i with the one before (dir -1) or after (dir +1) it in the loop.
+func reorder_waypoint(line: TrainLine, i: int, dir: int) -> bool:
+	if not lines.has(line):
+		return false
+	var cells: Array = line.waypoints.duplicate()
+	var j := i + dir
+	if absi(dir) != 1 or i < 0 or j < 0 or i >= cells.size() or j >= cells.size():
+		return false
+	cells[i] = line.waypoints[j]
+	cells[j] = line.waypoints[i]
+	return _apply_waypoints(line, cells, func(): line.swap_waypoint(i, dir))
+
+
+## Remove waypoint i. Refused (toast + error sound) if the line would have fewer than 2.
+func remove_waypoint(line: TrainLine, i: int) -> bool:
+	if not lines.has(line) or i < 0 or i >= line.size():
+		return false
+	if line.size() <= 2:
+		hud.toast("A line needs at least 2 waypoints.")
+		sfx.play("error")
+		return false
+	line.remove_waypoint(i)
+	sfx.play("close")
+	_after_route_change()
+	return true
+
+
+func _apply_waypoints(line: TrainLine, cells: Array, apply: Callable) -> bool:
+	var why := _waypoints_problem(cells)
+	if why != "":
+		hud.toast(why)
+		sfx.play("error")
+		return false
+	apply.call()
+	sfx.play("select")
+	_after_route_change()
+	return true
+
+
+## Buy a train for the line (costs.train): it starts on the line's first station tile (the first
+## waypoint if the line has no station), and the first one starts the year clock. Null if refused.
+func buy_line_train(line: TrainLine) -> Train:
+	if not lines.has(line):
+		return null
+	var idx := line.first_station_index()
+	# Always exactly on the first stop's tile (the waypoint cell); trains bought together queue
+	# there and each unloads/loads carriage by carriage in turn (Train._pick_next waits).
+	var c: Vector2i = line.waypoints[idx]
+	if not try_spend(Config.integer("costs.train"), Hex.center(c)):
+		return null
+	var t := Train.new()
+	t.world = self
+	t.number = _next_train_number
+	_next_train_number += 1
+	t.cell = c
+	t.line = line
+	t.stop_index = idx
+	t.state = Train.State.MOVING
+	_train_layer.add_child(t)
+	trains.append(t)
+	line.trains.append(t)
+	economy.clock_started = true  # the year (and tax) clock starts with the first train
+	screen_bob.pulse(Hex.center(c))
+	sfx.play("place")
+	_after_route_change()
+	return t
+
+
+## Sell the line's newest train (pays train_refund_rate of costs.train). False if it has none.
+func sell_line_train(line: TrainLine) -> bool:
+	if not lines.has(line) or line.trains.is_empty():
+		sfx.play("error")
+		return false
+	_remove_train(line.trains[-1], true)
+	sfx.play("close")
+	_after_route_change()
+	return true
+
+
+func _remove_train(t: Train, refund: bool) -> void:
+	trains.erase(t)
+	if t.line:
+		t.line.trains.erase(t)
+	if refund:
+		give_refund(train_refund(), t.position)
+	t.queue_free()
+
+
+## Delete a line and sell its trains (each refunded like sell_line_train).
+func delete_line(line: TrainLine) -> void:
+	if not lines.has(line):
+		return
+	for t in line.trains.duplicate():
+		_remove_train(t, true)
+	lines.erase(line)
+	if selected_line == line:
+		selected_line = null
+	if setup_line == line:
+		setup_line = null
+		_resume_after_setup()
 	sfx.play("close")
 	_after_route_change()
 
 
-## Move stop i of train t one place earlier (dir -1) or later (dir +1) in its loop; the train
-## keeps heading for the same stop. Refused (toast + error sound) if it would put the same
-## station twice in a row.
-func move_stop(t: Train, i: int, dir: int) -> bool:
-	if not t.move_stop(i, dir):
-		hud.toast("That would put the same station twice in a row.")
+## Add/remove a resource on stop i's pick-up or drop-off list of the line (kind: TrainLine.PICKUP /
+## DROPOFF). Only station stops carry cargo; a plain waypoint is refused.
+func toggle_stop_resource(line: TrainLine, i: int, kind: String, r: int) -> void:
+	if not lines.has(line) or i < 0 or i >= line.size() or line.station_at(i) == null:
 		sfx.play("error")
-		return false
-	sfx.play("select")
-	_after_route_change()
-	return true
-
-
-func cycle_stop_mode(t: Train, i: int) -> void:
-	t.cycle_stop_mode(i)
+		return
+	line.toggle_stop_resource(i, kind, r)
 	sfx.play("select")
 	_after_route_change()
 
 
-## Add/remove a resource on a stop's pick-up or drop-off list (kind: Train.PICKUP / DROPOFF).
-func toggle_stop_resource(t: Train, i: int, kind: String, r: int) -> void:
-	t.toggle_stop_resource(i, kind, r)
-	sfx.play("select")
-	_after_route_change()
+## Lines whose stops include station st.
+func lines_for_station(st: Station) -> Array[TrainLine]:
+	var out: Array[TrainLine] = []
+	for line in lines:
+		if line.has_station(st):
+			out.append(line)
+	out.sort_custom(func(a, b): return a.created_order > b.created_order)
+	return out
 
 
+## Lines that stop at any station of `town`.
+func lines_for_town(town: Town) -> Array[TrainLine]:
+	var out: Array[TrainLine] = []
+	for line in lines:
+		for s in line.stops:
+			if s["station"] != null and s["station"].town == town:
+				out.append(line)
+				break
+	out.sort_custom(func(a, b): return a.created_order > b.created_order)
+	return out
 
-func sell_train(t: Train) -> void:
-	trains.erase(t)
-	if setup_train == t:
-		setup_train = null
-		_resume_after_setup()
-	give_refund(_refund_of("costs.train", false), t.position)
-	if selected_train == t:
-		deselect()
-	if controller.pick_train == t:
-		controller.cancel_pick()
-	t.queue_free()
+
+## Lines that run over track cell c (its path or waypoint), newest first.
+func lines_at(c: Vector2i) -> Array[TrainLine]:
+	var out: Array[TrainLine] = []
+	for line in lines:
+		if line.covers(network, c):
+			out.append(line)
+	out.sort_custom(func(a, b): return a.created_order > b.created_order)
+	return out
+
+
+## Re-read the station under every waypoint (after stations were built or bulldozed).
+func _sync_lines() -> void:
+	for line in lines:
+		line.sync_stations(stations)
 
 
 ## Distance to the closest other train that is in t's way (see Train.conflict_distance).
@@ -794,30 +1063,66 @@ func _after_route_change() -> void:
 
 # ---------------------------------------------------------------- selection
 
-## Start setting up train t (BuildController.begin_stop_pick): select it (its stops are
-## outlined) and hide its panel, so the centred banner and cargo dialog have the screen.
-func begin_setup(t: Train) -> void:
-	if selected_train and selected_train != t and is_instance_valid(selected_train):
-		selected_train.selected = false
-	selected_train = t
-	t.selected = true
-	if setup_train == null and speed > 0.0:
-		# Setting up a train's cargo pauses the game; end_setup resumes it if the player
-		# hasn't touched the speed since (set_speed clears _setup_resume_speed).
+## Select a line (null deselects the line): the overlay draws it thick and opaque.
+func select_line(line: TrainLine, keep_click_cell := false) -> void:
+	selected_line = line if line != null and lines.has(line) else null
+	if not keep_click_cell:
+		_line_click_cell = Vector2i(-1, -1)
+	if selected_line:
+		sfx.play("select")
+		var shown = hud.info_content
+		if not (shown is LinePanel and shown.line == selected_line):
+			hud.show_info(LinePanel.new(self, selected_line))  # the Line panel on the right
+	controller.queue_redraw()
+	hud.refresh_info()
+
+
+## The tile of the last select_line_at click, or (-1, -1) (the Line panel's "Line k of n here").
+func line_click_cell() -> Vector2i:
+	return _line_click_cell
+
+
+## A click on track cell c: the first click picks the newest line running over it; clicking the
+## same tile again cycles to the next-newest, wrapping. Returns the line, or null (nothing selected
+## or changed) if no line runs there.
+func select_line_at(c: Vector2i) -> TrainLine:
+	var here := lines_at(c)
+	if here.is_empty():
+		_line_click_cell = Vector2i(-1, -1)
+		return null
+	var pick := here[0]
+	if c == _line_click_cell and selected_line != null and here.has(selected_line):
+		pick = here[(here.find(selected_line) + 1) % here.size()]
+	_line_click_cell = c
+	select_line(pick, true)
+	return pick
+
+
+## Open the setup screen (cargo lists of every stop) for the line: selects it and pauses the game
+## until the screen closes (end_line_setup). Refused while another line's setup is open.
+func open_line_setup(line: TrainLine) -> bool:
+	if line == null or not lines.has(line):
+		return false
+	if setup_line == line:
+		return true
+	if setup_line != null:
+		hud.toast("Finish setting up the line first.")
+		sfx.play("error")
+		return false
+	select_line(line)
+	if speed > 0.0:
+		# Setting up pauses the game; end_line_setup resumes it if the player hasn't touched the
+		# speed since (set_speed clears _setup_resume_speed).
 		_setup_resume_speed = speed
 		_apply_speed(0.0)
-	setup_train = t
-	# Deferred: Add stop's own button lives in the panel being hidden.
-	(func():
-		if setup_train == t:
-			hud.hide_info()).call_deferred()
+	setup_line = line
+	hud.show_line_setup(line)
+	return true
 
 
-## Setup of a train is over (cargo dialog closed, or picking cancelled or
-## ended with nothing to ask): the train stays selected (outlined on the map).
-func end_setup() -> void:
-	var t := setup_train
-	setup_train = null
+## The setup screen closed: resume the speed it paused (the Hud calls this).
+func end_line_setup() -> void:
+	setup_line = null
 	_resume_after_setup()
 
 
@@ -837,75 +1142,25 @@ func _resume_after_setup() -> void:
 		_apply_speed(prev)
 
 
-## Select train t: its stops are outlined on the map and its list row is lit.
-func select_train(t: Train) -> void:
-	deselect()
-	selected_train = t
-	t.selected = true
-	sfx.play("select")
-
-
-## Open the train setup screen (RouteCargoDialog) for train t: clicking a train on the map or
-## the list's Setup button. Selects it and pauses the game until Done. A train with no stops
-## asks for them first. Refused while another train is being set up.
-func open_train_setup(t: Train) -> bool:
-	if t == null or not is_instance_valid(t) or not trains.has(t):
-		return false
-	if (setup_train and setup_train != t) or controller.pick_train:
-		hud.toast("Finish setting up the train first.")
-		sfx.play("error")
-		return false
-	if setup_train == t:
-		return true
-	select_train(t)
-	if t.stops.is_empty():
-		controller.begin_stop_pick(t, 2)
-		return true
-	begin_setup(t)
-	hud.show_cargo_setup(t)
-	if hud.cargo_setup == null:
-		end_setup()
-	return true
-
-
-## The train list's click: glide the camera to train t and select it. Refused while a
-## train is being set up (stop picking or the setup screen).
-func focus_train(t: Train) -> bool:
-	if t == null or not is_instance_valid(t) or not trains.has(t):
-		return false
-	if setup_train or controller.pick_train:
-		hud.toast("Finish setting up the train first.")
-		sfx.play("error")
-		return false
-	camera.focus_on(t.position)
-	select_train(t)
-	return true
-
-
-## Sell train t after asking (the train list's Sell button).
-func confirm_sell_train(t: Train) -> void:
-	if t == null or not is_instance_valid(t):
-		return
-	hud.show_confirm("Sell train #%d for %s?" % [t.number, GameData.format_money(_refund_of("costs.train", false))],
-		func(): if is_instance_valid(t) and trains.has(t): sell_train(t), "Sell")
-
-
 func select_station_or_town(town: Town, st: Station) -> void:
 	deselect()
 	hud.show_info(StationPanel.new(self, town, st))
 	sfx.play("select")
 
 
+## Clear every selection (the line, the info panel).
 func deselect() -> void:
-	if selected_train and is_instance_valid(selected_train):
-		selected_train.selected = false
-	selected_train = null
-	controller.cancel_pick()
+	selected_line = null
+	_line_click_cell = Vector2i(-1, -1)
 	hud.hide_info()
 	controller.queue_redraw()
 
 
+## A click with no tool on world position `pos` / cell c: a train or track selects a line (see
+## select_line_at), a station or town opens its info panel, empty ground deselects.
 func select_at(pos: Vector2, c: Vector2i) -> void:
+	if setup_line:
+		return  # the setup screen is open: it owns the screen
 	var best: Train = null
 	var best_d := 45.0
 	for t in trains:
@@ -913,14 +1168,12 @@ func select_at(pos: Vector2, c: Vector2i) -> void:
 		if d < best_d:
 			best = t
 			best_d = d
-	if setup_train:
-		return  # the setup screen is open: it owns the screen
-	if best:
-		open_train_setup(best)
+	if best and best.line:
+		select_line(best.line)
 	elif stations.has(c):
 		var st: Station = stations[c]
 		select_station_or_town(st.town, st)
 	elif world.town_at.has(c):
 		select_station_or_town(world.town_at[c], null)
-	else:
+	elif select_line_at(c) == null:
 		deselect()

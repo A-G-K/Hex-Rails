@@ -39,7 +39,7 @@ func _config_checks() -> void:
 		var ps := GameData.resources_of_tier(t).map(GameData.price)
 		return ps.reduce(func(a, b): return a + b, 0.0) / ps.size()
 	U.check(avg.call(1) < avg.call(2) and avg.call(2) < avg.call(3), "higher tiers are worth more on average")
-	for key in ["start_money", "year_seconds", "costs.track", "costs.ocean_track", "costs.sign", "tax.base", "tax.growth_per_year",
+	for key in ["start_money", "year_seconds", "costs.track", "costs.ocean_track", "station.max_tiles", "train.unload_seconds", "train_refund_rate", "refund_rate","tax.base", "tax.growth_per_year",
 			"upkeep.train", "upkeep.growth_per_year", "train.capacity", "train.passing_speed_factor", "trade.station_storage_cap",
 			"town.growth", "finance_graph.sample_seconds", "speed.steps", "towns.start_count", "towns.start_radius",
 			"towns.max_per_year", "towns.min_distance", "towns.max_distance",
@@ -186,15 +186,19 @@ func _clock_checks(main) -> void:
 		"top bar says the year waits for the first train: " + main.hud._tax_label.text)
 	var line: Array = U.straight_land(main, 3)
 	U.build_path(main, line)
-	var t: Train = main.place_train(line[1])
-	U.check(t != null and eco.clock_started, "placing the first train starts the year clock")
-	main.controller.cancel_pick()
+	main.place_station(line[0])
+	main.place_station(line[2])
+	var tline: TrainLine = main.create_line([line[0], line[2]])
+	U.check(tline != null and not eco.clock_started, "creating a line (no train yet) doesn't start the year clock")
+	var t: Train = main.buy_line_train(tline)
+	U.check(t != null and eco.clock_started, "buying the first train starts the year clock")
 	for i in 10:
 		await process_frame
 	U.check(eco.year_time > yt and eco.game_time > gt, "the clock runs once a train is placed")
 	main.hud.update_top()
 	U.check(main.hud._tax_label.text.begins_with("Tax due in "), "top bar shows the countdown again: " + main.hud._tax_label.text)
-	main.sell_train(t)
+	main.sell_line_train(tline)
+	main.delete_line(tline)
 	var yt2: float = eco.year_time
 	for i in 10:
 		await process_frame
@@ -226,10 +230,10 @@ func _economy_checks(main) -> void:
 	U.check(GameData.tax_for_year(1) == Config.integer("tax.base"), "year 1 tax = base")
 	var rise := GameData.tax_for_year(2) - GameData.tax_for_year(1)
 	U.check(eco.tax_rise() == rise and rise > 0, "tax rise next year: +%d" % rise)
-	var u1 := GameData.upkeep_for(1, 2, 2, 10, 1)
-	var expect1 := 2 * Config.num("upkeep.train") + 2 * Config.num("upkeep.station") + 10 * Config.num("upkeep.track_tile") + Config.num("upkeep.sign")
+	var u1 := GameData.upkeep_for(1, 2, 2, 10)
+	var expect1 := 2 * Config.num("upkeep.train") + 2 * Config.num("upkeep.station") + 10 * Config.num("upkeep.track_tile")
 	U.check(u1 == int(round(expect1)), "upkeep formula year 1 = %d" % u1)
-	var u3 := GameData.upkeep_for(3, 2, 2, 10, 1)
+	var u3 := GameData.upkeep_for(3, 2, 2, 10)
 	U.check(u3 == int(round(expect1 * pow(Config.num("upkeep.growth_per_year"), 2))) and u3 > u1, "upkeep grows each year (%d -> %d)" % [u1, u3])
 	# History buckets
 	var before: int = eco.history.size()

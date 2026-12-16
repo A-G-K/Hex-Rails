@@ -3,11 +3,12 @@ extends CanvasLayer
 ## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
 ## one flat bottom strip (tool buttons, a "?" controls-help button and the speed buttons; every
 ## explanation lives in tooltips), info panel host (right), toasts and dialogs,
-## the stop-picking banner (PickBanner), the cargo setup dialog after picking stops
-## (RouteCargoDialog, left) and the bulldoze frame and cursor icon (ToolCursor).
+## the mode hint strip while a line is created or redrawn (ModeHint), the line setup screen
+## (RouteCargoDialog, centre), the compact bottom-left list of lines (LineList) and the bulldoze
+## frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
-## Panels themselves live in StationPanel, FinancePanel, YearDialog, NewTownsDialog and WinDialog (all ModalDialog), plus show_confirm;
-## a train opens the setup screen (RouteCargoDialog).
+## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, NewTownsDialog and WinDialog (all ModalDialog), plus show_confirm;
+## a line's Cargo button opens the setup screen (RouteCargoDialog).
 
 var main  # Main node
 
@@ -23,11 +24,11 @@ var settings_dialog: SettingsDialog  # from the top-left SettingsButton, or null
 var settings_button: Button
 var _endless_label: Label
 var stepper: ProgressStepper  # years 1..goal.win_year, top centre
-var info_content: Control  # the StationPanel currently shown
-var pick_banner: PickBanner
-var cargo_setup: RouteCargoDialog  # open cargo setup dialog, or null
-var train_list: TrainList  # bottom-left list of every train (above the bottom strip)
-const SETUP_MAX_WIDTH := 1500.0   # the train setup dialog's widest size
+var info_content: Control  # the LinePanel or StationPanel currently shown
+var mode_hint: ModeHint  # strip under the year panel while a line is created or redrawn
+var cargo_setup: RouteCargoDialog  # open line setup screen, or null
+var line_list: LineList  # bottom-left list of every line (above the bottom strip)
+const SETUP_MAX_WIDTH := 1500.0   # the line setup screen's widest size
 var tool_cursor: ToolCursor
 
 var _money_label: Label
@@ -51,7 +52,7 @@ var speed_bar: SpeedBar
 var _start_hint: Label  # "Unpause to Start the Year"
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
-const TOOL_NAMES := ["Select", "Track", "Station", "Train", "Sign", "Bulldoze"]
+const TOOL_NAMES := ["Select", "Track", "Station", "Line", "Bulldoze"]
 const TOOL_BUTTON_SIZE := Vector2(64, 64)
 const HELP_BUTTON_SIZE := Vector2(48, 64)
 const MONEY_FONT := 24  # design size of the money in the bottom strip
@@ -75,7 +76,7 @@ static func tool_button_name(t: int) -> String:
 	return "Tool_" + TOOL_NAMES[t]
 
 
-## Number key for a tool: Track 1 … Bulldoze 5 (matches BuildController._unhandled_input).
+## Number key for a tool: Track 1 … Bulldoze 4 (matches BuildController._unhandled_input).
 static func tool_key(t: int) -> int:
 	return t
 
@@ -93,19 +94,17 @@ static func toolbar_tools() -> Array[int]:
 func tool_hint(t: int) -> String:
 	match t:
 		BuildController.Tool.SELECT:
-			return "Click a train, town or station to see it; pick a tool to build."
+			return "Click a train, line, town or station to see it; pick a tool to build."
 		BuildController.Tool.TRACK:
 			return "Drag to lay track; drag onto other track to join it. $%d/tile · forest +$%d · jungle +$%d · marsh +$%d · river bridge +$%d · ocean +$%d." % [
 				Config.integer("costs.track"), Config.integer("costs.forest_clear"), Config.integer("costs.jungle_clear"),
 				Config.integer("costs.marsh_build"), Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
 		BuildController.Tool.STATION:
 			return "$%d. Place it on track, or on open land to lay the track too. Next to a town it trades with that town and shares its stock with the town's other stations; elsewhere it is a depot for interchanges and waypoints." % Config.integer("costs.station")
-		BuildController.Tool.TRAIN:
-			return "$%d. Place on track, then click stations for stops A and B." % Config.integer("costs.train")
-		BuildController.Tool.SIGN:
-			return "$%d. Click a track tile to make it one-way: trains only leave the way the arrow points. Click again to turn it." % Config.integer("costs.sign")
+		BuildController.Tool.LINE:
+			return "Create a train line: click track tiles (usually stations) to add its waypoints in order, then press Enter or click the last one again. Trains run the line as a loop. Then buy trains for it from its panel. Right-click removes the last waypoint."
 		_:
-			return "Removes a station, then a sign, then track (%d%% refund, or a full refund while the game is paused). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
+			return "Removes a station tile, then track, or clears forest and jungle for a fee (%d%% refund on removals). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
 
 
 ## Tooltip of a tool button: "Track [1]: what it does and costs".
@@ -120,7 +119,7 @@ func controls_help_text() -> String:
 		"",
 		"WASD / arrows / middle-drag: move the map",
 		"Wheel: zoom",
-		"1-5: tools (press again to put away)",
+		"1-4: tools (press again to put away)",
 		"Esc / right-click: put the tool away",
 		"Right-click with nothing selected: bulldoze",
 		"Space: pause",
@@ -147,13 +146,9 @@ func _ready() -> void:
 	_build_toolbar()
 	_build_info()
 	_build_settings_button()
-	train_list = TrainList.new(main)
-	root.add_child(train_list)
-	train_list.resized.connect(relayout_train_list)
+	_build_line_list()
+	_build_mode_hint()
 	_build_toast()
-	pick_banner = PickBanner.new(main)
-	pick_banner.name = "PickBanner"
-	root.add_child(pick_banner)
 	finance_panel = FinancePanel.new()
 	finance_panel.economy = main.economy
 	finance_panel.visible = false
@@ -353,7 +348,7 @@ func _build_toolbar() -> void:
 			relayout_info()
 		if cargo_setup:
 			relayout_cargo_setup()
-		relayout_train_list())
+		relayout_line_list())
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 12)
@@ -386,10 +381,9 @@ func apply_ui_scale() -> void:
 func _on_resized() -> void:
 	root.size = UiKit.ui_size(main)
 	relayout_info()
-	relayout_train_list()
+	relayout_line_list()
 	relayout_cargo_setup()
-	if pick_banner and pick_banner.visible:
-		refresh_pick_banner.call_deferred()
+	relayout_mode_hint()
 	if _toast and _toast.modulate.a > 0.01:
 		toast(_toast.text)
 	if finance_panel:
@@ -575,10 +569,10 @@ func toast(text: String, duration: float = 3.0) -> void:
 	_toast.offset_right = 0
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_toast.size = Vector2.ZERO
-	# Below the stop-picking banner while it is up.
+	# Below the mode hint strip while it is up.
 	var top := below_year()
-	if pick_banner and pick_banner.visible:
-		top = pick_banner.get_global_rect().end.y + UiKit.gap(8)
+	if mode_hint and mode_hint.visible:
+		top = mode_hint.get_global_rect().end.y + UiKit.gap(8)
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, int(top))
 	_toast.modulate.a = 1.0
 	if _toast_tween:
@@ -637,8 +631,7 @@ func relayout_info() -> void:
 
 
 func refresh_info() -> void:
-	refresh_pick_banner()
-	refresh_train_list()
+	refresh_line_list()
 	if cargo_setup and not cargo_setup.refresh():
 		close_cargo_setup()
 	if _info.visible and info_content and info_content.has_method("refresh"):
@@ -648,73 +641,95 @@ func refresh_info() -> void:
 		finance_panel.refresh()
 
 
-# ---------------------------------------------------------------- train list
+# ---------------------------------------------------------------- line list
 
-func refresh_train_list() -> void:
-	if train_list:
-		train_list.refresh()
-		if train_list.visible:
-			relayout_train_list()  # rows may have grown or shrunk
+func _build_line_list() -> void:
+	line_list = LineList.new(main)
+	root.add_child(line_list)  # after the toolbar, so it draws over its left end
 
 
-func relayout_train_list() -> void:
-	_place_train_list.call_deferred()
+func refresh_line_list() -> void:
+	if line_list:
+		line_list.refresh()
+		if line_list.visible:
+			relayout_line_list()  # rows may have grown or shrunk
+
+
+func relayout_line_list() -> void:
+	_place_line_list.call_deferred()
 
 
 ## Flush in the screen's bottom-left corner (left and bottom edges). It overlaps the left end
 ## of the centred bottom strip and draws over it (added after the toolbar).
-func _place_train_list() -> void:
-	if not train_list or not _toolbar:
+func _place_line_list() -> void:
+	if not line_list or not _toolbar:
 		return
-	var sz := train_list.get_combined_minimum_size()
-	if train_list.size != sz:
-		train_list.size = sz  # also shrinks it after a collapse or a removed row
+	var sz := line_list.get_combined_minimum_size()
+	if line_list.size != sz:
+		line_list.size = sz  # also shrinks it after a collapse or a removed row
 	var pos := Vector2(0.0, roundf(UiKit.ui_size(root).y - sz.y))
-	if train_list.position != pos:
-		train_list.position = pos
+	if line_list.position != pos:
+		line_list.position = pos
 
 
-# ---------------------------------------------------------------- stop picking
+# ---------------------------------------------------------------- mode hint
 
-## Show/hide and re-word the banner for BuildController's current pick.
-func refresh_pick_banner() -> void:
-	var was := pick_banner.visible
-	pick_banner.refresh()
-	if pick_banner.visible:
-		# Centred on screen; when a panel is open (Add stop) centred in the space left of it.
-		pick_banner.size = Vector2.ZERO
-		pick_banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		var vp := UiKit.ui_size(root)
-		var right := _info.get_global_rect().position.x - 12.0 if _info.visible else vp.x
-		var w := pick_banner.get_combined_minimum_size().x
-		pick_banner.position = Vector2(maxf(12.0, (right - w) * 0.5), below_year())
-	if was != pick_banner.visible and _toast.modulate.a > 0.01:
-		toast(_toast.text)  # move the toast clear of the banner
+func _build_mode_hint() -> void:
+	mode_hint = ModeHint.new()
+	root.add_child(mode_hint)
 
 
-## Open the train setup dialog for train t (every stop of its route). Replaces any open
-## one; does nothing if every stop passes through.
-func show_cargo_setup(t: Train) -> void:
+## Show the strip while a line is created or redrawn; Cancel runs `on_cancel`, Done `on_done`.
+func show_mode_hint(text: String, on_cancel: Callable, on_done := Callable()) -> void:
+	mode_hint.show_text(text, on_cancel, on_done)
+	relayout_mode_hint()
+
+
+func hide_mode_hint() -> void:
+	mode_hint.hide_hint()
+
+
+func mode_hint_visible() -> bool:
+	return mode_hint != null and mode_hint.visible
+
+
+func relayout_mode_hint() -> void:
+	_place_mode_hint.call_deferred()
+
+
+func _place_mode_hint() -> void:
+	if mode_hint and mode_hint.visible:
+		mode_hint.place(below_year(), UiKit.ui_size(root))
+
+
+# ---------------------------------------------------------------- line setup
+
+## Main.open_line_setup(line) calls this to show the line's setup screen (cargo lists of every
+## station stop). The line panel steps aside while it is open; with no station on the line there
+## is nothing to set up, so the setup ends at once.
+func show_line_setup(line: TrainLine) -> void:
 	close_cargo_setup(false)
-	var d := RouteCargoDialog.new(main, t)
+	var d := RouteCargoDialog.new(main, line)
 	if not d.has_steps():
 		d.free()
+		toast("This line has no stations to set up. Add a station stop first.", 4.0)
+		main.end_line_setup.call_deferred()
 		return
 	cargo_setup = d
 	root.add_child(d)
-	relayout_cargo_setup()  # centre it between the year panel and the toolbar
+	_info.visible = false
+	relayout_cargo_setup()
 
 
-## Close the setup dialog. end_setup false keeps the train in setup (Add stop picks a
-## station and the dialog comes back).
+## Close the setup screen (and end the line setup when `end_setup`).
 func close_cargo_setup(end_setup := true) -> void:
 	if cargo_setup:
-		var t := cargo_setup.train
 		root.remove_child(cargo_setup)
 		cargo_setup.queue_free()
 		cargo_setup = null
-		if end_setup and main.setup_train == t:
-			main.end_setup()
+		_info.visible = info_content != null
+	if end_setup and main.setup_line:
+		main.end_line_setup()
 
 
 func relayout_cargo_setup() -> void:

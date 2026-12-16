@@ -114,14 +114,21 @@ func can_hold_track(c: Vector2i) -> bool:
 
 ## Cost of laying track on a bare tile.
 func track_cost(c: Vector2i) -> int:
-	var cost := Config.integer("costs.track")
+	var cost := Config.integer("costs.track") + clear_cost(c)
 	match terrain_at(c):
-		T.FOREST: cost += Config.integer("costs.forest_clear")
-		T.JUNGLE: cost += Config.integer("costs.jungle_clear")
 		T.MARSH: cost += Config.integer("costs.marsh_build")
 		T.RIVER: cost += Config.integer("costs.river_bridge")
 		T.WATER: cost += Config.integer("costs.ocean_track")
 	return cost
+
+
+## What clearing the terrain on c costs: forest and jungle (what laying track, or bulldozing, clears
+## to grass); 0 for anything else. track_cost includes it.
+func clear_cost(c: Vector2i) -> int:
+	match terrain_at(c):
+		T.FOREST: return Config.integer("costs.forest_clear")
+		T.JUNGLE: return Config.integer("costs.jungle_clear")
+	return 0
 
 
 ## Track clears forest and jungle to grass (marsh stays marsh).

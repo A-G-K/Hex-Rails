@@ -3,7 +3,10 @@ extends VBoxContainer
 ## Info panel for a town and/or a station: production, demand, growth progress and the goods
 ## in stock (the town's shared inventory, which all its stations use: Station.storage /
 ## Town.storage, capped per good at trade.inventory_cap_per_resource). Titles and the
-## "Station serving" line show the town's flag (UiKit.town_name).
+## "Station serving" line show the town's flag (UiKit.town_name). Under the growth line a town
+## shows "This year: imported N · exported N · profit $X", and a "Lines" list (the station's lines,
+## or the town's when only the town is shown) of line-coloured buttons (StationLine<n>) that open
+## each line's panel.
 
 var main
 var town: Town
@@ -12,6 +15,9 @@ var station: Station
 var _prod: VBoxContainer
 var _dem: VBoxContainer
 var _growth: Label
+var _year: Label
+var _lines_box: VBoxContainer
+var _lines_key := ""
 var _storage: VBoxContainer
 
 
@@ -35,7 +41,7 @@ func _init(m, t: Town, st: Station) -> void:
 		serving.add_child(UiKit.town_name(t, 15, UiKit.TEXT_2))
 		add_child(serving)
 	elif st:
-		add_child(UiKit.hint("Not near a town. Set a train's stop here to Drop off to store goods for another train to collect, or Pass through to use it as a waypoint."))
+		add_child(UiKit.hint("Not near a town. A line can drop goods off here to store them for another line to collect, or just pass through as a waypoint."))
 	if t:
 		add_child(UiKit.section("Produces  (per year · in stock now)"))
 		_prod = VBoxContainer.new()
@@ -45,7 +51,14 @@ func _init(m, t: Town, st: Station) -> void:
 		add_child(_dem)
 		_growth = UiKit.label("", 14, Color(0.8, 0.9, 0.6))
 		add_child(_growth)
+		_year = UiKit.label("", 14, Color(0.8, 0.9, 0.6))
+		_year.name = "TownYear"
+		add_child(_year)
 	if st or t:
+		add_child(UiKit.section("Lines"))
+		_lines_box = VBoxContainer.new()
+		_lines_box.name = "StationLines"
+		add_child(_lines_box)
 		add_child(UiKit.section("In stock  (shared by all of %s's stations)" % t.name if t else "Stored at station"))
 		_storage = VBoxContainer.new()
 		add_child(_storage)
@@ -69,6 +82,9 @@ func refresh() -> bool:
 		else:
 			_growth.text = "Level %d - %d / %d units delivered to grow (unlocks tier %d)" % [
 				town.level, town.delivered, int(step["deliveries_needed"]), int(step["unlocks_tier"])]
+		_year.text = "This year: imported %d · exported %d · profit %s" % [town.year_imported, town.year_exported, GameData.format_money(town.year_profit)]
+	if _lines_box:
+		_refresh_lines()
 	if station:
 		UiKit.clear(_storage)
 		var stored := Cargo.summary(station.storage)
@@ -77,3 +93,24 @@ func refresh() -> bool:
 		for r in stored:
 			_storage.add_child(UiKit.resource_row(r, str(stored[r])))
 	return true
+
+
+## The line buttons, rebuilt only when the set of lines changes (so a click is never lost).
+func _refresh_lines() -> void:
+	var ls: Array = main.lines_for_station(station) if station else main.lines_for_town(town)
+	var key := ",".join(PackedStringArray(ls.map(func(l: TrainLine) -> String: return str(l.number))))
+	if key == _lines_key:
+		return
+	_lines_key = key
+	UiKit.clear(_lines_box)
+	if ls.is_empty():
+		_lines_box.add_child(UiKit.label("no lines stop here yet", 14, UiKit.TEXT_2))
+		return
+	var flow := HFlowContainer.new()
+	for l: TrainLine in ls:
+		var line := l
+		var b := UiKit.line_button(line, func(): main.select_line(line))
+		b.name = "StationLine%d" % line.number
+		b.tooltip_text = UiKit.tip("Open %s." % line.title())
+		flow.add_child(b)
+	_lines_box.add_child(flow)

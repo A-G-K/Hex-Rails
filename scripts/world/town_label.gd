@@ -6,6 +6,7 @@ extends PanelContainer
 ## appeared at the last year end carry a gold "NEW" tag next to the name (set_new).
 
 const MAX_SHOWN := 5   # kinds of stored goods shown in the "Has" row
+const ICON_GAP := 2    # extra px between one good (icon + number) and the next
 const NEW_COLOR := Color(1.0, 0.82, 0.3)
 
 var town: Town
@@ -29,11 +30,11 @@ func _init(t: Town) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, 0.78)
 	sb.set_corner_radius_all(8)
-	sb.set_content_margin_all(UiKit.gap(6))
+	sb.set_content_margin_all(UiKit.gap(1))
 	add_theme_stylebox_override("panel", sb)
 	_box = VBoxContainer.new()
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_box.add_theme_constant_override("separation", UiKit.gap(2))
+	_box.add_theme_constant_override("separation", UiKit.gap(-4))
 	add_child(_box)
 	town.changed.connect(rebuild)
 	rebuild()
@@ -48,13 +49,13 @@ func rebuild() -> void:
 	var head := HBoxContainer.new()
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.alignment = BoxContainer.ALIGNMENT_CENTER
-	head.add_theme_constant_override("separation", UiKit.gap(4))
+	head.add_theme_constant_override("separation", UiKit.gap(0))
 	_box.add_child(head)
 	if is_new:
 		var tag := Label.new()
 		tag.name = "NewTag"
 		tag.text = "NEW"
-		tag.add_theme_font_size_override("font_size", UiKit.size(14))
+		tag.add_theme_font_size_override("font_size", UiKit.size(12))
 		tag.add_theme_color_override("font_color", Color(0.12, 0.09, 0.02))
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = NEW_COLOR
@@ -65,21 +66,21 @@ func rebuild() -> void:
 		head.add_child(tag)
 	var flag := TextureRect.new()
 	flag.name = "Flag"
-	flag.texture = TownFlag.texture(town, 32)
+	flag.texture = TownFlag.texture(town, 22)
 	flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	flag.custom_minimum_size = Vector2(48, 32)
+	flag.custom_minimum_size = Vector2(33, 22)
 	flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(flag)
 	var title := Label.new()
 	title.text = town.name + ("  " + "★".repeat(town.level - 1) if town.level > 1 else "")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", UiKit.size(22))
+	title.add_theme_font_size_override("font_size", UiKit.size(18))
 	head.add_child(title)
 	var role := Label.new()
 	role.name = "Role"
 	role.text = town.role_name()
-	role.add_theme_font_size_override("font_size", UiKit.size(13))
+	role.add_theme_font_size_override("font_size", UiKit.size(12))
 	role.add_theme_color_override("font_color", PRODUCER_COLOR if town.role == Town.Role.PRODUCER else CONSUMER_COLOR)
 	head.add_child(role)
 	_box.add_child(_row("Makes", "make", town.production.keys(), Color(0.6, 1.0, 0.6)))
@@ -96,23 +97,23 @@ func _has_row() -> HBoxContainer:
 	hb.name = "HasRow"
 	hb.mouse_filter = Control.MOUSE_FILTER_PASS  # needs the mouse to show its tooltip
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", UiKit.gap(3))
+	hb.add_theme_constant_override("separation", UiKit.gap(-3))
 	var l := Label.new()
 	l.text = "Has"
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
-	l.add_theme_font_size_override("font_size", UiKit.size(14))
+	l.add_theme_font_size_override("font_size", UiKit.size(12))
 	hb.add_child(l)
 	_has_keys = _stored_keys()
 	_has_hidden = _hidden_kinds()
 	_has_numbers.clear()
 	for r in _has_keys:
-		var icon := GameData.make_icon(r, 24)
+		var icon := GameData.make_icon(r, 20)
 		hb.add_child(icon)
 		var n := Label.new()
 		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		n.add_theme_font_size_override("font_size", UiKit.size(15))
-		n.custom_minimum_size.x = 22
+		n.add_theme_font_size_override("font_size", UiKit.size(13))
+		n.custom_minimum_size.x = 18 + ICON_GAP  # +2 px before the next good's icon
 		if GameData.tier(r) > 1:
 			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 		hb.add_child(n)
@@ -121,13 +122,13 @@ func _has_row() -> HBoxContainer:
 		var more := Label.new()
 		more.text = "+%d" % _hidden_kinds()
 		more.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		more.add_theme_font_size_override("font_size", UiKit.size(15))
+		more.add_theme_font_size_override("font_size", UiKit.size(13))
 		hb.add_child(more)
 	if _has_keys.is_empty():
 		var none := Label.new()
 		none.text = "-"
 		none.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		none.add_theme_font_size_override("font_size", UiKit.size(15))
+		none.add_theme_font_size_override("font_size", UiKit.size(13))
 		hb.add_child(none)
 	_has_row_node = hb
 	return hb
@@ -151,17 +152,17 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 	var hb := HBoxContainer.new()
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", UiKit.gap(3))
+	hb.add_theme_constant_override("separation", UiKit.gap(-3))
 	var l := Label.new()
 	l.text = caption
 	l.add_theme_color_override("font_color", col)
-	l.add_theme_font_size_override("font_size", UiKit.size(14))
+	l.add_theme_font_size_override("font_size", UiKit.size(12))
 	hb.add_child(l)
 	for r in res_list:
-		hb.add_child(GameData.make_icon(r, 24))
+		hb.add_child(GameData.make_icon(r, 20))
 		var n := Label.new()
-		n.add_theme_font_size_override("font_size", UiKit.size(15))
-		n.custom_minimum_size.x = 22
+		n.add_theme_font_size_override("font_size", UiKit.size(13))
+		n.custom_minimum_size.x = 18 + ICON_GAP  # +2 px before the next good's icon
 		if GameData.tier(r) > 1:
 			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 		hb.add_child(n)
@@ -209,6 +210,11 @@ func has_new_tag() -> bool:
 func set_zoom_scale(s: float) -> void:
 	_scale = s
 	scale = Vector2.ONE * s
+
+
+## World point just above the label's top edge (centred), where sale bubbles start.
+func top_point() -> Vector2:
+	return Hex.center(town.center) + Vector2(0, -75 - size.y * _scale - 8.0)
 
 
 func _place() -> void:
