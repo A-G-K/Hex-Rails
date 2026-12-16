@@ -33,7 +33,19 @@ if [[ ! -f $TEMPLATE ]]; then
   fail "export templates missing"
 fi
 
-LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
+# In a worktree, export_presets.cfg's res://builds/templates/ doesn't exist: link the main checkout's
+# templates in for the export and remove the link (and an empty builds/) when the script exits.
+LINKED=no
+if [[ "$MAIN" != "$(pwd)" && ! -e builds/templates ]]; then
+  mkdir -p builds
+  ln -s "$MAIN/builds/templates" builds/templates
+  LINKED=yes
+fi
+cleanup_link() {
+  if [[ $LINKED == yes ]]; then rm -f builds/templates; rmdir builds 2>/dev/null || true; fi
+}
+
+LOG=$(mktemp); trap 'rm -f "$LOG"; cleanup_link' EXIT
 echo "== import check"
 godot --headless --path . --quit >"$LOG" 2>&1 || true
 if grep -qE "SCRIPT ERROR|Parse Error" "$LOG"; then cat "$LOG"; fail "import check found script errors"; fi

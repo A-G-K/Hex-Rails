@@ -83,7 +83,8 @@ assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
 builds/              exported games (git-ignored, .gdignore'd); see BUILDING.md
                      builds/templates/4.7.2.stable/ holds the Windows export templates
-tools/               dev scripts (build.sh: versioned Windows build into the main checkout's builds/, run before commits)
+tools/               dev scripts (build.sh: versioned Windows build into the main checkout's builds/, run before commits;
+                     in a worktree it links the main checkout's builds/templates in for the export)
 export_presets.cfg   export presets ("Windows Desktop")
 paseo.json           Paseo scripts: play, editor, import-check (buttons in the Paseo UI)
 ```

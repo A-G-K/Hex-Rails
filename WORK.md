@@ -1673,3 +1673,10 @@ Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, test
 ## 2026-12-17: "+ Add stop" hover text 2 px smaller
 
 - `ui/line_panel.gd`: the "+" button's hover font size 24 → 22 (resting "+" stays 18). Checked: import check clean.
+
+## 2026-12-17: tools/build.sh links export templates in worktrees
+
+- From a worktree the export failed ("Custom release template not found"): export_presets.cfg points at
+  res://builds/templates/, which only exists in the main checkout. `tools/build.sh` now symlinks
+  `$MAIN/builds/templates` to `builds/templates` when run in a worktree and removes the link (and an empty builds/)
+  on exit. Checked: a worktree build gave BUILD OK and left no builds/ behind. Files: tools/build.sh, CLAUDE.md, BUILDING.md.
