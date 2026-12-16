@@ -29,6 +29,8 @@ agents so they show in the Paseo UI; see "Agents and snapshots".
    step 2 without waiting for confirmation.
 2. **Execute only after explicit approval** ("proceed", "go ahead", "continue", "yes"). Anything else, such as a
    question, a comment or a changed request, means revise the plan and ask again.
+   - **Implementation always runs on Opus at medium effort**, in a fork or in a Paseo agent (see
+     "Paseo agents").
    - Use one fork for a small task. When the work splits by layer or feature, start one Paseo agent per part
      (see "Paseo agents"). Give each the approved plan, its own files and the "Rules" section.
    - Put code in the right place (see "Rules"). Finish with the import check
@@ -279,6 +281,8 @@ Which suites to pick when the user asks:
 tasks stay as forks (they need this conversation; a Paseo agent starts cold).
 - Call `list_profiles` first and use the profile the user names or whose notes fit. If there are none, use
   `claude/opus` and tell the user.
+- Implementation agents run on Opus at medium effort: `claude/opus` with the medium thinking option
+  (`settings.thinkingOptionId`; check the exact id with `inspect_provider` if unsure).
 - Mode: `acceptEdits` for implementation agents, `auto` for test and playtest agents. Never `bypassPermissions`
   unless the user asks for it.
 - The prompt must stand alone: the approved plan (or run path and suites), the files it owns, the "Rules"

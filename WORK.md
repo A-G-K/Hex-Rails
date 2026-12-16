@@ -1557,3 +1557,8 @@ A build made in a Paseo worktree stayed in that worktree's git-ignored `builds/`
 Asked: project instructions for implementing a `need-to-change-vX.Y.Z` file.
 - `CLAUDE.md`: new subsection after process step 4: read the file without editing it, plan and decide one fork vs how many Paseo agents (by layer, with shared-file owners), then the normal process from step 2.
 - Tests: none (docs only).
+
+## 2026-12-16: Implementation runs on Opus at medium effort (doc-only)
+Asked: always use Opus at medium effort when implementing.
+- `CLAUDE.md` process step 2 and "Paseo agents": implementation forks and Paseo agents run on Opus at medium effort (Paseo: `claude/opus` with the medium `thinkingOptionId`).
+- Tests: none (docs only).
