@@ -3,6 +3,23 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.6 (2026-12-17)
+
+- **Must-have quotas:** from year 3, 1–2 towns a year must have a number of their wants satisfied (shown in red on
+  their label). A dialog lists them at the start of the year, a red banner warns in the last minute, and missing one
+  ends the game. Casual starts them later; Challenging picks more towns.
+- **Train congestion:** trains never share a tile (loaded carriages count too), queue behind each other, and wait at
+  junctions until their path is clear. They take a detour when there is one, and only pass through another train
+  (slowly) when there is no other way, such as on single track.
+- **Even drop-offs:** goods dropped at several stations are split evenly between them. Trains have at most 3 carriages.
+- **Smoother track dragging:** diagonal and vertical drags no longer skip tiles, and horizontal drags stay straight
+  instead of zig-zagging.
+- **Quicker lines:** click two stops to create a line; add more from the Line panel (Redraw is unchanged).
+- **Towns grow at year end:** level-ups and new goods appear only when a year ends. Wants and makes grow with how well
+  you served them. A new tier 2 product is often wanted by a far-away town.
+- **Shorter year-start summary:** the 3 biggest town changes, at most 2 goods each.
+- **"Easy" is now "Casual".**
+
 ## v0.2.5 (2026-12-16)
 
 - **Train lines:** trains are no longer placed. Use the new Line tool (key 3) to click waypoints along track (usually

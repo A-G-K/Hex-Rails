@@ -7,6 +7,7 @@ var economy: Economy
 var logistics: Logistics
 var world: WorldMap
 var network: TrackNetwork
+var traffic: Traffic  # which train holds each tile, junction reservations (see Traffic)
 var controller: BuildController
 var camera: CameraRig
 var fx: FxLayer
@@ -60,7 +61,9 @@ var _modal_resume_speed := 0.0
 var awaiting_year_start := false
 ## Set before the scene is added (tests): don't show the difficulty dialog, play on normal.
 var skip_difficulty := false
-var _resource_snapshot := {}  # Town -> {production, demand}: what towns made and wanted at the year's start
+var _resource_snapshot := {}  # Town -> {production, demand, level}: what towns made and wanted at the year's start
+## Must-have quotas (from year quota.start_year): towns whose wants must be satisfied each year.
+var quotas := Quotas.new()
 var restarting := false  # set by restart(): the old scene must not simulate before it is freed
 
 
@@ -88,6 +91,10 @@ func _ready() -> void:
 	network = TrackNetwork.new()
 	network.map = world
 	add_child(network)
+	traffic = Traffic.new()  # before the train layer: Traffic updates before trains move each frame
+	traffic.name = "Traffic"
+	traffic.main = self
+	add_child(traffic)
 	overlay = LineOverlay.new()
 	overlay.main = self
 	overlay.network = network
@@ -148,6 +155,9 @@ func set_difficulty(preset: String) -> bool:
 	sfx.play("select")
 	hud.close_difficulty_dialog()
 	hud.update_top()
+	if quotas.is_empty() and economy.year >= Config.integer("quota.start_year"):
+		_roll_quotas_if_due()  # only when a preset starts quotas in year 1
+		_show_quotas()
 	if speed == 0.0 and _fresh_start:
 		_show_start_hint()
 	return true
@@ -244,10 +254,9 @@ func _on_zoom(z: float) -> void:
 		label.set_zoom_scale(s)
 
 
+## A town levelled up (at year end, in _finish_year): a bubble over it; the changes dialog lists it.
 func _on_town_grew(step: Dictionary, town: Town) -> void:
 	fx.bubble(Hex.center(town.center), "%s grew to level %d!" % [town.name, int(step["level"])], Color(1.0, 0.9, 0.4), 22)
-	hud.toast("%s grew! It now trades tier %d goods." % [town.name, int(step["unlocks_tier"])], 4.0)
-	sfx.play("year")
 
 
 # ---------------------------------------------------------------- loop
@@ -263,7 +272,6 @@ func _process(real_delta: float) -> void:
 	if restarting:
 		return  # restart() unpaused the tree; the reload happens at the end of this frame
 	var delta := sim_delta(real_delta)
-	Town.year_fraction_left = economy.year_time_left() / economy.year_seconds()  # part batch for products gained by growth
 	for town in world.towns:
 		town.tick(delta)
 		if delta > 0.0:
@@ -295,6 +303,16 @@ func line_expenses(line: TrainLine) -> int:
 ## paid yet: _finish_year() pays them once the year dialog (and the new-towns dialog, if
 ## towns appeared) have been closed. A bill the player can't cover loses the game.
 func _end_year() -> void:
+	var failed := quotas.unmet_towns()
+	if not failed.is_empty():
+		# A must-have quota was missed: the game is lost before any tax is charged.
+		controller.dragging = false
+		controller.flush_drag_cost()
+		economy.game_over = true
+		get_tree().paused = true
+		sfx.play("error")
+		hud.show_quota_failed(failed)
+		return
 	var tax := economy.tax()
 	var upkeep := upkeep_now()
 	_year_tax = tax
@@ -355,10 +373,12 @@ func _finish_year() -> void:
 		return
 	economy.start_next_year()
 	for town in world.towns:
-		town.refill_demand()
+		town.refill_demand()  # wants/makes grow with last year's deliveries and pick-ups
 		town.year_imported = 0
 		town.year_exported = 0
 		town.year_profit = 0
+	for town in world.towns.duplicate():
+		town.check_growth()  # level-ups happen only here, so the changes dialog shows them
 	for line in lines:
 		line.last_year_units = line.year_units
 		line.last_year_profit = line.year_profit
@@ -368,60 +388,103 @@ func _finish_year() -> void:
 		line.year_by_res = {}
 	var changes := resource_changes()
 	_resource_snapshot = _take_resource_snapshot()
+	_roll_quotas_if_due()
 	get_tree().paused = false
 	# Every year starts paused: the player unpauses when ready (HUD: "Unpause to Start the Year").
 	set_speed(0.0)
 	awaiting_year_start = true
 	if not changes.is_empty():
-		hud.show_resource_changes(changes)
+		hud.show_resource_changes(changes)  # the quota dialog follows its OK
+	else:
+		_show_quotas()
 
 
-## OK on the resource-changes dialog: close it; the year stays paused until the player unpauses.
+## OK on the resource-changes dialog: close it, then show the year's must-have quotas if any;
+## the year stays paused until the player unpauses.
 func close_resource_changes() -> void:
 	sfx.play("close")
 	hud.close_resource_changes_dialog()
+	_show_quotas()
+
+
+## From year quota.start_year, pick this year's must-have quota towns (Quotas.roll_year).
+func _roll_quotas_if_due() -> void:
+	if economy.year >= Config.integer("quota.start_year"):
+		quotas.roll_year(world.towns)
+
+
+## Year start: list the must-have quotas (QuotaDialog) when there are any.
+func _show_quotas() -> void:
+	if not quotas.is_empty():
+		hud.show_quota_dialog(quotas.active)
+
+
+## OK on the quota dialog: close it; the year stays paused until the player unpauses.
+func close_quota_dialog() -> void:
+	sfx.play("close")
+	hud.close_quota_dialog()
 
 
 ## What each town makes and wants per year right now, to diff against at the next year's start.
 func _take_resource_snapshot() -> Dictionary:
 	var out := {}
 	for t in world.towns:
-		out[t] = {"production": t.production.duplicate(), "demand": t.demand_cap.duplicate()}
+		out[t] = {"production": t.production.duplicate(), "demand": t.demand_cap.duplicate(), "level": t.level}
 	return out
 
 
-## Per town, what changed since the last snapshot (the year's start): [{town, lines: [{res, text,
-## color}]}], towns with no change left out. Towns that appeared since aren't listed (the
-## new-towns dialog covers them).
+## Max towns and lines per town in the year-start changes dialog.
+const CHANGES_MAX_TOWNS := 3
+const CHANGES_MAX_LINES := 2
+## Ranking weights: a level-up beats any new good, a new good beats any amount change.
+const _RANK_LEVEL := 1.0e9
+const _RANK_NEW := 1.0e6
+
+
+## The biggest changes since the last snapshot (the year's start), at most CHANGES_MAX_TOWNS towns
+## ranked biggest first (level-up, then a new or lost good, then the largest yearly-amount
+## change): [{town, level (new level if it levelled up this year end, else 0), lines: [{res,
+## color, text}] (at most CHANGES_MAX_LINES, biggest first)}]. Towns with no change are left out,
+## and so are towns that appeared since (the new-towns dialog covers them).
 func resource_changes() -> Array:
-	var out := []
+	var ranked := []
 	for t in world.towns:
 		if not _resource_snapshot.has(t):
 			continue
 		var was: Dictionary = _resource_snapshot[t]
-		var lines := []
-		_diff_lines(lines, was["production"], t.production, "Now makes", "Makes", "No longer makes", UiKit.PICKUP_COLOR)
-		_diff_lines(lines, was["demand"], t.demand_cap, "Now wants", "Wants", "No longer wants", UiKit.DROPOFF_COLOR)
-		if not lines.is_empty():
-			out.append({"town": t, "lines": lines})
-	return out
+		var cands := []  # [score, line]
+		_diff_lines(cands, was["production"], t.production, "Makes", UiKit.PICKUP_COLOR)
+		_diff_lines(cands, was["demand"], t.demand_cap, "Wants", UiKit.DROPOFF_COLOR)
+		var level := t.level if t.level > int(was.get("level", t.level)) else 0
+		if cands.is_empty() and level == 0:
+			continue
+		cands.sort_custom(func(a, b): return a[0] > b[0])
+		var score: float = (_RANK_LEVEL * level) + (cands[0][0] if not cands.is_empty() else 0.0)
+		var lines := cands.slice(0, CHANGES_MAX_LINES).map(func(c): return c[1])
+		ranked.append([score, {"town": t, "level": level, "lines": lines}])
+	ranked.sort_custom(func(a, b): return a[0] > b[0])
+	return ranked.slice(0, CHANGES_MAX_TOWNS).map(func(e): return e[1])
 
 
-func _diff_lines(lines: Array, old: Dictionary, now: Dictionary, new_text: String, change_text: String, lost_text: String, col: Color) -> void:
+## Adds [score, {res, color, text}] for each good whose yearly amount changed between `old` and
+## `now`: "Makes Planks 60/yr", "No longer wants Grain", "Wants Grain 80 → 120/yr".
+func _diff_lines(cands: Array, old: Dictionary, now: Dictionary, verb: String, col: Color) -> void:
 	var keys := {}
 	for r in old:
 		keys[r] = true
 	for r in now:
 		keys[r] = true
-	var order := keys.keys()
-	order.sort()
-	for r in order:
+	for r in keys:
+		var res_name: String = GameData.res(r)["name"]
 		if not old.has(r):
-			lines.append({"res": r, "color": col, "text": "%s %s" % [new_text, Town.per_year_text(int(now[r]))]})
+			cands.append([_RANK_NEW + int(now[r]), {"res": r, "color": col,
+				"text": "%s %s %s" % [verb, res_name, Town.per_year_text(int(now[r]))]}])
 		elif not now.has(r):
-			lines.append({"res": r, "color": col, "text": lost_text})
+			cands.append([_RANK_NEW + int(old[r]), {"res": r, "color": col,
+				"text": "No longer %s %s" % [verb.to_lower(), res_name]}])
 		elif int(old[r]) != int(now[r]):
-			lines.append({"res": r, "color": col, "text": "%s %d → %s" % [change_text, int(old[r]), Town.per_year_text(int(now[r]))]})
+			cands.append([absf(int(now[r]) - int(old[r])), {"res": r, "color": col,
+				"text": "%s %s %d → %s" % [verb, res_name, int(old[r]), Town.per_year_text(int(now[r]))]}])
 
 
 ## Win dialog's Continue: keep playing past the goal year with no end, then show that year's
@@ -488,6 +551,8 @@ func restart() -> void:
 	hud.close_confirm()
 	hud.close_settings()
 	hud.close_resource_changes_dialog()
+	hud.close_quota_dialog()
+	hud.close_quota_failed_dialog()
 	hud.close_difficulty_dialog()
 	get_tree().paused = false
 	get_tree().reload_current_scene()

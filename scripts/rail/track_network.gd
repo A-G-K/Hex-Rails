@@ -83,6 +83,15 @@ func remove_tile(c: Vector2i) -> void:
 	_touch()
 
 
+## A junction: a track tile with more than two links (see Traffic's junction clusters).
+func is_junction(c: Vector2i) -> bool:
+	var m: int = masks.get(c, 0)
+	var n := 0
+	for d in 6:
+		n += (m >> d) & 1
+	return n > 2
+
+
 func connected_dirs(c: Vector2i) -> Array[int]:
 	var out: Array[int] = []
 	for d in 6:
@@ -105,7 +114,9 @@ func can_exit(c: Vector2i, d: int) -> bool:
 ## Empty if unreachable. A->B and B->A always use the same tiles: the search runs from the
 ## lower-id end and the other direction is its reverse. The result is cached per network
 ## version; do not modify it.
-func find_path(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+## `avoid` (cell -> anything): tiles the route may not enter (a detour around other trains, see
+## Traffic). Such searches run a -> b, aren't cached, and are empty if b itself is avoided.
+func find_path(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if not masks.has(a) or not masks.has(b):
 		return out
@@ -113,6 +124,8 @@ func find_path(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 		_path_cache.clear()
 		_cache_version = version
 		_build_cost_tables()
+	if not avoid.is_empty():
+		return out if avoid.has(b) else _search(a, b, avoid)
 	var key := Hex.id(a) * Hex.W * Hex.H + Hex.id(b)
 	if _path_cache.has(key):
 		return _path_cache[key]
@@ -186,8 +199,9 @@ func _corner_cost(u: Vector2, v: Vector2, top: float) -> float:
 ## Dijkstra from a to b over states (tile, direction we entered it by), so corners can be priced.
 ## Step cost: length (anchor -> edge midpoint -> anchor) / allowed speed (terrain of both tiles)
 ## plus the corner losses at the edge midpoint and at the anchor we leave. Ties go to the
-## lower state (tile id, entry direction), so the result is deterministic.
-func _search(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+## lower state (tile id, entry direction), so the result is deterministic. Tiles in `avoid` are
+## never entered.
+func _search(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var anchors := {}
 	var start := Hex.id(a) * 7 + 6
@@ -217,6 +231,8 @@ func _search(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 			if not can_exit(c, d):
 				continue
 			var n := Hex.neighbor(c, d)
+			if avoid.has(n):
+				continue
 			var na: Vector2 = _anchor_cached(anchors, n)
 			var mid := edge_mid(c, n)
 			var allowed := _max_speed * minf(tc, _terrain_speed(n))

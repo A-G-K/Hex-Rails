@@ -35,16 +35,19 @@ var year_profit := 0
 var flag := {}
 ## The map this town is on (set by WorldMap.add_town); used for the first-tier-2 rule.
 var map: WorldMap
-## Share of the current year still to run (1 at the start, 0 at year end). Main sets it every
-## frame; a town that grows mid-year gets only this share of a new product's yearly batch.
-static var year_fraction_left := 1.0
+## res -> units the town bought this year (Town.accept adds; reset by refill_demand). Decides
+## want_satisfied (must-have quotas) and how much each want grows at year end.
+var bought := {}
+## Must-have quota: how many of its wants must be satisfied this year (0 = none). Mirrors
+## Main.quotas (set by Quotas) so the town label can show it.
+var quota_need := 0
 
 
 ## Pass 1 of the town's economy: clears production, stock and demand (so it can be re-rolled),
 ## sets the role (`new_role` < 0 rolls it with town.producer_chance) and rolls the tier 1
 ## products. Wants come later, from roll_wants, once every town's products are known.
 func roll_makes(new_role := -1) -> void:
-	for d in [production, stock, demand, demand_year, demand_cap, permanent]:
+	for d in [production, stock, demand, demand_year, demand_cap, permanent, bought]:
 		d.clear()
 	if new_role < 0:
 		role = Role.PRODUCER if randf() < Config.num("town.producer_chance") else Role.CONSUMER
@@ -88,10 +91,9 @@ func role_name() -> String:
 	return role_key().capitalize()
 
 
-func _add_production(r: int, batch_fraction := 1.0) -> void:
-	var span: Vector2 = GameData.res(r)["per_year"]
+func _add_production(r: int) -> void:
 	production[r] = _roll_production(r)
-	stock[r] = _to_step(production[r] * batch_fraction, 0)
+	stock[r] = production[r]
 
 
 ## `v` rounded to a multiple of town.amount_step, at least `min_steps` steps.
@@ -144,24 +146,51 @@ static func per_year_text(n: int) -> String:
 
 
 ## Per-frame hook. Nothing accrues continuously any more: produced stock is a yearly batch
-## (refill_demand) and demand is refilled once a year too.
+## (refill_demand), demand is refilled once a year too, and growth waits for the year end.
 func tick(_delta: float) -> void:
 	pass
 
 
-## Year end (called by Main._finish_year): full reset. Every product re-rolls its yearly batch
-## and the stock is replaced by it (leftover stock dropped); every demand (permanent wants
-## included) re-rolls its yearly quota and is refilled to it. The inventory (`storage`) is
-## NOT touched and carries into the new year.
+## Year end (called by Main._finish_year, before check_growth): wants and makes grow with how
+## well they were served. Each product's batch becomes old × (1 + town.make_growth_factor × share
+## of last year's batch picked up), and each want's yearly amount old × (1 + town.want_growth_factor
+## × share of last year's amount bought), both rounded to town.amount_step (at least one step).
+## The stock is replaced by the new batch (leftover dropped), demand refilled, `bought` cleared.
+## The inventory (`storage`) is NOT touched and carries into the new year.
 func refill_demand() -> void:
+	var make_f := Config.num("town.make_growth_factor")
+	var want_f := Config.num("town.want_growth_factor")
 	for r in production:
-		production[r] = _roll_production(r)
+		var old := int(production[r])
+		var picked := clampf(float(old - int(stock[r])) / maxf(1.0, old), 0.0, 1.0)
+		production[r] = _to_step(old * (1.0 + make_f * picked))
 		stock[r] = production[r]
 	for r in demand:
-		demand_year[r] = _roll_demand(r)
+		var cap := int(demand_cap[r])
+		var got := clampf(float(bought.get(r, 0)) / maxf(1.0, cap), 0.0, 1.0)
+		demand_year[r] = _to_step(int(demand_year[r]) * (1.0 + want_f * got))
 		demand_cap[r] = _quota(r)
 		demand[r] = demand_cap[r]
+	bought.clear()
 	changed.emit()
+
+
+## Whether the town has bought at least quota.want_fill_share of its yearly amount of r this
+## year (rounded up): what a must-have quota counts as a satisfied want.
+func want_satisfied(r: int) -> bool:
+	if not demand_cap.has(r):
+		return false
+	var needed := ceili(Config.num("quota.want_fill_share") * int(demand_cap[r]))
+	return int(bought.get(r, 0)) >= needed
+
+
+## How many of the town's wants are satisfied this year (see want_satisfied).
+func wants_satisfied() -> int:
+	var n := 0
+	for r in demand:
+		if want_satisfied(r):
+			n += 1
+	return n
 
 
 ## Units of r in the shared inventory.
@@ -183,14 +212,15 @@ func take(r: int, amount: int) -> int:
 	return n
 
 
-## Deliver up to `amount` units; returns how many the town accepted.
+## Deliver up to `amount` units; returns how many the town accepted. Only counts them: growth
+## happens at year end (check_growth).
 func accept(r: int, amount: int) -> int:
 	if not demand.has(r) or amount <= 0:
 		return 0
 	var n := mini(amount, int(demand[r]))
 	demand[r] -= n
 	delivered += n
-	_check_growth()
+	bought[r] = int(bought.get(r, 0)) + n
 	return n
 
 
@@ -206,11 +236,16 @@ func next_growth() -> Dictionary:
 	return {}
 
 
-func _check_growth() -> void:
+## Year end (Main._finish_year, after refill_demand): level up for every growth step whose
+## deliveries_needed has been reached. Returns true if the town grew.
+func check_growth() -> bool:
+	var grew_any := false
 	var step := next_growth()
 	while not step.is_empty() and delivered >= int(step["deliveries_needed"]):
 		_grow(step)
+		grew_any = true
 		step = next_growth()
+	return grew_any
 
 
 func _grow(step: Dictionary) -> void:
@@ -221,9 +256,11 @@ func _grow(step: Dictionary) -> void:
 	var r := GameData.pick_weighted_resource(own, t)
 	if first or randf() < float(step.get("produce_chance", 0.5)):
 		if r >= 0:
-			_add_production(r, year_fraction_left)
+			_add_production(r)
 			if first:
 				map.pending_want = r  # the next new town must want this new product
+			elif map != null and randf() < Config.num("town.growth_far_want_chance"):
+				map.add_far_want(r, self)  # else ensure_makes_wanted picks the nearest town
 	else:
 		# Only a good some town already makes can be wanted; if there is none, make something instead.
 		var pool: Array = map.wantable_goods(t) if map != null else []
@@ -231,6 +268,8 @@ func _grow(step: Dictionary) -> void:
 		if w >= 0:
 			_add_demand(w, true)
 		elif r >= 0:
-			_add_production(r, year_fraction_left)
+			_add_production(r)
+			if map != null and randf() < Config.num("town.growth_far_want_chance"):
+				map.add_far_want(r, self)
 	grew.emit(step)
 	changed.emit()

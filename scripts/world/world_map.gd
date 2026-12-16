@@ -218,6 +218,26 @@ func wantable_goods(tier := 0) -> Array[int]:
 	return out
 
 
+## Growth gave `producer` the new product r: a town in the farthest third (by Hex.distance from
+## the producer) that neither makes nor wants r gets a permanent want for it. Returns false
+## (ensure_makes_wanted then picks the nearest town) when no such town exists.
+func add_far_want(r: int, producer: Town) -> bool:
+	var others: Array[Town] = []
+	for t in towns:
+		if t != producer:
+			others.append(t)
+	if others.is_empty():
+		return false
+	others.sort_custom(func(a: Town, b: Town) -> bool:
+		return Hex.distance(a.center, producer.center) > Hex.distance(b.center, producer.center))
+	var far := others.slice(0, maxi(1, ceili(others.size() / 3.0)))
+	var cands := far.filter(func(t: Town) -> bool: return not t.production.has(r) and not t.demand.has(r))
+	if cands.is_empty():
+		return false
+	(cands.pick_random() as Town).add_demand(r, true)
+	return true
+
+
 ## Resources some town makes that no other town wants.
 func unmet_makes() -> Array[int]:
 	var out: Array[int] = []

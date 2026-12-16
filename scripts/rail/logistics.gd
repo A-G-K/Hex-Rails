@@ -6,7 +6,9 @@ extends RefCounted
 ## 1. Drop off: cargo on this stop's drop-off list goes into the station's storage (the
 ##    town's shared inventory, or the station's own when townless), up to
 ##    trade.inventory_cap_per_resource for each resource; at a town the cap stretches to
-##    what the town still wants (Town.wanted). Anything over that stays aboard. Nothing is
+##    what the town still wants (Town.wanted). When several stops drop the same resource before
+##    the next stop picks it up, each takes an even share (ceil(aboard / stops left), see
+##    drop_chain); the last takes the rest. Anything over that stays aboard. Nothing is
 ##    paid on arrival: towns buy only in town_consume, from their inventory.
 ## 2. Stash: cargo that no stop on the route drops off is left here (back into the
 ##    town's stock if it came from here, otherwise into storage) so it can't clog.
@@ -166,21 +168,60 @@ func _flush_sales(town: Town, delta: float) -> void:
 		"%s + distance bonus %s" % [GameData.format_money(sale["base"]), GameData.format_money(sale["bonus"])])
 
 
-## How many units of r the stops after idx (in loop order) will take off the train.
-func downstream_want(t: Train, idx: int, r: int) -> int:
-	var here: Station = t.stops[idx]["station"]
-	var total := 0
-	for k in range(1, t.stops.size()):
-		var j := (idx + k) % t.stops.size()
-		var s: Dictionary = t.stops[j]
-		if s["station"] == null or s["station"] == here or r not in t.stop_resources(j, Train.DROPOFF):
+## The stops that share the train's r between them, starting at stop idx (included when
+## `include_self`, and then even if it also picks r up): every later stop that drops r off, in
+## loop order, until the next stop that picks r up (at most one lap). Stops at the station of stop
+## idx itself are skipped when not included.
+func drop_chain(t: Train, idx: int, r: int, include_self: bool) -> Array[int]:
+	var out: Array[int] = []
+	var n := t.stops.size()
+	var here: Station = t.stops[idx]["station"] if idx < n else null
+	for k in range(0 if include_self else 1, n):
+		var j := (idx + k) % n
+		if k > 0 and r in t.stop_resources(j, Train.PICKUP):
+			break
+		var st: Station = t.stops[j]["station"]
+		if st == null or r not in t.stop_resources(j, Train.DROPOFF):
 			continue
-		var town: Town = s["station"].town
-		if town == null:
-			return t.capacity_per_carriage()  # a depot stores whatever we bring
-		# Everything dropped goes into the town's inventory (up to the cap, or what the town wants).
-		total += storage_room(s["station"], r)
-	return total
+		if k > 0 and st == here:
+			continue
+		out.append(j)
+	return out
+
+
+## How many units of r the stops after idx will take off the train, with the load split evenly
+## between them (see _drop_off): the largest load that every stop's share fits into (a stop's
+## room is its storage_room; a depot, a station without a town, stores a carriage's worth).
+func downstream_want(t: Train, idx: int, r: int) -> int:
+	var rooms: Array[int] = []
+	for j in drop_chain(t, idx, r, false):
+		var st: Station = t.stops[j]["station"]
+		rooms.append(t.capacity_per_carriage() if st.town == null else storage_room(st, r))
+	var amount := 0
+	for room in rooms:
+		amount += room
+	amount = mini(amount, t.capacity_per_carriage())  # one carriage of r at most
+	# Shrink the load until splitting it evenly leaves nothing aboard.
+	for guard in 256:
+		var dropped := _split_dropped(amount, rooms)
+		if dropped >= amount:
+			break
+		amount = dropped
+	return amount
+
+
+## Units dropped in all when a train carrying `amount` stops at stops with these rooms in turn,
+## each taking ceil(left / stops left) up to its room (the last one takes the rest up to its room).
+static func _split_dropped(amount: int, rooms: Array[int]) -> int:
+	var left := amount
+	for i in rooms.size():
+		left -= mini(_share(left, rooms.size() - i), rooms[i])
+	return amount - left
+
+
+## ceil(units / stops): one stop's even share of what is aboard.
+static func _share(units: int, stops: int) -> int:
+	return units if stops <= 1 else int(ceil(float(units) / stops))
 
 
 ## Whether any stop on the route drops off resource r.
@@ -196,11 +237,18 @@ func _drop_off(t: Train, st: Station, idx: int, only := -1) -> bool:
 	if drop.is_empty():
 		return false
 	var stored := {}
+	# Even split: this stop takes at most ceil(aboard / k) of r, k = the stops from here that drop
+	# r off before the next stop that picks it up (drop_chain); the last of them takes the rest.
+	var limit := {}
+	for r in drop:
+		if only < 0 or r == only:
+			limit[r] = _share(Cargo.total(t.cargo, r), maxi(drop_chain(t, idx, r, true).size(), 1))
 	for lot in t.cargo.duplicate():
 		var r: int = lot["res"]
 		if r not in drop or (only >= 0 and r != only):
 			continue
-		var k := mini(lot["n"], storage_room(st, r))
+		var k := mini(mini(lot["n"], storage_room(st, r)), limit[r])
+		limit[r] -= maxi(k, 0)
 		if k > 0:
 			Cargo.add(st.storage, r, k, lot["origin"], t.line)  # a later sale is credited to this line
 			lot["n"] -= k
@@ -238,7 +286,7 @@ func _pick_up(t: Train, st: Station, idx: int, only := -1) -> bool:
 	for r: int in order:
 		if only >= 0 and r != only:
 			continue
-		var space := t.space_for(r)  # 0 when 4 other kinds are aboard, else what's left of r's carriage
+		var space := t.space_for(r)  # 0 when max_cargo_types other kinds are aboard, else what's left of r's carriage
 		if space <= 0:
 			continue
 		var want := mini(downstream_want(t, idx, r) - Cargo.total(t.cargo, r), space)

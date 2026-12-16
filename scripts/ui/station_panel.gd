@@ -80,7 +80,7 @@ func refresh() -> bool:
 		if step.is_empty():
 			_growth.text = "Level %d (max) - %d units delivered" % [town.level, town.delivered]
 		else:
-			_growth.text = "Level %d - %d / %d units delivered to grow (unlocks tier %d)" % [
+			_growth.text = "Level %d - %d / %d units delivered to grow at year end (unlocks tier %d)" % [
 				town.level, town.delivered, int(step["deliveries_needed"]), int(step["unlocks_tier"])]
 		_year.text = "This year: imported %d · exported %d · profit %s" % [town.year_imported, town.year_exported, GameData.format_money(town.year_profit)]
 	if _lines_box:

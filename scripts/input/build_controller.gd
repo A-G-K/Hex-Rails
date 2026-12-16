@@ -3,16 +3,20 @@ extends Node2D
 ## Map input: the active tool, clicking/sweeping to build, creating and editing train lines
 ## (waypoints picked on the map, previewed by Main.overlay), and the hover overlay (highlight,
 ## cost or refund text) with a hologram preview of the build (BuildGhost child).
-## Dragging Track or Bulldoze uses an invisible brush: a circle round the cursor that only takes a
-## cell when that cell's centre is inside it (see brush_radius / drag_target), so wobbling near a
-## cell edge doesn't flip between neighbours. The brush shrinks as the mouse moves faster, so a
-## quick stroke only takes the cells it really crosses and Hex.line fills the gaps (track only)
-## with a straight run. A plain click still takes the nearest cell.
-## Line tool (create mode): each click on track adds a stop (no final stop needed: the line loops
-## back to stop 1); Enter, the mode hint's Done button, or clicking stop 1 again (2+ stops) finishes;
-## right-click removes the last one (none left: puts the tool away).
-## Redraw (begin_redraw, from the Line panel): the same mode for an existing line (redraw_target);
-## finishing calls Main.redraw_line instead of create_line.
+## Dragging Track walks the mouse's actual world-space path (track_drag_steps): every cell the
+## path crosses is laid in order, each a neighbour of the last, so steep and vertical strokes
+## follow the mouse instead of skipping rows or zigzagging to the wrong side. A cell is only taken
+## once the cursor is clearly inside it (input.drag_switch_margin), and after two steps the same
+## way the drag locks onto that straight line while the cursor stays within
+## input.drag_lock_tolerance of it, so a wobbly horizontal stroke stays one straight row.
+## Dragging Bulldoze uses an invisible brush: a circle round the cursor that only takes a cell when
+## that cell's centre is inside it (see brush_radius / drag_target); it shrinks as the mouse moves
+## faster. A plain click still takes the nearest cell.
+## Line tool (create mode): click the first stop, then the second: the line is created at once
+## (Main.create_line, it loops back to stop 1); more stops are added from the Line panel.
+## Right-click removes the picked first stop (none: puts the tool away).
+## Redraw (begin_redraw, from the Line panel): the Line tool for an existing line (redraw_target):
+## click any number of stops, then Enter, Done or stop 1 again (2+ stops) calls Main.redraw_line.
 ## Right-click otherwise: puts a tool away; with no tool, closes an open panel, or else turns on
 ## Bulldoze.
 
@@ -38,6 +42,11 @@ var add_stop_index := -1
 
 var _redraw_paused := false
 var _drag_last := NO_CELL
+var _drag_mouse := Vector2.ZERO  # world position the track drag walked up to
+var _drag_dir := -1               # direction of the track drag's last step (-1: none yet)
+var _drag_run := 0                # steps in a row taken in _drag_dir (direction lock, see track_drag_steps)
+## Steps the same way before a track drag locks onto that straight line.
+const LOCK_RUN := 2
 var ghost: BuildGhost
 ## Smoothed mouse speed in screen px/s (real time; drives brush_radius).
 var mouse_speed := 0.0
@@ -45,7 +54,8 @@ var _mouse_screen := Vector2.ZERO
 var _mouse_moved := 0.0   # screen px moved since the last _process
 var _preview_key := ""
 
-const CREATE_HINT := "Click stations to add stops · loops back to stop 1"
+const CREATE_HINT := "Click the first stop, then the second, to create the line"
+const CREATE_HINT_2 := "Click the second stop to create the line · right-click to undo"
 
 
 func _ready() -> void:
@@ -165,10 +175,11 @@ func _sync_mode() -> void:
 			text = "Click track to add a stop between %d and %d" % [at, at + 1]
 		main.hud.show_mode_hint(text, cancel_mode, Callable())
 	elif tool == Tool.LINE:
-		var text := CREATE_HINT
 		if redraw_target != null:
-			text = "Redraw %s: click stops · Enter to finish" % redraw_target.title()
-		main.hud.show_mode_hint(text, cancel_mode, finish_line)
+			main.hud.show_mode_hint("Redraw %s: click stops · Enter to finish" % redraw_target.title(), cancel_mode, finish_line)
+		else:
+			# A new line is created by its second click: no Done button.
+			main.hud.show_mode_hint(CREATE_HINT if line_cells.is_empty() else CREATE_HINT_2, cancel_mode, Callable())
 	else:
 		main.hud.hide_mode_hint()
 	_update_preview()
@@ -183,7 +194,7 @@ func _update_preview() -> void:
 		if redraw_target != null:
 			col = Color(redraw_target.color.lightened(0.3), 0.95)
 		cells = line_cells.duplicate()
-		var closing: bool = line_cells.size() >= 2 and hover == line_cells[0]
+		var closing: bool = redraw_target != null and line_cells.size() >= 2 and hover == line_cells[0]
 		if hover_ok and not closing and (cells.is_empty() or cells.back() != hover):
 			cells.append(hover)
 	elif add_stop_line != null:
@@ -217,6 +228,62 @@ func flush_drag_cost() -> void:
 func brush_radius() -> float:
 	var k := clampf(mouse_speed / Config.num("input.brush_speed_ref"), 0.0, 1.0)
 	return lerpf(Config.num("input.brush_slow"), Config.num("input.brush_fast"), k) * Hex.TILE_W * 0.5
+
+
+## Track drag, one sample: the cells to lay (in order, each a neighbour of the one before,
+## starting after `last`) when the mouse is at world point p.
+## - Hysteresis: the next cell is taken only once p is `margin` world px nearer its centre than
+##   `last`'s, so the cursor must be clearly inside it, not just past the shared edge.
+## - Direction lock: once the drag has gone `LOCK_RUN`+ steps the same way (`run_len`), only
+##   the straight-ahead cell is taken (when the cursor passes the midpoint to it) as long as the
+##   cursor stays within `lock_tol` world px of that straight line, so a hand drifting off a
+##   straight E/W (or diagonal) run doesn't zigzag; a turn needs a decisive move off the line.
+##   Single steps don't lock, so vertical strokes (which must alternate SE/SW) still follow.
+## - A jump of two cells (fast stroke under the hysteresis) takes the in-between cell nearer
+##   the cursor; longer jumps (shouldn't happen with fine sampling) fall back to Hex.line.
+static func track_drag_steps(last: Vector2i, p: Vector2, last_dir: int, run_len: int, margin: float, lock_tol: float) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var u := Vector2.ZERO  # the drag's current direction (zero before the first step)
+	var along := 0.0       # how far the cursor is ahead of last's centre along u
+	if last_dir >= 0:
+		var s := Hex.neighbor(last, last_dir)
+		var axis := Hex.center(s) - Hex.center(last)
+		u = axis.normalized()
+		var rel := p - Hex.center(last)
+		along = rel.dot(u)
+		if run_len >= LOCK_RUN and absf(rel.cross(u)) <= lock_tol and along >= -0.5 * axis.length():
+			if along > 0.5 * axis.length() and Hex.in_bounds(s):
+				out.append(s)
+			return out
+	var c := Hex.from_pixel(p)
+	if c == last or not Hex.in_bounds(c):
+		return out
+	var d_last := p.distance_to(Hex.center(last))
+	var far := Hex.distance(last, c) == 2
+	if Hex.distance(last, c) == 1 or far:
+		var best := NO_CELL
+		var best_score := INF
+		for m in Hex.neighbors(last):
+			if far and Hex.dir_between(m, c) < 0:
+				continue  # two-cell jump: only the cells between last and c
+			if along > -0.5 * Hex.TILE_W and (Hex.center(m) - Hex.center(last)).dot(u) < 0.0:
+				continue  # no stepping back unless the cursor is clearly behind last (not a wobble)
+			var score := p.distance_to(Hex.center(m))
+			if score < best_score:
+				best = m
+				best_score = score
+		if best == NO_CELL:
+			return out
+		if not far and p.distance_to(Hex.center(best)) + margin >= d_last:
+			return out  # not clearly inside the next cell yet
+		out.append(best)
+		if far and best != c:
+			out.append(c)
+		return out
+	var line := Hex.line(last, c)
+	for i in range(1, line.size()):
+		out.append(line[i])
+	return out
 
 
 ## The cell whose centre is nearest world_pos, if within radius; else NO_CELL (the cursor is
@@ -259,7 +326,11 @@ func _process(delta: float) -> void:
 	if add_stop_line != null and not main.lines.has(add_stop_line):
 		set_tool(Tool.SELECT)
 	var h := Hex.from_pixel(get_global_mouse_position())
-	if dragging and _brushes():
+	if dragging and tool == Tool.TRACK:
+		# Also walks when the camera moves under a still mouse; the highlight stays on the last cell laid.
+		_drag_track_to(get_global_mouse_position())
+		h = _drag_last
+	elif dragging and _brushes():
 		# While brushing, the highlight follows what the brush would take (or stays on the
 		# last cell taken while the cursor is between centres).
 		var t := drag_target(get_global_mouse_position(), brush_radius())
@@ -296,7 +367,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			on_right_click()
 	elif event is InputEventMouseMotion and dragging:
-		_on_drag(drag_target(get_global_mouse_position(), brush_radius()))
+		if tool == Tool.TRACK:
+			_drag_track_to(get_global_mouse_position())
+		else:
+			_on_drag(drag_target(get_global_mouse_position(), brush_radius()))
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_1: toggle_tool(Tool.TRACK)
@@ -327,7 +401,7 @@ func on_right_click() -> void:
 		else:
 			line_cells.pop_back()
 			main.sfx.play("close")
-			_update_preview()
+			_sync_mode()
 			queue_redraw()
 		return
 	if tool != Tool.SELECT:
@@ -349,6 +423,9 @@ func _on_press(c: Vector2i) -> void:
 			if main.place_track(c):
 				dragging = true
 				_drag_last = c
+				_drag_mouse = get_global_mouse_position()
+				_drag_dir = -1
+				_drag_run = 0
 			else:
 				flush_drag_cost()
 		Tool.STATION:
@@ -361,20 +438,37 @@ func _on_press(c: Vector2i) -> void:
 			main.bulldoze(c)
 
 
-## A drag reached cell c (the brush target; NO_CELL between centres does nothing). Track
-## fills the gap from the last cell with a straight line; Bulldoze takes only c.
-func _on_drag(c: Vector2i) -> void:
-	if c == NO_CELL or c == _drag_last or not Hex.in_bounds(c):
+## Track drag: walk the mouse's world path from where the drag last was to `to` in small steps
+## (input.drag_sample_step of a cell's centre-to-edge distance) and lay each cell it crosses
+## (track_drag_steps), linked to the one before. A refused tile ends the drag.
+func _drag_track_to(to: Vector2) -> void:
+	var from := _drag_mouse
+	if from == to:
 		return
-	if tool == Tool.TRACK:
-		var line := Hex.line(_drag_last, c)
-		for i in range(1, line.size()):
-			if not main.place_track(line[i], line[i - 1]):
+	_drag_mouse = to
+	var half := Hex.TILE_W * 0.5
+	var step := maxf(Config.num("input.drag_sample_step") * half, 1.0)
+	var margin := Config.num("input.drag_switch_margin") * half
+	var lock_tol := Config.num("input.drag_lock_tolerance") * half
+	var n := maxi(1, ceili(from.distance_to(to) / step))
+	for i in range(1, n + 1):
+		for c in track_drag_steps(_drag_last, from.lerp(to, float(i) / n), _drag_dir, _drag_run, margin, lock_tol):
+			var prev := _drag_last
+			if not main.place_track(c, prev):
 				dragging = false
 				flush_drag_cost()
 				return
-			_drag_last = line[i]
-	elif tool == Tool.BULLDOZE:
+			var d := Hex.dir_between(prev, c)
+			_drag_run = _drag_run + 1 if d == _drag_dir else 1
+			_drag_dir = d
+			_drag_last = c
+
+
+## A Bulldoze drag reached cell c (the brush target; NO_CELL between centres does nothing).
+func _on_drag(c: Vector2i) -> void:
+	if c == NO_CELL or c == _drag_last or not Hex.in_bounds(c):
+		return
+	if tool == Tool.BULLDOZE:
 		_drag_last = c
 		main.bulldoze(c)
 
@@ -382,7 +476,8 @@ func _on_drag(c: Vector2i) -> void:
 # ---------------------------------------------------------------- lines
 
 ## Line tool click on c: add a stop (refused with a toast unless it is track connected to the
-## last stop), or finish (without adding c) when c is stop 1 again and there are 2+ stops.
+## last stop). A new line is created by its second stop; a redraw finishes (without adding c)
+## when c is stop 1 again and there are 2+ stops.
 func _line_click(c: Vector2i) -> void:
 	if not Hex.in_bounds(c):
 		return
@@ -390,7 +485,7 @@ func _line_click(c: Vector2i) -> void:
 		main.hud.toast("Waypoints must be on track.")
 		main.sfx.play("error")
 		return
-	if line_cells.size() >= 2 and c == line_cells[0]:
+	if redraw_target != null and line_cells.size() >= 2 and c == line_cells[0]:
 		finish_line()
 		return
 	if not line_cells.is_empty() and c == line_cells.back():
@@ -400,8 +495,11 @@ func _line_click(c: Vector2i) -> void:
 		main.sfx.play("error")
 		return
 	line_cells.append(c)
+	if redraw_target == null and line_cells.size() >= 2:
+		finish_line()  # a new line is made by its second click
+		return
 	main.sfx.play("select")
-	_update_preview()
+	_sync_mode()
 	queue_redraw()
 
 
@@ -423,7 +521,11 @@ func finish_line() -> void:
 		return
 	var line: TrainLine = main.create_line(line_cells.duplicate())
 	if line == null:
-		return  # Main said why
+		# Main said why; keep the first stop so another second click can be tried.
+		line_cells.resize(1)
+		_sync_mode()
+		queue_redraw()
+		return
 	set_tool(Tool.SELECT)
 	main.hud.toast("Buy a train to run this line", 4.0)
 
@@ -513,8 +615,12 @@ func _draw() -> void:
 						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.86)), Color(1.0, 0.9, 0.35), 4.0)
 		Tool.LINE:
 			if valid:
-				var closing: bool = line_cells.size() >= 2 and hover == line_cells[0]
-				text = "Finish (loops back to stop 1)" if closing else "Add stop %d" % (line_cells.size() + 1)
+				if redraw_target == null:
+					text = "First stop" if line_cells.is_empty() else ("" if hover == line_cells[0] else "Create line")
+				elif line_cells.size() >= 2 and hover == line_cells[0]:
+					text = "Finish (loops back to stop 1)"
+				else:
+					text = "Add stop %d" % (line_cells.size() + 1)
 			else:
 				text = "Needs track" if not main.network.has(hover) else "Not connected"
 		Tool.BULLDOZE:

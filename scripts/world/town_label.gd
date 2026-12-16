@@ -2,7 +2,8 @@ class_name TownLabel
 extends PanelContainer
 ## Floating panel over a town: flag, name, role (Consumer/Producer), level stars, and each
 ## resource it makes or wants with a live number (units waiting / units wanted) next to the
-## icon, plus a "Has" row with the goods in its shared inventory. Towns that
+## icon, plus a "Has" row with the goods in its shared inventory, and a red "Must have" line
+## while the town has a must-have quota (Quotas; tooltip explains it). Towns that
 ## appeared at the last year end carry a gold "NEW" tag next to the name (set_new).
 
 const MAX_SHOWN := 5   # kinds of stored goods shown in the "Has" row
@@ -14,12 +15,14 @@ var town: Town
 var is_new := false
 const PRODUCER_COLOR := Color(0.6, 1.0, 0.6)
 const CONSUMER_COLOR := Color(1.0, 0.8, 0.45)
+const QUOTA_COLOR := Color(1.0, 0.35, 0.3)
 
 var _numbers := {}   # "make:<res>" / "want:<res>" -> Label
 var _has_numbers := {}   # res -> Label in the "Has" row
 var _has_keys: Array = []   # resources shown in the "Has" row
 var _has_hidden := 0   # kinds not shown ("+N")
 var _has_row_node: HBoxContainer
+var _quota_label: Label   # red "Must have" line, only while the town has a must-have quota
 var _box: VBoxContainer
 var _scale := 1.0
 
@@ -86,6 +89,15 @@ func rebuild() -> void:
 	_box.add_child(_row("Makes", "make", town.production.keys(), Color(0.6, 1.0, 0.6)))
 	_box.add_child(_row("Wants", "want", town.demand.keys(), Color(1.0, 0.8, 0.45)))
 	_box.add_child(_has_row())
+	_quota_label = null
+	if town.quota_need > 0:
+		_quota_label = Label.new()
+		_quota_label.name = "QuotaLine"
+		_quota_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_quota_label.mouse_filter = Control.MOUSE_FILTER_PASS  # shows its tooltip
+		_quota_label.add_theme_font_size_override("font_size", UiKit.size(12))
+		_quota_label.add_theme_color_override("font_color", QUOTA_COLOR)
+		_box.add_child(_quota_label)
 	refresh()
 	_place.call_deferred()
 
@@ -195,6 +207,13 @@ func refresh() -> void:
 		var l: Label = _numbers.get("want:%d" % r)
 		if l:
 			l.text = str(town.wanted(r))
+	if _quota_label != null:
+		var need := mini(town.quota_need, town.demand.size())
+		var met := town.wants_satisfied()
+		_quota_label.text = "Must have: %d of %d wants (%d/%d met)" % [need, town.demand.size(), mini(met, need), need]
+		_quota_label.tooltip_text = UiKit.tip(("Must-have quota: satisfy %d of this town's %d wants before the year ends, or you lose. "
+			+ "A want counts once the town has bought %d%% of its yearly amount.") % [
+			need, town.demand.size(), roundi(Config.num("quota.want_fill_share") * 100.0)])
 
 
 func set_new(v: bool) -> void:

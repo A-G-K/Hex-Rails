@@ -3,11 +3,13 @@ extends CanvasLayer
 ## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
 ## one flat bottom strip (tool buttons, a "?" controls-help button and the speed buttons; every
 ## explanation lives in tooltips), info panel host (right), toasts and dialogs,
-## the mode hint strip while a line is created or redrawn (ModeHint), the line setup screen
+## the mode hint strip while a line is created or redrawn (ModeHint), the red must-have quota
+## banner under the top bar in the year's last quota.warn_seconds, the line setup screen
 ## (RouteCargoDialog, centre), the compact bottom-left list of lines (LineList) and the bulldoze
 ## frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
-## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, NewTownsDialog and WinDialog (all ModalDialog), plus show_confirm;
+## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, NewTownsDialog, WinDialog,
+## QuotaDialog and QuotaFailedDialog (all ModalDialog), plus show_confirm;
 ## a line's Cargo button opens the setup screen (RouteCargoDialog).
 
 var main  # Main node
@@ -19,6 +21,8 @@ var new_towns_dialog: NewTownsDialog  # after the year report, when towns appear
 var resource_changes_dialog: ResourceChangesDialog  # after the new year (and new towns) when towns' goods changed
 var difficulty_dialog: DifficultyDialog  # at the start of a game
 var win_dialog: WinDialog  # after the goal year is paid
+var quota_dialog: QuotaDialog  # at the start of a year with must-have quotas, or null
+var quota_failed_dialog: QuotaFailedDialog  # at year end when a quota was missed (game over), or null
 var confirm_dialog: ModalDialog  # a yes/no question, or null
 var settings_dialog: SettingsDialog  # from the top-left SettingsButton, or null
 var settings_button: Button
@@ -50,6 +54,9 @@ var _info_scroll: ScrollContainer
 var _toolbar: PanelContainer
 var speed_bar: SpeedBar
 var _start_hint: Label  # "Unpause to Start the Year"
+var _quota_banner: PanelContainer  # red "Fill must-have quotas: A, B" under the top bar near year end
+var _quota_label: Label
+const QUOTA_BANNER_COLOR := Color(0.6, 0.12, 0.1, 0.92)
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
 const TOOL_NAMES := ["Select", "Track", "Station", "Line", "Bulldoze"]
@@ -102,7 +109,7 @@ func tool_hint(t: int) -> String:
 		BuildController.Tool.STATION:
 			return "$%d. Place it on track, or on open land to lay the track too. Next to a town it trades with that town and shares its stock with the town's other stations; elsewhere it is a depot for interchanges and waypoints." % Config.integer("costs.station")
 		BuildController.Tool.LINE:
-			return "Create a train line: click track tiles (usually stations) to add its waypoints in order, then press Enter or click the last one again. Trains run the line as a loop. Then buy trains for it from its panel. Right-click removes the last waypoint."
+			return "Create a train line: click its first stop, then its second (track tiles, usually stations); the line is made at once and trains run it as a loop. Add more stops and buy trains from its panel. Right-click undoes the first stop."
 		_:
 			return "Removes a station tile, then track, or clears forest and jungle for a fee (%d%% refund on removals). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
 
@@ -149,6 +156,7 @@ func _ready() -> void:
 	_build_line_list()
 	_build_mode_hint()
 	_build_toast()
+	_build_quota_banner()
 	finance_panel = FinancePanel.new()
 	finance_panel.economy = main.economy
 	finance_panel.visible = false
@@ -445,10 +453,55 @@ func _build_toast() -> void:
 	root.add_child(_start_hint)
 
 
+## The red quota warning (QuotaBanner), hidden until update_top shows it.
+func _build_quota_banner() -> void:
+	_quota_banner = PanelContainer.new()
+	_quota_banner.name = "QuotaBanner"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = QUOTA_BANNER_COLOR
+	sb.border_color = Color(1.0, 0.45, 0.4)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(UiKit.gap(6))
+	_quota_banner.add_theme_stylebox_override("panel", sb)
+	_quota_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quota_label = UiKit.label("", 20)
+	_quota_label.name = "QuotaBannerText"
+	_quota_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quota_banner.add_child(_quota_label)
+	_quota_banner.visible = false
+	root.add_child(_quota_banner)
+
+
+## Show the banner while the year has under quota.warn_seconds left and quota towns are unmet.
+func _update_quota_banner() -> void:
+	var towns: Array = []
+	var q = main.get("quotas")
+	var eco: Economy = main.economy
+	if q != null and eco.clock_started and not eco.game_over \
+			and eco.year_time_left() < Config.num("quota.warn_seconds"):
+		towns = q.unmet_towns()
+	_quota_banner.visible = not towns.is_empty()
+	if towns.is_empty():
+		return
+	var text := "Fill must-have quotas: " + QuotaFailedDialog._names(towns)
+	if _quota_label.text != text:
+		_quota_label.text = text
+		_quota_banner.reset_size()
+	var vp := UiKit.ui_size(root)
+	_quota_banner.position = Vector2(roundf((vp.x - _quota_banner.size.x) * 0.5), below_year())
+
+
+## The banner's text, for tests ("" when hidden).
+func quota_banner_text() -> String:
+	return _quota_label.text if _quota_banner.visible else ""
+
+
 # ---------------------------------------------------------------- top bar
 
 func update_top() -> void:
 	_update_start_hint()
+	_update_quota_banner()
 	var eco: Economy = main.economy
 	var tax: int = eco.tax()
 	var upkeep: int = main.upkeep_now()
@@ -505,7 +558,8 @@ func update_top() -> void:
 ## "Unpause to Start the Year", centred under the top bar while a new year waits for its first unpause.
 func _update_start_hint() -> void:
 	var show: bool = main.awaiting_year_start and main.speed == 0.0 and main.get_tree().paused == false \
-		and resource_changes_dialog == null and new_towns_dialog == null and dialog == null
+		and resource_changes_dialog == null and new_towns_dialog == null and dialog == null \
+		and quota_dialog == null and quota_failed_dialog == null
 	_start_hint.visible = show
 	if show:
 		_start_hint.reset_size()
@@ -796,6 +850,35 @@ func close_resource_changes_dialog() -> void:
 	if resource_changes_dialog:
 		resource_changes_dialog.queue_free()
 		resource_changes_dialog = null
+
+
+## The must-have quota dialog at the start of a year (entries: Main.quotas.active, {town, need});
+## OK (QuotaOK) calls main.close_quota_dialog.
+func show_quota_dialog(entries: Array) -> void:
+	close_quota_dialog()
+	quota_dialog = QuotaDialog.new()
+	add_child(quota_dialog)
+	quota_dialog.setup(entries, main)
+
+
+func close_quota_dialog() -> void:
+	if quota_dialog:
+		quota_dialog.queue_free()
+		quota_dialog = null
+
+
+## The game-over dialog when quota towns weren't satisfied by year end; QuotaRestart calls main.restart.
+func show_quota_failed(towns: Array) -> void:
+	close_quota_failed_dialog()
+	quota_failed_dialog = QuotaFailedDialog.new()
+	add_child(quota_failed_dialog)
+	quota_failed_dialog.setup(towns, main)
+
+
+func close_quota_failed_dialog() -> void:
+	if quota_failed_dialog:
+		quota_failed_dialog.queue_free()
+		quota_failed_dialog = null
 
 
 ## The difficulty dialog shown when a game starts; its buttons call main.set_difficulty.

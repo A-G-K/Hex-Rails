@@ -2,7 +2,8 @@ class_name Station
 extends Node2D
 ## A station on one to station.max_tiles connected hex tiles (Main.place_station extends a station
 ## when built next to it). Near a town it trades with that town; anywhere it can also store goods
-## dropped off by trains (an interchange). One train per tile may stand in it at a time.
+## dropped off by trains (an interchange). One train per tile may stand in it at a time
+## (Traffic.holder tells which).
 
 var display_name: String
 var cell: Vector2i        # the first tile (tiles[0]); the name label hangs under the group
@@ -15,9 +16,6 @@ var town: Town          # null when the station isn't near a town
 var storage: Array:
 	get:
 		return town.storage if town else _own_storage
-## The train that holds each tile right now (heading in, loading, or just leaving): cell -> Train.
-## Only one train per tile may enter; see Train._pick_next.
-var occupants := {}
 
 var _own_storage: Array = []
 var _sprites: Array[Sprite2D] = []
@@ -100,7 +98,7 @@ func add_tile(c: Vector2i) -> void:
 	refresh_label()
 
 
-## Drop tile c from the station (bulldozed). The station frees itself's tile claim; the caller
+## Drop tile c from the station (bulldozed; Main tells Traffic to forget the tile); the caller
 ## frees the node when no tile is left.
 func remove_tile(c: Vector2i) -> void:
 	var i := tiles.find(c)
@@ -109,7 +107,6 @@ func remove_tile(c: Vector2i) -> void:
 	tiles.remove_at(i)
 	_sprites[i].queue_free()
 	_sprites.remove_at(i)
-	occupants.erase(c)
 	if not tiles.is_empty():
 		cell = tiles[0]
 		refresh_label()
@@ -123,11 +120,6 @@ func nearest_tile(from: Vector2i) -> Vector2i:
 			best = t
 	return best
 
-
-## The train standing on tile c (or heading in / leaving), or null.
-func occupant_at(c: Vector2i) -> Train:
-	var t = occupants.get(c)
-	return t if is_instance_valid(t) else null
 
 
 static func _connected(cells: Array[Vector2i]) -> bool:

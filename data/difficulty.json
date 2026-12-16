@@ -2,14 +2,15 @@
 	"_notes": [
 		"Difficulty presets, chosen in the dialog at the start of a game (Main.set_difficulty -> Config.set_difficulty).",
 		"Each preset's 'overrides' maps a dotted data/config.json key to the value used instead of the one in config.json.",
-		"Any config.json number may be overridden here; 'normal' repeats the config.json values, so it plays exactly as config.json says.",
-		"tax.base and tax.growth_per_year set the yearly tax; upkeep.growth_per_year how fast upkeep rises; trade.price_multiplier scales every good's price (goods earned); start_money is the cash at the start; refund_rate is the share of a build cost bulldozing or selling pays back (refund_full_when_paused: full refund while paused); train_refund_rate is what selling a train pays back; goal.win_year is how many years must be survived to win."
+		"Any config.json value (number, true/false or list) may be overridden here; 'normal' repeats the config.json values, so it plays exactly as config.json says.",
+		"tax.base and tax.growth_per_year set the yearly tax; upkeep.growth_per_year how fast upkeep rises; trade.price_multiplier scales every good's price (goods earned); start_money is the cash at the start; refund_rate is the share of a build cost bulldozing or selling pays back (refund_full_when_paused: full refund while paused); train_refund_rate is what selling a train pays back; goal.win_year is how many years must be survived to win.",
+		"quota.*: must-have quotas (see config.json 'quota'). town.want_growth_factor / town.make_growth_factor: how fast well-served wants and makes grow each year."
 	],
 	"default": "normal",
 	"presets": {
-		"easy": {
-			"label": "Easy",
-			"description": "Lower tax, slower growth, better prices, more starting cash.",
+		"casual": {
+			"label": "Casual",
+			"description": "Lower tax, slower growth, better prices, more starting cash, fewer must-have quotas.",
 			"overrides": {
 				"tax.base": 600,
 				"tax.growth_per_year": 1.6,
@@ -19,7 +20,16 @@
 				"goal.win_year": 7,
 				"train_refund_rate": 1.0,
 				"refund_rate": 1.0,
-				"refund_full_when_paused": true
+				"refund_full_when_paused": true,
+				"quota.start_year": 4,
+				"quota.towns_min": 1,
+				"quota.towns_max": 1,
+				"quota.additive": true,
+				"quota.wants": [1, 1],
+				"quota.want_fill_share": 0.4,
+				"quota.warn_seconds": 60,
+				"town.want_growth_factor": 0.25,
+				"town.make_growth_factor": 0.3
 			}
 		},
 		"normal": {
@@ -34,12 +44,21 @@
 				"goal.win_year": 7,
 				"train_refund_rate": 1.0,
 				"refund_rate": 1.0,
-				"refund_full_when_paused": true
+				"refund_full_when_paused": true,
+				"quota.start_year": 3,
+				"quota.towns_min": 1,
+				"quota.towns_max": 2,
+				"quota.additive": true,
+				"quota.wants": [1, 2],
+				"quota.want_fill_share": 0.5,
+				"quota.warn_seconds": 60,
+				"town.want_growth_factor": 0.3,
+				"town.make_growth_factor": 0.3
 			}
 		},
 		"challenging": {
 			"label": "Challenging",
-			"description": "Heavier tax, faster growth, lower prices, less cash.",
+			"description": "Heavier tax, faster growth, lower prices, less cash, more must-have quotas.",
 			"overrides": {
 				"tax.base": 1000,
 				"tax.growth_per_year": 2.8,
@@ -49,7 +68,16 @@
 				"goal.win_year": 7,
 				"train_refund_rate": 0.4,
 				"refund_rate": 0.4,
-				"refund_full_when_paused": false
+				"refund_full_when_paused": false,
+				"quota.start_year": 3,
+				"quota.towns_min": 1,
+				"quota.towns_max": 3,
+				"quota.additive": true,
+				"quota.wants": [1, 2],
+				"quota.want_fill_share": 0.6,
+				"quota.warn_seconds": 60,
+				"town.want_growth_factor": 0.35,
+				"town.make_growth_factor": 0.3
 			}
 		}
 	}

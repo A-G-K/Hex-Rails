@@ -69,7 +69,7 @@ required.
 
 ```
 data/config.json     every tunable number + the resource list (read by Config)
-data/difficulty.json easy / normal / challenging presets: config keys each overrides (Config.set_difficulty)
+data/difficulty.json casual / normal / challenging presets: config keys each overrides (Config.set_difficulty)
 scenes/main.tscn     single Node2D -> scripts/main.gd; everything else is built in code
 scripts/
   main.gd            composition root, game loop, ALL player actions
@@ -83,6 +83,8 @@ scripts/
 tests/               SceneTree tests, test_util.gd, snapshot.sh, TEST_BRIEF.md (no train/line tests since v0.2.5)
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
+agent-logs/          subagent plans and prompts, kept for reference (git-ignored, .gdignore'd);
+                     save each implementation brief here as <date>_<version>_plan.md / _agents.md
 builds/              exported games (git-ignored, .gdignore'd); see BUILDING.md
                      builds/templates/4.7.2.stable/ holds the Windows export templates
 tools/               dev scripts (build.sh: versioned Windows build into the main checkout's builds/, run before commits;
@@ -160,7 +162,7 @@ easy to break:
    `LineDelete`, `LineFocus`, `LineColor`, `LineStop<i>`, `LineStopUp<i>`, `LineStopDown<i>`, `LineTrainsToggle`,
    `LineConfigureCargo`, `LineStopRemove<i>`, `LineAddStop`, `LineStatsTable`, `LineExpenses`, `LineTrain<n>`, `LineWarning`, `LineWarnBuy`, `LineAddStopFirst`, `LineInsertStop<i>`, `StationLine<n>`, `ModeHintCancel`, `ModeHintDone`, `SetupDone`, `SetupRow<i>`,
    `MoreGoods_<kind>_<stop>`, `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
-   `WinContinue`, `ResourceChangesOK`, `Difficulty_<preset>` (`easy`, `normal`, `challenging`), `SettingsButton`,
+   `WinContinue`, `ResourceChangesOK`, `Difficulty_<preset>` (`casual`, `normal`, `challenging`), `QuotaOK`, `QuotaRestart`, `SettingsButton`,
    `SettingsUiScale`, `SettingsVolume`, `CloseSettings`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
    `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
