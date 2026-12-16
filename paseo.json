@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "play": { "type": "script", "command": "godot --path ." },
+    "play": { "type": "script", "command": "godot --path . --resolution 1920x1080" },
     "editor": { "type": "script", "command": "godot -e --path ." },
     "import-check": { "type": "script", "command": "godot --headless --path . --quit" }
   }

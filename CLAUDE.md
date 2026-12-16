@@ -20,7 +20,8 @@ Follow these steps in order for every request. Small implementation tasks run in
 `subagent_type: "fork"`, in the background). Parallel layer work, and test or playtest runs, run as Paseo
 agents so they show in the Paseo UI; see "Agents and snapshots".
 
-1. **Plan first.** Read `IMPLEMENTATION.md`, `WORK.md` and the affected code. Then draft a plan
+1. **Plan first.** Read `IMPLEMENTATION.md` and the affected code, and search `WORK.md`
+   (`grep -n` for the area being changed); never read WORK.md whole (~23k tokens, growing). Then draft a plan
    covering what needs doing and what will be done: the files and layers touched, config keys, doc updates and
    any tests the user asked for. The main agent plans itself; a background planning fork is optional, for big
    plans or when the user wants to keep talking meanwhile (check its draft before presenting it).
@@ -37,8 +38,25 @@ agents so they show in the Paseo UI; see "Agents and snapshots".
      removes, renames or moves something it describes.
    - `WORK.md`: **no exceptions.** Record what changed and why, the files touched, values changed
      (old → new), details IMPLEMENTATION.md doesn't cover, and any tests added.
+     Append the entry with the shell (`cat >> WORK.md <<'EOF'`); never read, open or Edit/Write the whole file.
+     Keep entries short (about 5–8 lines).
    - `CLAUDE.md`: when the layout or workflow changed.
 4. **Ask if there are any modifications required, and if its okay then ask for a git commit**
+   - Once the user says the changes are done and agrees to a commit, run `tools/build.sh` first. On `BUILD OK`,
+     commit/push and report the .exe path. On `BUILD FAILED`, don't commit; report the error and ask.
+   - Builds always go to the **main checkout's** `builds/<ver>/` (the checkout holding the shared `.git`), even
+     from a worktree: `tools/build.sh` reads the templates from there and moves the .exe + `BUILD.txt` there.
+     Never leave a build inside a worktree; report the main-checkout path.
+   - Skip the build for commits that touch nothing under `scripts/`, `scenes/`, `data/` or `assets/` (docs/tooling).
+   - Agents never download export templates themselves; ask the user.
+
+**Implementing a `need-to-change-vX.Y.Z` file.** When the user asks to implement one of these version files:
+1. **Read it; never edit it.** The file is the user's own list of requirements for that version and must
+   stay exactly as they wrote it. Read it in full and understand every requirement before planning.
+2. **Plan, and decide how to split it.** Draft the step 1 plan from those requirements. Group them by layer
+   (see "Agents and snapshots") and decide whether to use one fork or several Paseo agents, and how many.
+   Give the reason, and say which agent owns any shared files (`main.gd`, `config.json`, ...).
+3. **Then follow the normal process** from step 2: approval, implementation, docs, and asking about a commit.
 
 **Tests are optional.** Write or run tests only when the user asks. Never run the suites on your own. When asked,
 run them in a snapshot through a Paseo test agent (see "Verify" and "Agents and snapshots"), report the exact
@@ -64,6 +82,8 @@ tests/               SceneTree tests, test_util.gd, bot.gd, snapshot.sh, TEST_BR
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       test runs on frozen copies of the project (git-ignored, .gdignore'd; last 5 kept)
 builds/              exported games (git-ignored, .gdignore'd); see BUILDING.md
+                     builds/templates/4.7.2.stable/ holds the Windows export templates
+tools/               dev scripts (build.sh: versioned Windows build into the main checkout's builds/, run before commits)
 export_presets.cfg   export presets ("Windows Desktop")
 paseo.json           Paseo scripts: play, editor, import-check (buttons in the Paseo UI)
 ```

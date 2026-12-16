@@ -8,12 +8,24 @@ Export the Windows game (one self-contained .exe, the game data embedded):
 godot --headless --path . --export-release "Windows Desktop" builds/windows/HexRails.exe
 ```
 
-- Needs the Godot 4.7.2 export templates in `~/.local/share/godot/export_templates/4.7.2.stable/`
-  (from the official `Godot_v4.7.2-stable_export_templates.tpz` on the Godot GitHub releases page; only
-  `version.txt` and `windows_*_x86_64*.exe` are needed). They're outside `/workspace`, so they're lost when
-  the container is rebuilt; ask before downloading them again (about 1.3 GB).
+- Needs the Godot 4.7.2 Windows export templates in `builds/templates/4.7.2.stable/` (`version.txt` and
+  `windows_*_x86_64*.exe` from the official `Godot_v4.7.2-stable_export_templates.tpz`). The preset points at
+  them with `custom_template/release` and `custom_template/debug`, so nothing goes in `~/.local/share/godot`.
+  `builds/` is git-ignored; ask the user before downloading them again (about 1.3 GB).
 - The preset includes `*.json` (for `data/config.json`) and excludes `tests/*`.
 - From Linux the .exe keeps Godot's default icon and version info (`application/modify_resources=false`;
   changing them needs rcedit on Windows).
 - Quick check without Windows: `godot --headless --main-pack builds/windows/HexRails.exe --quit-after 300`.
 
+
+## Versioned builds
+
+`tools/build.sh [version]` makes `builds/<ver>/HexRails-<ver>.exe`; run it before commits (see CLAUDE.md step 4).
+From a worktree it uses the main checkout's templates and moves the build into the main checkout's `builds/<ver>/`.
+
+- Version: the argument; else `vX.Y.Z` from the branch name (`feature/v0.2.3` → `v0.2.3`); else
+  `git describe --tags --abbrev=0`. `-dirty` is appended if tracked files have uncommitted changes.
+- Checks the templates exist (exits 1 with a message if not), runs the import check, exports, then
+  smoke-runs the .exe with `--main-pack ... --quit-after 300`. Script errors fail the build.
+- Writes `builds/<ver>/BUILD.txt` (version, git hash, branch, dirty flag, date, `godot --version`).
+- The last line is always `BUILD OK <path>` or `BUILD FAILED: <reason>`.

@@ -1530,3 +1530,30 @@ The mouse wheel zoomed the map when a list over it (the train setup screen) coul
   (`MoreGoods_<kind>_<stop>`) was tried and taken out at the user's request; `ui/route_cargo_dialog.gd` is back to
   showing every good (irrelevant ones dimmed). The v0.2.4 commit was amended and force-pushed without it.
 - **Checked:** import check clean.
+## 2026-12-15: tools/build.sh, project-local export templates, build-before-commit rule, WORK.md token rules
+
+- Files: `export_presets.cfg`, `tools/build.sh` (new), `CLAUDE.md`, `BUILDING.md`, `WORK.md`.
+- `export_presets.cfg`: `export_path` `builds2/HexRails-v0.2.3.exe` → `builds/windows/HexRails.exe`;
+  `custom_template/release|debug` "" → `res://builds/templates/4.7.2.stable/windows_{release,debug}_x86_64.exe`.
+- Templates downloaded 2026-12-14 from the official 4.7.2-stable GitHub release (SHA-512 checked); only
+  `version.txt` and the windows x86_64 files kept, in `builds/templates/4.7.2.stable/` (git-ignored).
+- `tools/build.sh [version]`: versioned export to `builds/<ver>/`, import + smoke checks, `BUILD.txt`, one summary line.
+- CLAUDE.md: run build.sh before commits (skip for docs/tooling-only); search WORK.md with grep instead of
+  reading it; append entries with the shell; keep them short. No tests added (tooling/docs only).
+
+## 2026-12-15: Paseo play button opens at 1920x1080
+Asked: the play script should default to 1920x1080.
+- `paseo.json` `play`: `godot --path .` → `godot --path . --resolution 1920x1080`. Launch-only; `project.godot` (1600×900), exports and tests unchanged.
+- Tests: none (tooling only).
+
+## 2026-12-15: Builds always land in the main checkout
+
+A build made in a Paseo worktree stayed in that worktree's git-ignored `builds/` and had to be moved by hand.
+- `tools/build.sh`: finds the main checkout via `git rev-parse --git-common-dir`, reads export templates from its
+  `builds/templates/`, and after the smoke check moves the .exe + `BUILD.txt` to `<main>/builds/<ver>/`; prints that path.
+- `CLAUDE.md` (step 4, Layout) and `BUILDING.md`: builds always go to the main checkout's `builds/<ver>/`.
+
+## 2026-12-16: Process for need-to-change version files (doc-only)
+Asked: project instructions for implementing a `need-to-change-vX.Y.Z` file.
+- `CLAUDE.md`: new subsection after process step 4: read the file without editing it, plan and decide one fork vs how many Paseo agents (by layer, with shared-file owners), then the normal process from step 2.
+- Tests: none (docs only).
