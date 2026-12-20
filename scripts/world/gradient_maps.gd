@@ -5,7 +5,9 @@ extends RefCounted
 ## be made). Built once per map by WorldGen.generate (settings in data/mapgen.json) and held as
 ## WorldMap.gradients. value() is 0..1 for every key; raw() gives the un-normalised terrain noise
 ## that the terrain thresholds use (for products: the 0..1 noise before the cut-off, with
-## threshold()). Product picks weight goods by the field at the town (pick_product).
+## threshold()). Each tier's product thresholds are lowered together until every cell has
+## mapgen.products.min_overlap goods of that tier above 0 (_lower_tier). Product picks weight
+## goods by the field at the town and drop far-off ones (pick_product).
 
 var _keys: Array[String] = []
 var _raw := {}    # key -> PackedFloat32Array: terrain raw noise / product normalised noise, per Hex.id
@@ -31,7 +33,8 @@ func _init() -> void:
 		h_raw[i] = hyd.get_noise_2d(p.x, p.y)
 	_add("elevation", e_raw, _normalised(e_raw))
 	_add("hydration", h_raw, _normalised(h_raw))
-	# Product fields: coverage from rarity unless a threshold override is given.
+	# Product fields. Base threshold from rarity unless a threshold override is given; then each
+	# tier's thresholds are lowered together so every tile has min_overlap goods of it (_lower_tier).
 	var max_rarity := 0.0
 	for r in Config.resources:
 		max_rarity = maxf(max_rarity, r["rarity"])
@@ -39,25 +42,42 @@ func _init() -> void:
 	var overrides: Dictionary = Config.value("mapgen.products.overrides")
 	var th_common := Config.num("mapgen.products.threshold_common")
 	var th_rare := Config.num("mapgen.products.threshold_rare")
-	for r in Config.resources:
+	var norms: Array[PackedFloat32Array] = []
+	var ths := PackedFloat32Array()
+	var strengths := PackedFloat32Array()
+	var tiers := {}  # tier -> Array[int] of indices into Config.resources
+	for ri in Config.resources.size():
+		var r: Dictionary = Config.resources[ri]
 		var s: Dictionary = defaults.duplicate()
 		s.merge(overrides.get(r["id"], {}), true)
 		var th: float = float(s["threshold"]) if s.has("threshold") \
 			else lerpf(th_common, th_rare, 1.0 - r["rarity"] / maxf(max_rarity, 0.001))
-		th = clampf(th, 0.0, 0.999)
-		var strength := float(s.get("strength", 1.0))
+		ths.append(clampf(th, 0.0, 0.999))
+		strengths.append(float(s.get("strength", 1.0)))
 		var noise := _noise(s)
 		var raw := PackedFloat32Array()
 		raw.resize(n)
 		for i in n:
 			var p := Hex.center(Hex.cell(i)) / Hex.TILE_W
 			raw[i] = noise.get_noise_2d(p.x, p.y)
-		var norm := _normalised(raw)
-		var v := norm.duplicate()
+		norms.append(_normalised(raw))
+		if not tiers.has(r["tier"]):
+			tiers[r["tier"]] = []
+		tiers[r["tier"]].append(ri)
+	var min_overlap := Config.integer("mapgen.products.min_overlap")
+	if min_overlap > 0:
+		var margin := Config.num("mapgen.products.overlap_margin")
+		for tier in tiers:
+			ths = _lower_tier(tiers[tier], norms, ths, mini(min_overlap, tiers[tier].size()), margin)
+	var power := Config.num("mapgen.products.value_power")
+	for ri in Config.resources.size():
+		var th := ths[ri]
+		var v := norms[ri].duplicate()
 		for i in n:
-			v[i] = clampf((v[i] - th) / (1.0 - th), 0.0, 1.0) * strength
-		_add(r["id"], norm, v)
-		_threshold[r["id"]] = th
+			v[i] = pow(clampf((v[i] - th) / (1.0 - th), 0.0, 1.0), power) * strengths[ri]
+		var id: String = Config.resources[ri]["id"]
+		_add(id, norms[ri], v)
+		_threshold[id] = th
 
 
 ## "elevation", "hydration", then every resource id in config order.
@@ -119,12 +139,14 @@ func town_value(key: String, town: Town) -> float:
 
 
 ## Picks a product for `town` out of `pool` (resource indices) minus `exclude`, weighted by
-## rarity × max(mapgen.products.fallback_weight, town_value). -1 when nothing is left.
+## rarity × max(mapgen.products.fallback_weight, town_value). Goods whose weight is below
+## mapgen.products.pick_trim × the best weight are dropped before the roll, so far-off goods
+## can't win by luck. -1 when nothing is left.
 func pick_product(town: Town, pool: Array, exclude: Array = []) -> int:
 	var floor_w := Config.num("mapgen.products.fallback_weight")
 	var cands: Array[int] = []
 	var weights: Array[float] = []
-	var total := 0.0
+	var best := 0.0
 	for r: int in pool:
 		if r in exclude:
 			continue
@@ -133,15 +155,56 @@ func pick_product(town: Town, pool: Array, exclude: Array = []) -> int:
 			continue
 		cands.append(r)
 		weights.append(w)
-		total += w
-	if total <= 0.0:
+		best = maxf(best, w)
+	if best <= 0.0:
 		return -1
+	var cut := best * Config.num("mapgen.products.pick_trim")
+	var total := 0.0
+	for i in range(cands.size() - 1, -1, -1):
+		if weights[i] < cut:
+			cands.remove_at(i)
+			weights.remove_at(i)
+		else:
+			total += weights[i]
 	var roll := randf() * total
 	for i in cands.size():
 		roll -= weights[i]
 		if roll < 0.0:
 			return cands[i]
 	return cands[-1]
+
+
+## Lowers the thresholds `ths` of one tier's goods (`goods`: indices into Config.resources and
+## `norms`) together, by the exact amount that gives every cell at least `k` of them above
+## their threshold, plus `margin`: m = min over cells of the k-th largest (n - threshold);
+## if m <= 0 every threshold drops by -m + margin (clamped to 0..0.999), else nothing changes.
+## Returns the updated thresholds (packed arrays are passed by value).
+static func _lower_tier(goods: Array, norms: Array[PackedFloat32Array], ths: PackedFloat32Array,
+		k: int, margin: float) -> PackedFloat32Array:
+	if k <= 0 or goods.is_empty():
+		return ths
+	var top := PackedFloat32Array()
+	top.resize(k)
+	var m := INF
+	for i in norms[goods[0]].size():
+		top.fill(-INF)
+		for g: int in goods:
+			var d := norms[g][i] - ths[g]
+			if d <= top[k - 1]:
+				continue
+			# Insert d into the descending top-k list.
+			var j := k - 1
+			while j > 0 and top[j - 1] < d:
+				top[j] = top[j - 1]
+				j -= 1
+			top[j] = d
+		m = minf(m, top[k - 1])
+	if m > 0.0:
+		return ths
+	var s := -m + margin
+	for g: int in goods:
+		ths[g] = clampf(ths[g] - s, 0.0, 0.999)
+	return ths
 
 
 func _add(key: String, raw_values: PackedFloat32Array, values: PackedFloat32Array) -> void:

@@ -53,17 +53,23 @@
 
 	"products": {
 		"_notes": [
-			"Product gradient maps: one noise field per resource; a town's chance to make a good depends on the field at the town. Field value = clamp((n - threshold) / (1 - threshold), 0, 1) * strength, n = the noise normalised to 0..1 over the map (below threshold counts 0).",
+			"Product gradient maps: one noise field per resource; a town's chance to make a good depends on the field at the town. Field value = clamp((n - threshold) / (1 - threshold), 0, 1) ^ value_power * strength, n = the noise normalised to 0..1 over the map (below threshold counts 0).",
 			"defaults apply to every resource; overrides (keyed by resource id) replace any of frequency, octaves, threshold, strength for that resource.",
-			"Without a threshold override, coverage comes from rarity: threshold = lerp(threshold_common, threshold_rare, 1 - rarity / max rarity), so rare goods get small, scarce patches and common goods larger ones. The maps are meant to be SPARSE: patches of different goods rarely overlap, so a town usually sits in only one or two goods' patches and its product roll is decided by where it is, not nearly uniform. Lower thresholds = more overlap.",
+			"Without a threshold override, the base threshold comes from rarity: threshold = lerp(threshold_common, threshold_rare, 1 - rarity / max rarity), so rare goods get smaller patches than common goods.",
+			"min_overlap: every tile has at least min(min_overlap, goods in the tier) goods of each tier with a value > 0. All of a tier's thresholds are lowered together by the exact amount the worst tile needs plus overlap_margin (their differences are kept; 0 = off). So threshold_common / threshold_rare only set how much larger common goods' patches are than rare ones' (raising both together changes nothing while min_overlap > 0).",
+			"value_power: the field value is raised to this power after the cut-off (higher = the weak outskirts fade towards 0, the cores stay strong).",
 			"town_sample_radius: a town's value is the average over its tiles and every cell within this many hexes of its centre.",
-			"fallback_weight: floor on that value when picking, so a good with no patch near any town can still be picked (rarely). Pick weight = rarity x max(fallback_weight, town value)."
+			"Pick weight = rarity x max(fallback_weight, town value). pick_trim: goods whose weight is below pick_trim x the best weight are dropped before rolling, so far-off goods can't win by luck. fallback_weight only matters when no candidate has a value > 0 (rare with min_overlap)."
 		],
 		"defaults": { "frequency": 0.06, "octaves": 2, "strength": 1.0 },
 		"threshold_common": 0.55,
 		"threshold_rare": 0.82,
+		"min_overlap": 3,
+		"overlap_margin": 0.03,
+		"value_power": 2.0,
 		"overrides": {},
 		"town_sample_radius": 2,
-		"fallback_weight": 0.02
+		"fallback_weight": 0.02,
+		"pick_trim": 0.2
 	}
 }

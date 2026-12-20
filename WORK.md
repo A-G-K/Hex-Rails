@@ -1789,3 +1789,12 @@ Asked: always use Opus at medium effort when implementing.
   (index 0..m+1) and walks the stretch from there. The wait happens on the plain tile before the cluster, before
   `try_enter`, so no junction is reserved. Rare edge: an oncoming train appearing after we cross the cluster may stop us
   on the first tile past it. Import check clean. No tests.
+
+## 2026-12-20: guaranteed product-map overlap + trimmed product roll (v0.2.7)
+- Request: guarantee at least 3 product maps overlap everywhere; trim far-off candidates in the weighted roll.
+- `gradient_maps.gd`: per tier, `_lower_tier` lowers all thresholds by the exact shift the worst tile needs for
+  k = min(min_overlap, tier size) goods > 0 (+ margin); value = ((n−th)/(1−th))^value_power × strength;
+  `pick_product` drops goods with weight < pick_trim × best. One map: tier 1 thresholds 0.09–0.34 (77–100% coverage),
+  tier 2 ≈0, tier 3 all 0 (only its single n = 0 tiles miss; town values average, so negligible). Build 113 ms.
+- `mapgen.json` products: new `min_overlap` 3, `overlap_margin` 0.03, `value_power` 2.0, `pick_trim` 0.2; notes rewritten.
+- Import check clean. No tests.

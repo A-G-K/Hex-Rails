@@ -13,6 +13,7 @@ Player-facing summary per version. The detailed log (files, old → new values) 
 - **Trains queue instead of barging through:** a train behind another going the same way always waits, and trains only pass through each other when waiting can never work (two trains meeting head-on on single track, or a train that can't move). Passing trains stay slow until their last carriages clear.
 - **Smarter single track:** where a line runs both ways over the same track, a train waits before entering while a train coming the other way is on it, instead of meeting it head-on.
 - **Line arrows** have a small stem.
+- **Town products:** every spot on the map now has at least three candidate goods per tier, and a town's roll ignores goods far weaker than the best fit, so where a town stands decides what it makes.
   Trains only slow down when they are really on the same track; trains on separate track after a junction
   carry on at speed.
 - **Shared track shows every line:** lines on the same track are drawn side by side like a ribbon, with a small gap
