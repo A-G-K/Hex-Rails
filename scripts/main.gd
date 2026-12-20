@@ -21,13 +21,42 @@ var trains: Array[Train] = []
 var lines: Array[TrainLine] = []
 var town_labels: Array[TownLabel] = []
 ## The selected line: drawn thick by the LineOverlay, its info is what the UI shows.
-var selected_line: TrainLine
+var selected_line: TrainLine:
+	set(v):
+		if v != selected_line:
+			lines_stamp += 1
+		selected_line = v
+## Bumped whenever something the LineOverlay draws about lines changes (selection, colour, trains,
+## waypoints: _after_route_change), so the overlay redraws only then (cheap per-frame check).
+var lines_stamp := 0
 ## Draws the lines on the map; the UI sets overlay.preview_waypoints while creating or editing one.
 var overlay: LineOverlay
 ## Towns added since the start (at year ends, or by tests); feeds GameData.towns_due.
 var towns_added := 0
 ## Towns added at the last year end, announced when the player presses Continue.
 var new_towns: Array[Town] = []
+## New towns still to show in the year-start showcase (NewTownBanner), in order; see _show_next_new_town.
+var _showcase: Array[Town] = []
+## True while the new-town showcase runs (after Continue, before the year's dialogs).
+var showcasing := false
+## Must-have quota towns ({town, need}) still to show in the year-start quota showcase, and whether
+## it runs (_show_quotas; it follows the new-town showcase and the changes showcase).
+var _quota_showcase: Array = []
+var quota_showcasing := false
+## Town changes ({town, level, lines}, from resource_changes()) still to show in the year-start
+## changes showcase, and whether it runs (it follows the new-town showcase, before the quotas).
+var _changes_showcase: Array = []
+var changes_showcasing := false
+## The resource changes found in _finish_year, shown once the new-town showcase ends.
+var _pending_changes: Array = []
+## True once this year's quota warning paused the game (item: quota warning pauses once per year).
+var _quota_warned := false
+## Clock tick while the quota warning shows: game seconds since the last tick, and whether the
+## next sound is "tock" (_update_quota_tick).
+var _tick_time := 0.0
+var _tick_tock := false
+## Debug-only gradient heatmap over the map (show_debug_map), made on first use.
+var debug_map_view: GradientDebugView
 ## Line whose setup screen (cargo lists) is open (open_line_setup); the game is paused meanwhile.
 var setup_line: TrainLine
 ## Simulation speed: 0 = paused, else one of config speed.steps. See sim_delta().
@@ -110,6 +139,7 @@ func _ready() -> void:
 	fx.z_index = 60  # bubbles above town labels
 	add_child(fx)
 	camera = CameraRig.new()
+	camera.input_locked = input_locked
 	add_child(camera)
 	camera.make_current()
 	sfx = Sfx.new()
@@ -237,7 +267,7 @@ func town_description(t: Town) -> String:
 	return "%s: %d tiles %s of %s" % [t.name, Hex.distance(near.center, t.center), Hex.compass(near.center, t.center), near.name]
 
 
-## The heading of the new-towns dialog shown after the year-end report ("" for none).
+## "Due to your success, a new town has appeared: X." ("" for none).
 static func new_towns_message(towns: Array) -> String:
 	if towns.is_empty():
 		return ""
@@ -254,7 +284,7 @@ func _on_zoom(z: float) -> void:
 		label.set_zoom_scale(s)
 
 
-## A town levelled up (at year end, in _finish_year): a bubble over it; the changes dialog lists it.
+## A town levelled up (at year end, in _finish_year): a bubble over it; the changes showcase shows it.
 func _on_town_grew(step: Dictionary, town: Town) -> void:
 	fx.bubble(Hex.center(town.center), "%s grew to level %d!" % [town.name, int(step["level"])], Color(1.0, 0.9, 0.4), 22)
 
@@ -283,11 +313,39 @@ func _process(real_delta: float) -> void:
 			label.refresh()
 	if economy.clock_started and economy.advance(delta):
 		_end_year()
+	if not _quota_warned and quota_warning_active():
+		_quota_warned = true
+		set_speed(0.0)
+		sfx.play("error")
+		hud.toast("Must-have quotas unmet: " + QuotaFailedDialog._names(quotas.unmet_towns()), 5.0)
+	_update_quota_tick(delta)
 	hud.update_top()
 	_info_timer -= real_delta
 	if _info_timer <= 0.0:
 		_info_timer = 0.25
 		hud.refresh_info()
+
+
+## While the quota warning shows, a clock ticks: "tick" and "tock" alternately every
+## quota.tick_seconds of game time (`delta` is sim time, so faster at 2×/4× and silent while
+## paused). Starts over with "tick" once the warning ends.
+func _update_quota_tick(delta: float) -> void:
+	if not quota_warning_active():
+		_reset_quota_tick()
+		return
+	if delta <= 0.0:
+		return
+	_tick_time += delta
+	var every := maxf(0.05, Config.num("quota.tick_seconds"))
+	if _tick_time >= every:
+		_tick_time = fmod(_tick_time, every)
+		sfx.play("tock" if _tick_tock else "tick")
+		_tick_tock = not _tick_tock
+
+
+func _reset_quota_tick() -> void:
+	_tick_time = 0.0
+	_tick_tock = false
 
 
 func upkeep_now() -> int:
@@ -300,8 +358,8 @@ func line_expenses(line: TrainLine) -> int:
 
 
 ## The year clock ran out: preview the bill and show the report. The tax and upkeep are NOT
-## paid yet: _finish_year() pays them once the year dialog (and the new-towns dialog, if
-## towns appeared) have been closed. A bill the player can't cover loses the game.
+## paid yet: _finish_year() pays them once the year dialog has been closed (Continue).
+## A bill the player can't cover loses the game.
 func _end_year() -> void:
 	var failed := quotas.unmet_towns()
 	if not failed.is_empty():
@@ -335,7 +393,7 @@ func _end_year() -> void:
 		label.set_new(false)
 	new_towns = []
 	if not paid:
-		hud.close_new_towns_dialog()  # a lost year never shows (or keeps) the new-towns dialog
+		_end_showcase()  # a lost year never shows (or keeps) the new-town showcase
 	if paid:
 		new_towns = spawn_towns(GameData.towns_due(int(economy.totals["deliveries"]), towns_added, world.towns.size()))
 		for t in new_towns:
@@ -349,8 +407,8 @@ func _end_year() -> void:
 	hud.show_year_dialog(rep, not paid)
 
 
-## Close the report (Continue). Opens the new-towns dialog if towns appeared (the game stays
-## paused until its OK), else finishes the year.
+## Close the report (Continue): finish the year (it starts paused), then show each new town in
+## turn (the showcase, NewTownBanner) if towns appeared, then the year's dialogs.
 func continue_after_year() -> void:
 	if economy.game_over:
 		# A lost game has no next year: never resume or show new towns, start over instead.
@@ -359,26 +417,93 @@ func continue_after_year() -> void:
 		return
 	sfx.play("close")
 	hud.close_year_dialog()
-	if new_towns.is_empty():
-		_finish_year()
+	var changes := _finish_year()
+	if economy.game_over or restarting:
 		return
-	hud.show_new_towns(new_towns)  # stays paused until OK (close_new_towns)
+	_pending_changes = changes
+	if new_towns.is_empty():
+		_after_showcase()
+		return
+	_showcase = new_towns.duplicate()
+	new_towns = []
+	showcasing = true
+	_show_next_new_town()
 
 
-## Everything that closes a year, after the dialogs: pay the tax and upkeep previewed in
-## _end_year, start the next year, refill every town's yearly demand and resume.
-func _finish_year() -> void:
+## Showcase step: glide the camera to the next new town and show its banner (it calls this again
+## when its time is up or it is clicked). After the last town, the year's dialogs follow.
+func _show_next_new_town() -> void:
+	if not showcasing or restarting:
+		return
+	if _showcase.is_empty():
+		_end_showcase()
+		_after_showcase()
+		return
+	var t: Town = _showcase.pop_front()
+	camera.focus_on(Hex.center(t.center))
+	fx.bubble(Hex.center(t.center), "New town!", TownLabel.NEW_COLOR, 22)
+	sfx.play("year")
+	hud.show_new_town_banner(t, _show_next_new_town)
+
+
+## Stop the showcase (if running) without showing the dialogs that follow it.
+func _end_showcase() -> void:
+	showcasing = false
+	_showcase = []
+	hud.close_new_town_banner()
+
+
+## After the new-town showcase: the town-changes showcase, then the quota showcase.
+func _after_showcase() -> void:
+	var changes := _pending_changes
+	_pending_changes = []
+	if changes.is_empty():
+		_show_quotas()
+		return
+	_changes_showcase = changes.duplicate()
+	changes_showcasing = true
+	_show_next_town_change()
+
+
+## Changes showcase step: glide to the next changed town and show its TownChangeBanner (it calls
+## this again when its time is up or it is clicked). After the last, the quota showcase follows.
+func _show_next_town_change() -> void:
+	if not changes_showcasing or restarting:
+		return
+	if _changes_showcase.is_empty():
+		close_resource_changes()
+		return
+	var entry: Dictionary = _changes_showcase.pop_front()
+	var t: Town = entry["town"]
+	camera.focus_on(Hex.center(t.center))
+	sfx.play("year")
+	hud.show_town_change_banner(entry, _show_next_town_change)
+
+
+## Stop the changes showcase (if running) without showing what follows it.
+func _end_changes_showcase() -> void:
+	changes_showcasing = false
+	_changes_showcase = []
+	hud.close_new_town_banner()
+
+
+## Everything that closes a year, after the report: pay the tax and upkeep previewed in
+## _end_year, start the next year (paused) and refill every town's yearly demand. Returns the
+## resource changes for the town-changes showcase that follows the new-town showcase.
+func _finish_year() -> Array:
 	if not economy.pay_year_end(_year_tax, _year_upkeep):
 		restart()  # can't happen (money can't change while the tree is paused), but never resume unpaid
-		return
+		return []
 	economy.start_next_year()
+	_quota_warned = false
+	_reset_quota_tick()
 	for town in world.towns:
 		town.refill_demand()  # wants/makes grow with last year's deliveries and pick-ups
 		town.year_imported = 0
 		town.year_exported = 0
 		town.year_profit = 0
 	for town in world.towns.duplicate():
-		town.check_growth()  # level-ups happen only here, so the changes dialog shows them
+		town.check_growth()  # level-ups happen only here, so the changes showcase shows them
 	for line in lines:
 		line.last_year_units = line.year_units
 		line.last_year_profit = line.year_profit
@@ -393,36 +518,58 @@ func _finish_year() -> void:
 	# Every year starts paused: the player unpauses when ready (HUD: "Unpause to Start the Year").
 	set_speed(0.0)
 	awaiting_year_start = true
-	if not changes.is_empty():
-		hud.show_resource_changes(changes)  # the quota dialog follows its OK
-	else:
-		_show_quotas()
+	return changes
 
 
-## OK on the resource-changes dialog: close it, then show the year's must-have quotas if any;
-## the year stays paused until the player unpauses.
+## End the town-changes showcase now (skip the towns not shown yet), then show the year's
+## must-have quotas if any; the year stays paused until the player unpauses. No-op when no changes
+## showcase runs.
 func close_resource_changes() -> void:
-	sfx.play("close")
-	hud.close_resource_changes_dialog()
+	if not changes_showcasing:
+		return
+	_end_changes_showcase()
 	_show_quotas()
 
 
 ## From year quota.start_year, pick this year's must-have quota towns (Quotas.roll_year).
 func _roll_quotas_if_due() -> void:
 	if economy.year >= Config.integer("quota.start_year"):
-		quotas.roll_year(world.towns)
+		quotas.roll_year(world.towns, world)
 
 
-## Year start: list the must-have quotas (QuotaDialog) when there are any.
+## Year start: show each must-have quota town in turn (the quota showcase: the camera glides to it
+## and a QuotaTownBanner shows its need) when there are any. The year stays paused meanwhile.
 func _show_quotas() -> void:
-	if not quotas.is_empty():
-		hud.show_quota_dialog(quotas.active)
+	if quotas.is_empty():
+		return
+	_end_showcase()
+	_quota_showcase = quotas.active.duplicate()
+	quota_showcasing = true
+	_show_next_quota_town()
 
 
-## OK on the quota dialog: close it; the year stays paused until the player unpauses.
+## Quota showcase step (the banner calls this again when its time is up or it is clicked).
+func _show_next_quota_town() -> void:
+	if not quota_showcasing or restarting:
+		return
+	if _quota_showcase.is_empty():
+		close_quota_dialog()
+		return
+	var e: Dictionary = _quota_showcase.pop_front()
+	var t: Town = e["town"]
+	camera.focus_on(Hex.center(t.center))
+	sfx.play("year")
+	hud.show_quota_town_banner(t, int(e["need"]), _show_next_quota_town)
+
+
+## End the quota showcase now (skip the towns not shown yet); the year stays paused until the
+## player unpauses. Does nothing when no quota showcase runs.
 func close_quota_dialog() -> void:
-	sfx.play("close")
-	hud.close_quota_dialog()
+	if not quota_showcasing:
+		return
+	quota_showcasing = false
+	_quota_showcase = []
+	hud.close_new_town_banner()
 
 
 ## What each town makes and wants per year right now, to diff against at the next year's start.
@@ -433,7 +580,7 @@ func _take_resource_snapshot() -> Dictionary:
 	return out
 
 
-## Max towns and lines per town in the year-start changes dialog.
+## Max towns and lines per town in the year-start changes showcase.
 const CHANGES_MAX_TOWNS := 3
 const CHANGES_MAX_LINES := 2
 ## Ranking weights: a level-up beats any new good, a new good beats any amount change.
@@ -445,7 +592,7 @@ const _RANK_NEW := 1.0e6
 ## ranked biggest first (level-up, then a new or lost good, then the largest yearly-amount
 ## change): [{town, level (new level if it levelled up this year end, else 0), lines: [{res,
 ## color, text}] (at most CHANGES_MAX_LINES, biggest first)}]. Towns with no change are left out,
-## and so are towns that appeared since (the new-towns dialog covers them).
+## and so are towns that appeared since (the new-town showcase covers them).
 func resource_changes() -> Array:
 	var ranked := []
 	for t in world.towns:
@@ -502,20 +649,46 @@ func continue_endless() -> void:
 		get_tree().paused = false
 
 
-## OK on the new-towns dialog: close it, resume play and mark each new town on the map.
+## End the new-town showcase now: skip the towns not shown yet, then show the year's dialogs.
+## Does nothing when no showcase runs.
 func close_new_towns() -> void:
-	if hud.new_towns_dialog == null:
+	if not showcasing:
 		return
-	if economy.game_over:
-		hud.close_new_towns_dialog()
-		new_towns = []
-		return
-	sfx.play("close")
-	hud.close_new_towns_dialog()
-	_finish_year()
-	for t in new_towns:
-		fx.bubble(Hex.center(t.center), "New town!", TownLabel.NEW_COLOR, 22)
+	_end_showcase()
 	new_towns = []
+	if economy.game_over:
+		return
+	_after_showcase()
+
+
+## True while a year-start showcase runs (new towns, town changes or quotas): the map, camera
+## and HUD take no player input then (BuildController, CameraRig, Hud's InputBlocker); a click
+## anywhere skips to the next banner.
+func input_locked() -> bool:
+	return showcasing or changes_showcasing or quota_showcasing
+
+
+## The red quota warning's condition (Hud's QuotaBanner): the year clock runs, the game isn't
+## over, under quota.warn_seconds are left and some must-have quota town is still unmet.
+func quota_warning_active() -> bool:
+	if quotas == null or quotas.is_empty() or not economy.clock_started or economy.game_over:
+		return false
+	if economy.year_time_left() >= Config.num("quota.warn_seconds"):
+		return false
+	return not quotas.unmet_towns().is_empty()
+
+
+## Debug builds only (DebugMapsButton): show gradient map `key` (GradientMaps.keys()) as a heatmap
+## over the map, or hide it with "". The view is added right after WorldMap on first use.
+func show_debug_map(key: String) -> void:
+	if debug_map_view == null:
+		if key == "":
+			return
+		debug_map_view = GradientDebugView.new(world)
+		debug_map_view.name = "GradientDebugView"
+		add_child(debug_map_view)
+		move_child(debug_map_view, world.get_index() + 1)
+	debug_map_view.show_map(key)
 
 
 ## A ModalDialog opened: pause the game speed (nested dialogs are counted).
@@ -545,13 +718,14 @@ func restart() -> void:
 	_modal_resume_speed = 0.0
 	new_towns = []
 	_pending_report = {}
+	_pending_changes = []
+	_end_showcase()
+	_end_changes_showcase()
+	close_quota_dialog()
 	hud.close_year_dialog()
-	hud.close_new_towns_dialog()
 	hud.close_win_dialog()
 	hud.close_confirm()
 	hud.close_settings()
-	hud.close_resource_changes_dialog()
-	hud.close_quota_dialog()
 	hud.close_quota_failed_dialog()
 	hud.close_difficulty_dialog()
 	get_tree().paused = false
@@ -646,10 +820,21 @@ func give_refund(amount: int, where: Vector2) -> void:
 ## is on (not on challenging). The build controller's bulldoze hover text reads this too, so the
 ## number shown is the number paid.
 func _refund_of(cost_key: String, allow_full := true) -> int:
-	var cost := Config.integer(cost_key)
+	return _refund_amount(Config.integer(cost_key), allow_full)
+
+
+## What bulldozing something that cost `cost` pays back (the rule of _refund_of, for any amount).
+func _refund_amount(cost: int, allow_full := true) -> int:
 	if allow_full and is_sim_paused() and bool(Config.value("refund_full_when_paused")):
 		return cost
 	return int(cost * Config.num("refund_rate"))
+
+
+## What bulldozing the track on c pays back: the refund of world.track_cost(c) for the tile as it
+## is now, so a bridge, ocean pier or marsh build is refunded with its extra (forest and jungle
+## were cleared to grass when the track was laid, so no clearing is included).
+func track_refund(c: Vector2i) -> int:
+	return _refund_amount(world.track_cost(c))
 
 
 ## What selling a train pays back: train_refund_rate of costs.train, in every difficulty and
@@ -828,22 +1013,29 @@ func bulldoze(c: Vector2i, confirmed := false) -> void:
 			hud.toast("A train is on this track. Move or sell it first.")
 			sfx.play("error")
 			return
+	var refund := track_refund(c)  # before removal, like the hover text
 	network.remove_tile(c)
-	give_refund(_refund_of("costs.track"), Hex.center(c))
+	give_refund(refund, Hex.center(c))
 	screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 	sfx.play("build")
 
 
 # ---------------------------------------------------------------- trains & routes
 
-## Create a train line through `cells` (track cells in loop order; at least 2, every one with track,
-## consecutive ones different, and connected by track). Costs nothing: trains are bought per line
-## (buy_line_train). Returns the new line (selected), or null (toast + error sound).
+## Create a train line through `cells` (track cells in loop order; at least 2 different stops,
+## every one with track, consecutive ones not on the same station, and connected by track). The line
+## itself costs nothing; with config line.start_with_train it buys its first train at once (refused
+## when the player can't afford costs.train). Returns the new line (selected), or null (toast + error sound).
 func create_line(cells: Array) -> TrainLine:
 	cells = _loop_cells(cells)
 	var why := _waypoints_problem(cells)
 	if why != "":
 		hud.toast(why)
+		sfx.play("error")
+		return null
+	var with_train: bool = Config.value("line.start_with_train") == true
+	if with_train and economy.money < Config.integer("costs.train"):
+		hud.toast("You need %s for the line's first train." % GameData.format_money(Config.integer("costs.train")))
 		sfx.play("error")
 		return null
 	var line := TrainLine.new(_next_line_number, TrainLine.pick_color(lines))
@@ -853,6 +1045,8 @@ func create_line(cells: Array) -> TrainLine:
 		line.stops.append(TrainLine.make_stop(c, stations))
 	lines.append(line)
 	select_line(line)
+	if with_train:
+		buy_line_train(line)
 	_after_route_change()
 	return line
 
@@ -885,7 +1079,7 @@ func redraw_line(line: TrainLine, cells: Array) -> bool:
 		line.waypoints.append(c)
 		line.stops.append(stop)
 	line.sync_stations(stations)
-	line._path_key = ""
+	line.invalidate_routes()
 	var first := line.first_station_index()
 	for t in line.trains:
 		t.stop_index = first
@@ -909,6 +1103,7 @@ func set_line_color(line: TrainLine, c: Color) -> void:
 	if line == null:
 		return
 	line.color = c
+	lines_stamp += 1
 	overlay.queue_redraw()
 	_after_route_change()
 
@@ -927,7 +1122,9 @@ func focus_cell(c: Vector2i) -> void:
 	camera.focus_on(Hex.center(c))
 
 
-## "" if `cells` can be a line's waypoints, else why not (a toast text).
+## "" if `cells` can be a line's waypoints, else why not (a toast text). Two neighbouring
+## waypoints (last → first too) may not be tiles of one station, and the line needs 2+ different
+## stops (a station counts once), so no leg has zero length.
 func _waypoints_problem(cells: Array) -> String:
 	if cells.size() < 2:
 		return "A line needs at least 2 waypoints."
@@ -937,6 +1134,15 @@ func _waypoints_problem(cells: Array) -> String:
 			return "Waypoints must be on track."
 		if c == cells[(i + 1) % cells.size()]:
 			return "Neighbouring waypoints must differ."
+	var distinct := {}  # a station counts once, a plain waypoint by its cell
+	for i in cells.size():
+		var a = stations.get(cells[i])
+		var b = stations.get(cells[(i + 1) % cells.size()])
+		if a != null and a == b:
+			return "Stops must be different stations."
+		distinct[a if a != null else cells[i]] = true
+	if distinct.size() < 2:
+		return "Stops must be different stations."
 	for i in cells.size():
 		if network.find_path(cells[i], cells[(i + 1) % cells.size()]).is_empty():
 			return "The waypoints aren't all connected by track."
@@ -1043,6 +1249,7 @@ func sell_line_train(line: TrainLine) -> bool:
 
 
 func _remove_train(t: Train, refund: bool) -> void:
+	lines_stamp += 1  # the line may now have no trains (overlay tag)
 	trains.erase(t)
 	if t.line:
 		t.line.trains.erase(t)
@@ -1122,6 +1329,7 @@ func train_conflict_distance(t: Train) -> float:
 
 
 func _after_route_change() -> void:
+	lines_stamp += 1
 	hud.refresh_info()
 	controller.queue_redraw()
 

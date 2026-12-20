@@ -9,9 +9,8 @@ extends Node2D
 ## once the cursor is clearly inside it (input.drag_switch_margin), and after two steps the same
 ## way the drag locks onto that straight line while the cursor stays within
 ## input.drag_lock_tolerance of it, so a wobbly horizontal stroke stays one straight row.
-## Dragging Bulldoze uses an invisible brush: a circle round the cursor that only takes a cell when
-## that cell's centre is inside it (see brush_radius / drag_target); it shrinks as the mouse moves
-## faster. A plain click still takes the nearest cell.
+## Dragging Bulldoze walks the same mouse path and bulldozes every cell it crosses (a refusal
+## doesn't end the drag; a confirm question does).
 ## Line tool (create mode): click the first stop, then the second: the line is created at once
 ## (Main.create_line, it loops back to stop 1); more stops are added from the Line panel.
 ## Right-click removes the picked first stop (none: puts the tool away).
@@ -19,6 +18,10 @@ extends Node2D
 ## click any number of stops, then Enter, Done or stop 1 again (2+ stops) calls Main.redraw_line.
 ## Right-click otherwise: puts a tool away; with no tool, closes an open panel, or else turns on
 ## Bulldoze.
+## Add-stop hint: with no tool, resting the mouse on the SELECTED line (LineOverlay.nearest_line_point)
+## for ui.add_stop_hint_delay s fades in a "+" in the line's colour; holding the button on it for
+## ui.add_stop_hold_seconds (a ring fills) places a stop there in that leg (Main.add_waypoint);
+## a shorter click selects like any click there.
 
 ## SELECT means no build tool is active: clicks select trains, lines, stations and towns.
 ## It has no toolbar button; clicking the active tool's button (or key) returns to it.
@@ -48,11 +51,33 @@ var _drag_run := 0                # steps in a row taken in _drag_dir (direction
 ## Steps the same way before a track drag locks onto that straight line.
 const LOCK_RUN := 2
 var ghost: BuildGhost
-## Smoothed mouse speed in screen px/s (real time; drives brush_radius).
-var mouse_speed := 0.0
-var _mouse_screen := Vector2.ZERO
-var _mouse_moved := 0.0   # screen px moved since the last _process
 var _preview_key := ""
+## Add-stop hint state (see _update_add_stop_hint): the line under the mouse, how long (real s)
+## it has stayed there, the hint's opacity 0..1, and where / which leg it points at.
+var _hint_line: TrainLine
+var _hint_hold := 0.0
+var _hint_alpha := 0.0
+var _hint_point := Vector2.ZERO
+var _hint_leg := -1
+var _hint_cell := Vector2i.ZERO   # the track cell under the snap point (where a hold places the stop)
+## The hint's mouse icon (Icons8, black outline: drawn on a small white rounded backing).
+const HINT_CLICK_ICON := preload("res://assets/icons/icons8/icons8_left_click.png")
+var _hint_icon_box: StyleBoxFlat
+## The hint's "+" circle radius and click radius (world px).
+const HINT_RADIUS := 15.0
+const HINT_CLICK_RADIUS := 26.0
+## Hold on the "+" (ui.add_stop_hold_seconds): whether the button is held on it, for how long (real
+## s) and where the press was (a hold released early is a plain click there).
+var _holding := false
+var _hold_time := 0.0
+var _hold_press_pos := Vector2.ZERO
+var _hold_press_cell := Vector2i.ZERO
+## Last add-stop hint query (_hint_query): where, for which line, its result and its age (real s).
+const HINT_REQUERY_SECONDS := 0.1
+var _hint_query_pos := Vector2(INF, INF)
+var _hint_query_line: TrainLine
+var _hint_query_result := {}
+var _hint_query_age := 0.0
 
 const CREATE_HINT := "Click the first stop, then the second, to create the line"
 const CREATE_HINT_2 := "Click the second stop to create the line · right-click to undo"
@@ -221,16 +246,7 @@ func flush_drag_cost() -> void:
 	pass
 
 
-## Brush radius in world units: brush_slow (still mouse) down to brush_fast (at
-## brush_speed_ref screen px/s and above), as a fraction of a cell's centre-to-edge distance.
-## World units scale with the cell, so the brush covers the same part of a hex at every
-## zoom; only the speed is measured on screen.
-func brush_radius() -> float:
-	var k := clampf(mouse_speed / Config.num("input.brush_speed_ref"), 0.0, 1.0)
-	return lerpf(Config.num("input.brush_slow"), Config.num("input.brush_fast"), k) * Hex.TILE_W * 0.5
-
-
-## Track drag, one sample: the cells to lay (in order, each a neighbour of the one before,
+## Track (and Bulldoze) drag, one sample: the cells to lay (in order, each a neighbour of the one before,
 ## starting after `last`) when the mouse is at world point p.
 ## - Hysteresis: the next cell is taken only once p is `margin` world px nearer its centre than
 ##   `last`'s, so the cursor must be clearly inside it, not just past the shared edge.
@@ -286,55 +302,25 @@ static func track_drag_steps(last: Vector2i, p: Vector2, last_dir: int, run_len:
 	return out
 
 
-## The cell whose centre is nearest world_pos, if within radius; else NO_CELL (the cursor is
-## in the gap between centres, so nothing is taken).
-static func drag_target(world_pos: Vector2, radius: float) -> Vector2i:
-	var c0 := Hex.from_pixel(world_pos)
-	var best := NO_CELL
-	var best_d := radius
-	for c in [c0] + Hex.neighbors(c0):
-		if not Hex.in_bounds(c):
-			continue
-		var d := world_pos.distance_to(Hex.center(c))
-		if d <= best_d:
-			best = c
-			best_d = d
-	return best
-
-
-## Whether the active tool drags with the brush.
-func _brushes() -> bool:
+## Whether the active tool drags along the mouse path (track_drag_steps).
+func _walks() -> bool:
 	return tool == Tool.TRACK or tool == Tool.BULLDOZE
 
 
-func _update_speed(delta: float) -> void:
-	var p := get_viewport().get_mouse_position()
-	_mouse_moved += p.distance_to(_mouse_screen)
-	_mouse_screen = p
-	if delta <= 0.0:
-		return
-	var inst := _mouse_moved / delta
-	_mouse_moved = 0.0
-	var tau := maxf(Config.num("input.brush_smoothing"), 0.001)
-	mouse_speed += (inst - mouse_speed) * (1.0 - exp(-delta / tau))
-
-
 func _process(delta: float) -> void:
-	_update_speed(delta)
+	if main.input_locked():
+		_lock_input()
+		return
+	_update_add_stop_hint(delta)
 	if redraw_target != null and not main.lines.has(redraw_target):
 		set_tool(Tool.SELECT)  # the line was deleted meanwhile
 	if add_stop_line != null and not main.lines.has(add_stop_line):
 		set_tool(Tool.SELECT)
 	var h := Hex.from_pixel(get_global_mouse_position())
-	if dragging and tool == Tool.TRACK:
-		# Also walks when the camera moves under a still mouse; the highlight stays on the last cell laid.
-		_drag_track_to(get_global_mouse_position())
+	if dragging and _walks():
+		# Also walks when the camera moves under a still mouse; the highlight stays on the walker's last cell.
+		_drag_walk_to(get_global_mouse_position())
 		h = _drag_last
-	elif dragging and _brushes():
-		# While brushing, the highlight follows what the brush would take (or stays on the
-		# last cell taken while the cursor is between centres).
-		var t := drag_target(get_global_mouse_position(), brush_radius())
-		h = t if t != NO_CELL else _drag_last
 	if h != hover:
 		hover = h
 		queue_redraw()
@@ -347,15 +333,40 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
+## A showcase runs (Main.input_locked): drop any hold, drag, add-stop hint, hover highlight and
+## build preview, so nothing on the map reacts until it ends.
+func _lock_input() -> void:
+	if _holding:
+		_cancel_hold()
+	if dragging:
+		dragging = false
+		flush_drag_cost()
+	if _hint_line != null or _hint_alpha > 0.0:
+		_hint_line = null
+		_hint_alpha = 0.0
+		_hint_hold = 0.0
+		queue_redraw()
+	if Hex.in_bounds(hover):
+		hover = Vector2i(-1, -1)  # out of bounds: no highlight, town glow or tool text
+		queue_redraw()
+	if ghost.visible:
+		ghost.update_for(Tool.SELECT, hover, false)
+		queue_redraw()
+
+
 ## Tab cycles the game speed. Handled here, before the GUI, so it never moves keyboard focus
-## between HUD buttons (ui_focus_next) even when a button has focus.
+## between HUD buttons (ui_focus_next) even when a button has focus. Swallowed (no speed change)
+## while a showcase runs (Main.input_locked).
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_TAB:
 		get_viewport().set_input_as_handled()
-		main.cycle_speed()
+		if not main.input_locked():
+			main.cycle_speed()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if main.input_locked():
+		return  # a showcase runs: no clicks, drags or hotkeys on the map (Hud's InputBlocker skips banners)
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -364,13 +375,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				dragging = false
 				flush_drag_cost()
+				_on_release()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			on_right_click()
-	elif event is InputEventMouseMotion and dragging:
-		if tool == Tool.TRACK:
-			_drag_track_to(get_global_mouse_position())
-		else:
-			_on_drag(drag_target(get_global_mouse_position(), brush_radius()))
+	elif event is InputEventMouseMotion and dragging and _walks():
+		_drag_walk_to(get_global_mouse_position())
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_1: toggle_tool(Tool.TRACK)
@@ -418,14 +427,12 @@ func _on_press(c: Vector2i) -> void:
 		return
 	match tool:
 		Tool.SELECT:
+			if _hint_pressed(c):
+				return  # selects on release if the hold doesn't finish (_on_release)
 			main.select_at(get_global_mouse_position(), c)
 		Tool.TRACK:
 			if main.place_track(c):
-				dragging = true
-				_drag_last = c
-				_drag_mouse = get_global_mouse_position()
-				_drag_dir = -1
-				_drag_run = 0
+				_start_walk(c)
 			else:
 				flush_drag_cost()
 		Tool.STATION:
@@ -433,15 +440,24 @@ func _on_press(c: Vector2i) -> void:
 		Tool.LINE:
 			_line_click(c)
 		Tool.BULLDOZE:
-			dragging = true
-			_drag_last = c
-			main.bulldoze(c)
+			_start_walk(c)
+			main.bulldoze(c)  # a confirm question clears `dragging` (Main.bulldoze)
 
 
-## Track drag: walk the mouse's world path from where the drag last was to `to` in small steps
-## (input.drag_sample_step of a cell's centre-to-edge distance) and lay each cell it crosses
-## (track_drag_steps), linked to the one before. A refused tile ends the drag.
-func _drag_track_to(to: Vector2) -> void:
+## A Track or Bulldoze drag starts on cell c.
+func _start_walk(c: Vector2i) -> void:
+	dragging = true
+	_drag_last = c
+	_drag_mouse = get_global_mouse_position()
+	_drag_dir = -1
+	_drag_run = 0
+
+
+## Track / Bulldoze drag: walk the mouse's world path from where the drag last was to `to` in small
+## steps (input.drag_sample_step of a cell's centre-to-edge distance) and act on each cell it
+## crosses (track_drag_steps). Track lays each cell linked to the one before; a refused tile ends
+## the drag. Bulldoze removes each cell (no linking); refusals don't end it, a confirm question does.
+func _drag_walk_to(to: Vector2) -> void:
 	var from := _drag_mouse
 	if from == to:
 		return
@@ -454,23 +470,184 @@ func _drag_track_to(to: Vector2) -> void:
 	for i in range(1, n + 1):
 		for c in track_drag_steps(_drag_last, from.lerp(to, float(i) / n), _drag_dir, _drag_run, margin, lock_tol):
 			var prev := _drag_last
-			if not main.place_track(c, prev):
-				dragging = false
-				flush_drag_cost()
-				return
+			if tool == Tool.TRACK:
+				if not main.place_track(c, prev):
+					dragging = false
+					flush_drag_cost()
+					return
 			var d := Hex.dir_between(prev, c)
 			_drag_run = _drag_run + 1 if d == _drag_dir else 1
 			_drag_dir = d
 			_drag_last = c
+			if tool == Tool.BULLDOZE:
+				main.bulldoze(c)
+				if not dragging:
+					return  # a confirm question opened
 
 
-## A Bulldoze drag reached cell c (the brush target; NO_CELL between centres does nothing).
-func _on_drag(c: Vector2i) -> void:
-	if c == NO_CELL or c == _drag_last or not Hex.in_bounds(c):
+# ---------------------------------------------------------------- add-stop hint
+
+## Real-time update of the "+ Add stop" hint: shown only for the SELECTED line, with no tool and no
+## line/add-stop mode, when the mouse isn't over the UI, a station or a train. The mouse must stay
+## within ui.add_stop_hint_snap of a tile from that line for ui.add_stop_hint_delay s, then the hint
+## fades in over ui.add_stop_hint_fade s, following the snap point; it fades out when the mouse
+## leaves. While the button is held on the "+" (_holding) the hint stays put and the hold ring fills
+## over ui.add_stop_hold_seconds; full starts the add-stop pick, leaving the "+" cancels.
+func _update_add_stop_hint(delta: float) -> void:
+	if _holding:
+		_update_hold(delta)
 		return
-	if tool == Tool.BULLDOZE:
-		_drag_last = c
-		main.bulldoze(c)
+	var found := {}
+	var sel: TrainLine = main.selected_line
+	if sel != null and tool == Tool.SELECT and add_stop_line == null and main.setup_line == null \
+			and not dragging and get_viewport().gui_get_hovered_control() == null:
+		var pos := get_global_mouse_position()
+		var c := Hex.from_pixel(pos)
+		if not main.stations.has(c) and not _train_near(pos):
+			found = _hint_query(pos, sel, delta)
+	var fade := maxf(Config.num("ui.add_stop_hint_fade"), 0.01)
+	var before := [_hint_alpha, _hint_point]
+	if found.is_empty() or not main.lines.has(found["line"]):
+		_hint_hold = 0.0
+		_hint_alpha = maxf(0.0, _hint_alpha - delta / fade)
+		if _hint_alpha <= 0.0:
+			_hint_line = null
+	else:
+		if found["line"] != _hint_line:
+			_hint_line = found["line"]
+			_hint_hold = 0.0
+			_hint_alpha = 0.0
+		_hint_hold += delta
+		_hint_point = found["point"]
+		_hint_leg = int(found["leg"])
+		_hint_cell = found["cell"]
+		if _hint_hold >= Config.num("ui.add_stop_hint_delay"):
+			_hint_alpha = minf(1.0, _hint_alpha + delta / fade)
+	if before != [_hint_alpha, _hint_point]:
+		queue_redraw()
+
+
+## LineOverlay.nearest_line_point for the hint, re-run only when the mouse's world position or the
+## selected line changed since the last query, or every HINT_REQUERY_SECONDS otherwise (the line
+## may have been redrawn under a still mouse); else the last result is reused.
+func _hint_query(pos: Vector2, sel: TrainLine, delta: float) -> Dictionary:
+	_hint_query_age += delta
+	if pos != _hint_query_pos or sel != _hint_query_line or _hint_query_age >= HINT_REQUERY_SECONDS:
+		var snap := Config.num("ui.add_stop_hint_snap") * Hex.TILE_W * 0.5
+		_hint_query_result = main.overlay.nearest_line_point(pos, snap, sel)
+		_hint_query_pos = pos
+		_hint_query_line = sel
+		_hint_query_age = 0.0
+	return _hint_query_result
+
+
+## Whether a train is within select_at's pick distance of world point pos.
+func _train_near(pos: Vector2) -> bool:
+	for t in main.trains:
+		if t.position.distance_to(pos + Vector2(0, 14)) < 45.0:
+			return true
+	return false
+
+
+## Whether the hint is shown (mostly faded in) under the mouse.
+func add_stop_hint_visible() -> bool:
+	return _hint_line != null and _hint_alpha > 0.5
+
+
+## A no-tool press: when it hits the shown "+", start holding (the ring fills in _update_hold) and
+## remember the press so a short click can still select on release. True if a hold started.
+func _hint_pressed(c: Vector2i) -> bool:
+	if not add_stop_hint_visible() or not main.lines.has(_hint_line):
+		return false
+	if get_global_mouse_position().distance_to(_hint_point) > HINT_CLICK_RADIUS:
+		return false
+	_holding = true
+	_hold_time = 0.0
+	_hold_press_pos = get_global_mouse_position()
+	_hold_press_cell = c
+	queue_redraw()
+	return true
+
+
+## The hold on the "+" (real time): fills the ring; full = place a stop right there: Main.add_waypoint
+## on the snapped track cell, inserted after the hinted leg's first stop (leg + 1; the last leg
+## appends at the end). The line stays selected; a refusal is toasted by Main. The mouse leaving the
+## "+", the line going away or another mode starting cancels the hold (and the click that started it).
+func _update_hold(delta: float) -> void:
+	var line := _hint_line
+	if line == null or not main.lines.has(line) or tool != Tool.SELECT or add_stop_line != null \
+			or get_global_mouse_position().distance_to(_hint_point) > HINT_CLICK_RADIUS:
+		_cancel_hold()
+		return
+	_hold_time += delta
+	queue_redraw()
+	if _hold_time < maxf(Config.num("ui.add_stop_hold_seconds"), 0.01):
+		return
+	var at := clampi(_hint_leg + 1, 0, line.waypoints.size())
+	var cell := _hint_cell
+	_cancel_hold()
+	_hint_line = null
+	_hint_alpha = 0.0
+	_hint_hold = 0.0
+	_hint_query_pos = Vector2(INF, INF)  # query again next frame (the line just changed)
+	main.select_line(line)
+	main.add_waypoint(line, at, cell)
+
+
+## End the hold (finished or abandoned): the coming release then does nothing.
+func _cancel_hold() -> void:
+	_holding = false
+	_hold_time = 0.0
+	queue_redraw()
+
+
+## Left button released. A hold released before the ring filled was a plain click: it selects
+## (and cycles) like any no-tool click on that spot.
+func _on_release() -> void:
+	if _holding:
+		_cancel_hold()
+		main.select_at(_hold_press_pos, _hold_press_cell)
+
+
+## The hint: a "+" circle in the line's colour on the snap point, and above it a left-click mouse
+## icon (on a white rounded backing) beside "Hold to add stop"; all fade with the hint.
+func _draw_add_stop_hint() -> void:
+	if _hint_line == null or _hint_alpha <= 0.0:
+		return
+	var a := _hint_alpha
+	var col := Color(_hint_line.color, a)
+	draw_circle(_hint_point, HINT_RADIUS + 2.5, Color(0, 0, 0, 0.6 * a))
+	draw_circle(_hint_point, HINT_RADIUS, col)
+	var arm := HINT_RADIUS * 0.55
+	var white := Color(1, 1, 1, a)
+	draw_line(_hint_point - Vector2(arm, 0), _hint_point + Vector2(arm, 0), white, 3.5)
+	draw_line(_hint_point - Vector2(0, arm), _hint_point + Vector2(0, arm), white, 3.5)
+	if _holding:
+		# Hold ring: fills clockwise from the top over ui.add_stop_hold_seconds.
+		var k := clampf(_hold_time / maxf(Config.num("ui.add_stop_hold_seconds"), 0.01), 0.0, 1.0)
+		var r := HINT_RADIUS + 7.0
+		draw_arc(_hint_point, r, 0.0, TAU, 40, Color(0, 0, 0, 0.55 * a), 6.0, true)
+		if k > 0.0:
+			draw_arc(_hint_point, r, -PI * 0.5, -PI * 0.5 + TAU * k, maxi(4, int(40 * k)), white, 4.0, true)
+	var font := ThemeDB.fallback_font
+	var fs := UiKit.size(14)
+	var text := "Hold to add stop"
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var icon := HINT_RADIUS * 2.0           # icon square ~ the "+" diameter
+	var pad := 3.0
+	var gap := 6.0
+	var row_w := icon + pad * 2.0 + gap + w
+	var bottom := _hint_point.y - HINT_RADIUS - 10.0
+	var box := Rect2(Vector2(_hint_point.x - row_w * 0.5, bottom - icon - pad * 2.0), Vector2(icon + pad * 2.0, icon + pad * 2.0))
+	if _hint_icon_box == null:
+		_hint_icon_box = StyleBoxFlat.new()
+		_hint_icon_box.set_corner_radius_all(6)
+	_hint_icon_box.bg_color = Color(1, 1, 1, 0.92 * a)
+	draw_style_box(_hint_icon_box, box)
+	draw_texture_rect(HINT_CLICK_ICON, Rect2(box.position + Vector2(pad, pad), Vector2(icon, icon)), false, Color(1, 1, 1, a))
+	var pos := Vector2(box.end.x + gap, box.get_center().y + fs * 0.35)
+	draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, a))
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, white)
 
 
 # ---------------------------------------------------------------- lines
@@ -527,7 +704,8 @@ func finish_line() -> void:
 		queue_redraw()
 		return
 	set_tool(Tool.SELECT)
-	main.hud.toast("Buy a train to run this line", 4.0)
+	if not Config.value("line.start_with_train"):
+		main.hud.toast("Buy a train to run this line", 4.0)
 
 
 # ---------------------------------------------------------------- overlay
@@ -576,6 +754,7 @@ func _draw() -> void:
 	var glow := _hover_town()
 	if glow:
 		_draw_town_glow(glow)
+	_draw_add_stop_hint()
 	if not Hex.in_bounds(hover):
 		return
 	var center := Hex.center(hover)
@@ -661,7 +840,7 @@ func bulldoze_text(c: Vector2i) -> String:
 		for t in main.trains:
 			if t.cell == c or t.next_cell == c:
 				return "A train is on this track"
-		return "Remove track +%s" % GameData.format_money(main._refund_of("costs.track"))
+		return "Remove track +%s" % GameData.format_money(main.track_refund(c))
 	var clear: int = main.clear_cost(c)
 	if clear > 0:
 		return "Clear %s -%s" % ["forest" if main.world.terrain_at(c) == GameData.Terrain.FOREST else "jungle", GameData.format_money(clear)]

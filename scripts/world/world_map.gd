@@ -11,8 +11,8 @@ const SRC_SAND := 1
 const SRC_FOREST := [2, 3]
 const SRC_MOUNTAIN := [4, 5]
 const SRC_WATER := 6
-const SRC_MARSH := 7      # grass_05 tinted with map.marsh_tint
-const SRC_JUNGLE := [8, 9]  # the forest tiles tinted with map.jungle_tint
+const SRC_MARSH := 7      # grass_05 tinted with mapgen.terrain.marsh_tint
+const SRC_JUNGLE := [8, 9]  # the forest tiles tinted with mapgen.terrain.jungle_tint
 const SRC_TOWN_CENTER := [10, 11, 12]
 const SRC_TOWN_HOUSE := [13, 14, 15, 16, 17]
 const TILE_TEXTURES := {
@@ -27,6 +27,9 @@ const RIVER_BANK := Color(0.86, 0.8, 0.6)
 
 var terrain := PackedByteArray()
 var elevation := PackedFloat32Array()
+## The elevation, hydration and per-product gradient fields (built by WorldGen.generate; null
+## before that). Product picks (Town.roll_makes, growth) and the debug maps read it.
+var gradients: GradientMaps
 var rivers := {}      # Vector2i -> bitmask of river flow directions
 var towns: Array[Town] = []
 var town_at := {}     # Vector2i -> Town
@@ -71,9 +74,9 @@ func _build_tileset() -> TileSet:
 			# The hexagon pack has no water tile; tint a flat stone tile blue.
 			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color(0.35, 0.62, 1.0)
 		elif src_id == SRC_MARSH:
-			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("map.marsh_tint")))
+			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("mapgen.terrain.marsh_tint")))
 		elif src_id in SRC_JUNGLE:
-			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("map.jungle_tint")))
+			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("mapgen.terrain.jungle_tint")))
 		ts.add_source(src, src_id)
 	return ts
 
@@ -219,8 +222,9 @@ func wantable_goods(tier := 0) -> Array[int]:
 
 
 ## Growth gave `producer` the new product r: a town in the farthest third (by Hex.distance from
-## the producer) that neither makes nor wants r gets a permanent want for it. Returns false
-## (ensure_makes_wanted then picks the nearest town) when no such town exists.
+## the producer) that neither makes nor wants r, and has room for a want (Town.can_add_want),
+## gets a permanent want for it. Returns false (ensure_makes_wanted then picks the nearest town)
+## when no such town exists.
 func add_far_want(r: int, producer: Town) -> bool:
 	var others: Array[Town] = []
 	for t in towns:
@@ -231,11 +235,11 @@ func add_far_want(r: int, producer: Town) -> bool:
 	others.sort_custom(func(a: Town, b: Town) -> bool:
 		return Hex.distance(a.center, producer.center) > Hex.distance(b.center, producer.center))
 	var far := others.slice(0, maxi(1, ceili(others.size() / 3.0)))
-	var cands := far.filter(func(t: Town) -> bool: return not t.production.has(r) and not t.demand.has(r))
+	var cands := far.filter(func(t: Town) -> bool:
+		return not t.production.has(r) and not t.demand.has(r) and t.can_add_want())
 	if cands.is_empty():
 		return false
-	(cands.pick_random() as Town).add_demand(r, true)
-	return true
+	return (cands.pick_random() as Town).add_demand(r, true)
 
 
 ## Resources some town makes that no other town wants.
@@ -250,7 +254,7 @@ func unmet_makes() -> Array[int]:
 
 ## Makes sure every resource a town makes is wanted by at least one other town (config
 ## town.ensure_makes_wanted). For each unmet resource, a town that neither makes nor wants it
-## gets a permanent want: first a town in `prefer` (e.g. a new town), then one with a free want
+## and has room for a want (Town.can_add_want) gets a permanent want: first a town in `prefer` (e.g. a new town), then one with a free want
 ## slot, then the nearest to a producer. Returns how many wants were added.
 ## Towns are never removed; if removal is ever added, call this after it.
 func ensure_makes_wanted(prefer: Array = []) -> int:
@@ -263,7 +267,7 @@ func ensure_makes_wanted(prefer: Array = []) -> int:
 		for t in towns:
 			if t.production.has(r):
 				producers.append(t)
-			elif not t.demand.has(r):
+			elif not t.demand.has(r) and t.can_add_want():
 				cands.append(t)
 		if cands.is_empty():
 			push_warning("No town can take a want for resource %d" % r)
@@ -281,8 +285,8 @@ func ensure_makes_wanted(prefer: Array = []) -> int:
 				if d < best_d:
 					best_d = d
 					best = t
-		best.add_demand(r, true)
-		added += 1
+		if best.add_demand(r, true):
+			added += 1
 	return added
 
 

@@ -3,7 +3,8 @@ extends ModalDialog
 ## Settings (the top-left SettingsButton): a "UI size" slider (SettingsUiScale; applied through
 ## Main.set_ui_size when the drag ends; 100% = config ui.scale, so the slider doesn't move under the mouse while
 ## dragging) and a "Volume" slider (SettingsVolume; Main.set_volume live, a click on release).
-## CloseSettings closes it. Values are saved by Settings.
+## CloseSettings closes it. Values are saved by Settings. A small grey "Icons by Icons8" link
+## (Icons8Credit, https://icons8.com) under the sliders is the Icons8 licence credit.
 
 var _scale_label: Label
 var _volume_label: Label
@@ -66,11 +67,27 @@ func setup(m) -> void:
 		m.set_volume(v))
 	vol.drag_ended.connect(func(_changed: bool): m.sfx.play("select"))
 	_show_values(sc.value, vol.value)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", UiKit.gap(10))
 	var center := CenterContainer.new()
 	center.add_child(grid)
+	body.add_child(center)
+	# Credits: the Icons8 free licence asks for "Icons by Icons8" with a link (assets/licenses/icons8.txt).
+	var credit := LinkButton.new()
+	credit.name = "Icons8Credit"
+	credit.text = "Icons by Icons8"
+	credit.uri = "https://icons8.com"
+	credit.underline = LinkButton.UNDERLINE_MODE_ON_HOVER
+	credit.focus_mode = Control.FOCUS_NONE
+	credit.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	credit.add_theme_font_size_override("font_size", UiKit.size(14))
+	for state in ["font_color", "font_hover_color", "font_pressed_color"]:
+		credit.add_theme_color_override(state, Color(0.62, 0.64, 0.68))
+	credit.tooltip_text = UiKit.tip("Opens icons8.com")
+	body.add_child(credit)
 	open(m, "Settings", "", [
 		{"name": "CloseSettings", "text": "Close", "color": UiKit.CARGO_COLOR, "callback": func(): m.hud.close_settings()}],
-		center, {"width": 520.0})
+		body, {"width": 520.0})
 
 
 func _show_values(scale_v: float, volume_v: float) -> void:

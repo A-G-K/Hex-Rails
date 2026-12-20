@@ -5,8 +5,7 @@ extends RefCounted
 ##
 ## 1. Drop off: cargo on this stop's drop-off list goes into the station's storage (the
 ##    town's shared inventory, or the station's own when townless), up to
-##    trade.inventory_cap_per_resource for each resource; at a town the cap stretches to
-##    what the town still wants (Town.wanted). When several stops drop the same resource before
+##    trade.inventory_cap_per_resource for each resource (a hard cap). When several stops drop the same resource before
 ##    the next stop picks it up, each takes an even share (ceil(aboard / stops left), see
 ##    drop_chain); the last takes the rest. Anything over that stays aboard. Nothing is
 ##    paid on arrival: towns buy only in town_consume, from their inventory.
@@ -74,10 +73,11 @@ func _finish_phase(t: Train, st: Station, moved: bool) -> void:
 ## demand, earning via Economy.earn with the distance bonus and an fx bubble "+$X" at the town.
 ## Called by Main every sim tick (delta > 0) for every town, and after handle_stop (delta 0,
 ## which only sells if the town is already due). Paced: every town.consume_batch_seconds of sim
-## time the town buys up to town.consume_batch units (best-paid wanted resource first). The
-## clock only runs while the inventory holds something the town wants, so the first batch is
-## sold one full interval after goods arrive and idle time never banks extra batches. What it
-## doesn't buy stays in storage for other trains to pick up. The ONLY place towns buy.
+## time the town buys, best-paid resource first, consume_amount units of EACH stored resource
+## it still wants. The clock only runs while the inventory holds something the town wants, so
+## the first batch is sold one full interval after goods arrive and idle time never banks extra
+## batches. What it doesn't buy stays in storage for other trains to pick up. The ONLY place
+## towns buy.
 func town_consume(town: Town, delta := 0.0) -> void:
 	_flush_sales(town, delta)
 	var interval := Config.num("town.consume_batch_seconds")
@@ -88,11 +88,18 @@ func town_consume(town: Town, delta := 0.0) -> void:
 	if clock < interval:
 		_consume_clock[town] = clock
 		return
+	var kinds: Array[int] = []
+	for lot in town.storage:
+		var r: int = lot["res"]
+		if r not in kinds and town.wanted(r) > 0:
+			kinds.append(r)
+	kinds.sort_custom(func(a: int, b: int) -> bool: return GameData.price(a) > GameData.price(b))
 	var sold := 0
-	for i in Config.integer("town.consume_batch"):
-		if not _sell_one(town):
-			break
-		sold += 1
+	for r in kinds:
+		for i in consume_amount(town.storage_count(r), town.wanted(r)):
+			if not _sell_unit(town, r):
+				break
+			sold += 1
 	_consume_clock[town] = clampf(clock - interval, 0.0, interval)
 	if sold > 0:
 		if sfx:
@@ -110,19 +117,28 @@ func _best_sellable(town: Town) -> int:
 	return best
 
 
-## Units of r the station's storage can still take: the per-resource cap, which at a town
-## stretches to the town's remaining demand for r (a full delivery of wanted goods unloads).
+## Units of one stored resource a town buys in one batch: min(stored, wanted, max(consume_min,
+## round(stored × share))), where share rises from 0 at town.consume_want_low still wanted to
+## town.consume_max_share at town.consume_want_high (64 stored, 128+ wanted → 32; low want → 4).
+static func consume_amount(stored: int, wanted: int) -> int:
+	if stored <= 0 or wanted <= 0:
+		return 0
+	var low := Config.num("town.consume_want_low")
+	var high := Config.num("town.consume_want_high")
+	var k := clampf((wanted - low) / maxf(high - low, 0.001), 0.0, 1.0)
+	var share := lerpf(0.0, Config.num("town.consume_max_share"), k)
+	return mini(mini(stored, wanted), maxi(Config.integer("town.consume_min"), roundi(stored * share)))
+
+
+## Units of r the station's storage can still take: trade.inventory_cap_per_resource minus what
+## it holds (a hard cap, for town inventories and depots alike).
 func storage_room(st: Station, r: int) -> int:
-	var cap := Config.integer("trade.inventory_cap_per_resource")
-	if st.town:
-		cap = maxi(cap, st.town.wanted(r))
-	return maxi(cap - Cargo.total(st.storage, r), 0)
+	return maxi(Config.integer("trade.inventory_cap_per_resource") - Cargo.total(st.storage, r), 0)
 
 
-## Sells one unit of the best-paid wanted resource in the town's storage. False if none sold.
-func _sell_one(town: Town) -> bool:
-	var best := _best_sellable(town)
-	if best < 0:
+## Sells one unit of r from the town's storage, if the town still wants it. False if none sold.
+func _sell_unit(town: Town, best: int) -> bool:
+	if town.wanted(best) <= 0:
 		return false
 	var lots := Cargo.take(town.storage, best, 1)
 	if lots.is_empty():
@@ -191,12 +207,12 @@ func drop_chain(t: Train, idx: int, r: int, include_self: bool) -> Array[int]:
 
 ## How many units of r the stops after idx will take off the train, with the load split evenly
 ## between them (see _drop_off): the largest load that every stop's share fits into (a stop's
-## room is its storage_room; a depot, a station without a town, stores a carriage's worth).
+## room is its storage_room, the same cap at towns and depots).
 func downstream_want(t: Train, idx: int, r: int) -> int:
 	var rooms: Array[int] = []
 	for j in drop_chain(t, idx, r, false):
 		var st: Station = t.stops[j]["station"]
-		rooms.append(t.capacity_per_carriage() if st.town == null else storage_room(st, r))
+		rooms.append(storage_room(st, r))
 	var amount := 0
 	for room in rooms:
 		amount += room

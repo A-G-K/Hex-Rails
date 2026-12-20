@@ -4,7 +4,7 @@ extends Control
 ## and/or custom content, and a row of big buttons. It runs while the tree is paused
 ## (PROCESS_MODE_ALWAYS) and, while open, pauses the game speed (Main.push_modal_pause /
 ## pop_modal_pause, nested openings are counted; the speed comes back when the last closes).
-## YearDialog, NewTownsDialog and WinDialog extend it; confirm questions are built by
+## YearDialog, WinDialog and the quota dialogs extend it; confirm questions are built by
 ## Hud.show_confirm.
 
 const DEFAULT_WIDTH := 560.0

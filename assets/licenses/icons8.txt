@@ -1,0 +1,24 @@
+	
+
+	Icons8 icons (5 files)
+
+	Created/distributed by Icons8 (https://icons8.com)
+
+	Files (in assets/icons/icons8/, used unmodified):
+	icons8_add_100.png
+	icons8_add_square_100.png
+	icons8_idea_32.png
+	icons8_left_click.png
+	icons8_right_click.png
+
+			------------------------------
+
+	License: Icons8 free license
+	https://icons8.com/license
+
+	Free use requires attribution: "Icons by Icons8" with a link to
+	https://icons8.com (unless a paid plan is used).
+	Credited in the game's Settings dialog ("Icons by Icons8", links to
+	https://icons8.com).
+
+			------------------------------

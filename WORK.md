@@ -1693,3 +1693,99 @@ Asked: always use Opus at medium effort when implementing.
 - UI/input: `QuotaDialog` (`QuotaOK`), `QuotaFailedDialog` (`QuotaRestart`), `QuotaBanner`; compact ResourceChangesDialog (`LevelTag`); two-click new lines (redraw unchanged); track drag walks the mouse path with hysteresis + direction lock (fixes skipped/zig-zag cells on diagonal, vertical and horizontal drags); easy → casual; station panel "grow at year end".
 - Config: train.carriages 4 → 3, train.max_cargo_types 4 → 3, train.station_wait_timeout removed; new quota.* (start_year 3, towns 1–2, additive true, wants [1,2], want_fill_share 0.5, warn_seconds 60), town.want_growth_factor 0.3, make_growth_factor 0.3, growth_far_want_chance 0.5, train.detour_factor 2.0, block_timeout 15, input.drag_sample_step 0.1, drag_switch_margin 0.45, drag_lock_tolerance 1.2. difficulty.json: easy → casual; per-preset quota/growth overrides (casual quotas from year 4, 1 town, share 0.4; challenging 1–3 towns, share 0.6).
 - Known: test_all likely fails at year 3 (ignores quotas); queued trains pass a waiting one after 15 s; detours may use opposing parallel track.
+
+## 2026-12-18: v0.2.7 (need-to-change-v0.2.7)
+- Three Paseo agents (Opus, medium) in parallel; brief in `agent-logs/2026-12-18_v0.2.7_agents.md`. No test suites run; import check clean. Decisions: start-with-train is config `line.start_with_train` (warning kept, last train sellable); 64 is a hard cap for towns and depots; add-stop hint on every line; terrain keys moved to mapgen.json.
+- World: new `data/mapgen.json` (Config `mapgen.*`), `world/gradient_maps.gd` (elevation, hydration, one field per resource; product picks weighted by field × rarity via `Town.pick_product`), `world/gradient_debug_view.gd`; rivers with smoothed heading, ≤60° turns, no folding; `Quotas.feasible` + `roll_year(towns, map)` keep new quotas satisfiable per good/landmass and buying pace; `Logistics.consume_amount` (per good per batch) and hard `storage_room` cap.
+- Rail: `TrainLine.legs` (trunk + multi-tile station branches), `leg_of`; `find_path(..., allowed)`; trains plan/detour only on their line (`Train._find`), wait at the split cell when the station is full; `Traffic.begin_pass_slow/pass_slow`; `LineOverlay` rewritten as side-by-side ribbons + `nearest_line_point`.
+- UI/input: line creation buys the first train; zero-length lines refused ("Stops must be different stations."); `LineColor` swatch; `NewTownBanner` showcase replaces `NewTownsDialog` (`NewTownsOK` removed, `close_new_towns` ends the showcase, `_finish_year` returns changes); quota warning pauses once a year (`Main.quota_warning_active`); bulldoze drags use the track walker (brush removed); "+ Add stop" hover hint; debug-only `DebugMapsButton` → `Main.show_debug_map`.
+- Config: train.passing_speed_factor 0.2 → 0.08, passing_distance 80 → 120, trade.inventory_cap_per_resource 30 → 64; new line.start_with_train true, train.passing_min_seconds 1.5, town.consume_min 4 / consume_max_share 0.5 / consume_want_low 32 / consume_want_high 128, ui.line_ribbon_width 6.0, ui.add_stop_hint_delay 0.5 / fade 0.3 / snap 0.6; removed town.consume_batch, input.brush_*; map.{mountain_elevation, forest_moisture, jungle_moisture, marsh_*, jungle_tint, river_count} → mapgen.json (moisture renamed hydration). Picked values: rivers max_turn_deg 60, length 8–90, products threshold 0.3 (common) – 0.65 (rare).
+- Known: test_edge (brush, new-towns dialog), test_input (new-towns dialog) and test_all (new_towns_dialog) reference removed code; installed Godot 4.4 rewrites asset .import files on --import (reverted, not committed).
+
+## 2026-12-18: v0.2.7 follow-up (arrows, hold-to-add-stop, lane gap, quota showcase, sparse maps, FPS)
+- One fork; brief `agent-logs/2026-12-18_v0.2.7_followup_plan.md`. Import check clean, no tests run.
+- Overlay: v0.2.6 arrow look restored per lane (selected width 9 / others 3.5 at 0.4 alpha), `ui.line_arrow_size` 1.4 → 1.6; new `ui.line_ribbon_gap` 4 (lane step = width + gap); `nearest_line_point(pos, max_dist, only)`.
+- Input: "+ Add stop" only on the selected line, press-and-hold ring over new `ui.add_stop_hold_seconds` 0.6; early release = plain click (select/cycle), moving off cancels.
+- UI: quota showcase (`QuotaTownBanner` via `NewTownBanner.quota_banner`, `Hud.show_quota_town_banner`, `Main.quota_showcasing`, `close_quota_dialog` ends it); deleted `ui/quota_dialog.gd` (+ .uid), `QuotaOK` gone; `quota_row`/`TITLE_COLOR` moved to `QuotaFailedDialog`. Debug-only `DebugFps` label.
+- mapgen.json products: threshold_common 0.3 → 0.55, threshold_rare 0.65 → 0.82, fallback_weight 0.05 → 0.02 (rarest goods now mostly picked via the floor).
+
+## 2026-12-18: v0.2.7 lag fix + met quota label
+- Same fork. Import check clean, no tests run; not measured yet (user verifies with `DebugFps`).
+- Why: per-frame string keys and dictionary hashes in the new line routing and overlay (`TrainLine._route_key` built on every route lookup, `find_path` hashing the line's whole cell set, `LineOverlay` stringifying every line each frame, add-stop hint searching every frame).
+- TrainLine: routes rebuilt only when (network.version, `_route_stamp`, `Station.tiles_stamp`) change; `_path_key`/`_route_key` removed, `invalidate_routes()` (used by `Main.redraw_line`); `covered_key` hashed once per rebuild. `find_path(..., allowed_key)` uses it (`Train._find`).
+- LineOverlay redraws on (network.version, `Main.lines_stamp`, `Station.tiles_stamp`, hidden-line counter); `lines_stamp` bumped in `_after_route_change`, `_remove_train`, `set_line_color` and the `selected_line` setter. Code that edits `line.color`/`line.trains`/waypoints directly (e.g. tests) won't redraw or re-route by itself.
+- Add-stop hint queries `nearest_line_point` only when the mouse world position or selected line changes, else every 0.1 s.
+- TownLabel: met quota line green (`QUOTA_MET_COLOR`) "(k/N met ✓)", red again below.
+
+## 2026-12-18: v0.2.7 arrows, bridge refund, hold places stop, icons8 icons
+- Same fork. Import check clean, no tests run.
+- Arrows: new `ui.line_arrow_offset` 8 (was hard-coded +4 px sideways for two-way pairs) and `ui.line_arrow_gap` 10 (was 3 px stagger); `ui.line_arrow_every_tiles` 3 → 5.
+- Bug (pre-existing): bulldozing track refunded only `costs.track`, not the bridge/ocean/marsh extra. New `Main.track_refund(c)` (refund of `world.track_cost(c)` as the tile is now; clearing not refunded), `_refund_amount(cost, allow_full)` under `_refund_of`; `bulldoze` and `bulldoze_text` use it.
+- Hold on the "+" now places the stop at once (`main.add_waypoint(line, leg + 1, cell)`), no add-stop mode; hint shows `icons8_left_click.png` (const preload) on a white backing with "Hold to add stop".
+- Assets: user-added icons8 files in `assets/icons/icons8/` (icons8_add_100, icons8_add_square_100, icons8_idea_32, icons8_left_click, icons8_right_click .png), imported; licence `assets/licenses/icons8.txt` (attribution required); credit `Icons8Credit` LinkButton "Icons by Icons8" in SettingsDialog.
+
+## 2026-12-18: v0.2.7 off-line train tint, town-changes showcase
+- Same fork. Import check clean, no tests run.
+- Rail: `Train.is_off_line()` (cell not in `line.covered_cells`, e.g. after a redraw/reorder); loco and carriages tinted new `ui.train_off_line_tint` "#ff9a9a" (set only on change, badge untinted); status "Rejoining line" while moving off-line.
+- UI: `ResourceChangesDialog` (`resource_changes_dialog.gd` + .uid) removed, `ResourceChangesOK` gone; year start shows new towns → `TownChangeBanner` per `resource_changes()` entry (`NewTownBanner.changes_banner`: gold "TOWN LEVELLED UP — LEVEL N" or light-blue "TOWN CHANGED", icon + coloured lines; `Hud.show_town_change_banner`) → quota towns. `Main.close_resource_changes()` ends the changes showcase and starts the quota one.
+- Known: `tests/test_all.gd:56` reads `hud.resource_changes_dialog` (removed).
+
+## 2026-12-19: v0.2.7 100% quotas, tick-tock, input lock, "+ Add stop", town goods caps
+- Same fork; brief `agent-logs/2026-12-19_v0.2.7_followup2_plan.md`. Import check clean, no tests run.
+- Quotas: `quota.want_fill_share` 0.5 → 1.0 (difficulty presets casual 0.4 / normal 0.5 / challenging 0.6 → all 1.0).
+- Sound: new `assets/sounds/tick_001.ogg`, `tick_002.ogg` (Kenney Interface Sounds 1.0, CC0, copied unmodified from the user's zip; licence already in `interface-sounds.txt`); Sfx "tick"/"tock"; `Main._update_quota_tick` alternates them every `quota.tick_seconds` 1.0 of game time while `quota_warning_active()`; `quota.tick_volume_db` -4.
+- Input lock: `Main.input_locked()` during any showcase; BuildController/CameraRig ignore input (camera glide still runs, `CameraRig.input_locked` Callable); Hud `InputBlocker` full-screen under the banner, any click skips.
+- Line panel "+" rows always read "+ Add stop" (size 15 → 17 on hover, was 18 → 22).
+- Towns: `town.max_makes` 3, `max_wants` 3, `max_goods` 5; `Town.can_add_make/can_add_want` in rolls, `_grow` (`_grow_make`/`_grow_want`, falls back to the other kind or no good), first-tier-2 claim, `add_demand` (now returns bool), `add_far_want`, `ensure_makes_wanted`. Tests that set `town.demand` directly bypass the caps.
+
+## 2026-12-19: v0.2.7 passing fixes (trains on separate track no longer slow each other)
+- Same fork. Import check clean, no tests run; needs a playtest (single track, double track, junction).
+- Causes found: `_should_pass` paired trains whenever no line route avoided b's current tiles (true when b just sat on a shared junction/station tile); pass pairs that never overlapped lived up to 3 × block_timeout and slowed both via a straight-line slow zone + 4-tile lookahead; `passing_min_seconds` began when "near". Also (not fixed, user's call): a line's legs run on the same track both ways, so a parallel track isn't on the line.
+- b: `Train._head_on(path, b)` (b's `upcoming_tiles()` cover ≥2 of our path tiles in the opposite order) required to pass, besides deadlock / block_timeout; a single shared tile = wait.
+- c: `conflict_distance` only counts a pass partner sharing our tile / next / the one after, distance along our path; `Traffic.update` marks a pair met and starts `begin_pass_slow` on actual tile overlap, drops pairs whose upcoming tiles stop overlapping (`_ahead`).
+- Risks: a train working a station on our single track is waited for (deadlock or 15 s timeout) instead of passed at once; short braking window may let a train meet a stopped partner slightly above passing speed.
+
+## 2026-12-19: passing slowdown covers carriages (v0.2.7)
+- Bug: passing trains sped up as soon as the locomotives passed, while the carriages still slid through each other.
+- Cause: `Train.conflict_distance` checked only our locomotive's tiles (cell, next cell, plan[2]), and the
+  "a train behind us never slows us" rule dropped the partner once its locomotive was behind ours.
+- Fix: our full footprint (`Traffic.tiles_of(self)`, computed once per call) is checked against the partner's;
+  any shared tile → distance 0 and the "behind us" rule is skipped. Approach braking, followers, pass-pair
+  lifetime and `train.passing_min_seconds` unchanged. No config changes.
+- Files: `scripts/rail/train.gd`. Import check clean. No tests run.
+
+## 2026-12-19: gradient debug map readout and visibility (v0.2.7, debug builds only)
+- Request: show the hovered tile's value next to the mouse; the heatmap only showed a few spots (products are
+  sparse by design: cells under the cut-off are 0, and low values were drawn almost clear).
+- `gradient_maps.gd`: products keep their 0..1 noise before the cut-off as `raw()`; new `threshold(key)`, `is_product(key)`. Values/picking unchanged.
+- `gradient_debug_view.gd`: patches in the tint with √value strength (alpha 0.45–0.85) + outline; under the
+  cut-off faint grey by noise; stronger elevation/hydration ramps; new `ALL_KEY` "all" (every product, alpha 0.35, outlines).
+- `hud.gd`: Maps menu gets "All products"; new `DebugMapValue` label at the mouse ("Coal 0.62",
+  "Coal 0.00 (noise 0.48, needs 0.61)", "Elevation 0.41", all: "Coal 0.62 · Grain 0.10").
+- CLAUDE.md control names: + `DebugMapValue`. Import check clean. No tests run.
+
+## 2026-12-19: trains queue instead of passing; arrow stem (v0.2.7)
+- Bug: queued followers gave up after `train.block_timeout` (15 s) and passed through a same-way leader, slowing both.
+- `train.gd` `_should_pass(path, b)` (param `search` removed): pass only on a deadlock, or past a blocker stuck for good
+  (`NO_ROUTE`/`IDLE`) after `block_timeout`. Followers break only all-same-way cycles. Removed the early head-on
+  pass (they now wait, meet, deadlock, then pass) and the plain timeout pass; `_head_on` kept but unused.
+- `traffic.gd`: `set_waiting(t, on, same_way := false)`, `deadlocked(t, on, only_same_way := false)`, `_same_way` dict.
+- `line_overlay.gd` `_arrow_head`: head + stem as one 7-point outlined shape. New config `ui.line_arrow_stem_width` 0.35,
+  `ui.line_arrow_stem_length` 0.6 (× head; 0 = no stem). `block_timeout` note rewritten (value unchanged).
+- Import check clean. No tests run.
+
+## 2026-12-19: wait before a stretch the line drives both ways (v0.2.7)
+- Request: trains on a line that runs both ways over the same track should look ahead and wait for an oncoming train.
+- `train_line.gd`: `_two_way` (Vector4i directed steps whose reverse is also driven, built in `_ensure_routes`), `is_two_way(a, b, network)`.
+- `train.gd`: `_two_way_blocker(path)` / `_opposing(path, b)` run in `_pick_next` before `try_enter` (before, so a waiting
+  train doesn't keep reserving junctions); `_shared_wait` flag, status "Waiting for train N (shared track)", no timeout.
+  Far-end trains count only when entering toward us; stuck trains (NO_ROUTE/IDLE) never count.
+- `config.json`: new `train.wait_for_two_way` true, `train.two_way_lookahead` 40 (+ note). Import check clean. No tests.
+
+## 2026-12-20: shared-track wait happens before the junction, not on it (v0.2.7)
+- Bug: trains waited for an oncoming train on the junction where their line's two directions merge, blocking other trains.
+- `train.gd` `_two_way_blocker(path)`: returns null on a junction tile (`traffic.cluster_id(cell) >= 0`) or once inside
+  the stretch; from a plain tile it scans through the junction cluster ahead (path[1..m]) for the first two-way step
+  (index 0..m+1) and walks the stretch from there. The wait happens on the plain tile before the cluster, before
+  `try_enter`, so no junction is reserved. Rare edge: an oncoming train appearing after we cross the cluster may stop us
+  on the first tile past it. Import check clean. No tests.

@@ -18,10 +18,15 @@ extends Node
 ## the train has left a tile (or changed plans and no longer heads for it).
 ##
 ## Passing: two trains in a pass pair (allow_pass) ignore each other's tiles and slow down to
-## train.passing_speed_factor near each other (Train.conflict_distance). Trains pair up when there
-## is no way around the blocking train, on a deadlock, or after waiting train.block_timeout. A pair
-## is dropped once the two trains have shared a tile and separated again (or never met for
-## 3 × block_timeout).
+## train.passing_speed_factor once the partner is on their next tiles (Train.conflict_distance).
+## Trains pair up only when waiting can never resolve the block (Train._should_pass): on a deadlock
+## (head-on trains on single track meet one) - a follower queued behind a train going the same way
+## only on a deadlock made entirely of such follows - or after waiting train.block_timeout for a
+## blocker stuck for good (no route / idle). A pair is dropped as soon as the two trains
+## share no tile and their upcoming tiles (occupied tiles + Train.upcoming_tiles) no longer
+## overlap, once they have shared a tile and separated again, or after 3 × block_timeout without
+## meeting. The first time a pair actually shares a tile, both trains keep passing speed for at
+## least train.passing_min_seconds (begin_pass_slow, pass_slow).
 
 const NO_CELL := Vector2i(-1, -1)
 
@@ -32,6 +37,8 @@ var _occ := {}          # Train -> {cell: true}: tiles it occupies (this frame, 
 var _res := {}          # cell -> Train: junction cluster reservations
 var _pairs := {}        # "id_id" -> {a: Train, b: Train, met: bool, age: float}
 var _waits := {}        # Train -> Train it waits for
+var _same_way := {}     # Train -> true: its wait is a same-way follow (set_waiting)
+var _slow := {}         # Train -> game seconds it must still keep passing speed (begin_pass_slow)
 var _cluster := {}      # junction cell -> cluster id
 var _clusters: Array = []   # cluster id -> Array[Vector2i]
 var _cluster_version := -1
@@ -75,8 +82,9 @@ func update(delta := 0.0) -> void:
 			continue
 		if _shares(occ[p["a"]], occ[p["b"]]):
 			p["met"] = true
-		elif p["met"]:
-			_pairs.erase(k)
+			begin_pass_slow(p["a"], p["b"])
+		elif p["met"] or not _shares(_ahead(p["a"], occ[p["a"]]), _ahead(p["b"], occ[p["b"]])):
+			_pairs.erase(k)  # separated again, or no longer on course to meet
 		else:
 			p["age"] += delta
 			if p["age"] > 3.0 * Config.num("train.block_timeout"):
@@ -84,6 +92,10 @@ func update(delta := 0.0) -> void:
 	for t in _waits.keys():
 		if not occ.has(t) or not is_instance_valid(_waits[t]):
 			_waits.erase(t)
+	for t in _slow.keys():
+		_slow[t] -= delta
+		if _slow[t] <= 0.0 or not occ.has(t):
+			_slow.erase(t)
 
 
 ## The tiles train t occupies now: its locomotive's tile, the tile it is entering, and the tiles
@@ -96,6 +108,15 @@ func tiles_of(t: Train) -> Dictionary:
 		var c := Hex.from_pixel(p)
 		if main.network.has(c):
 			out[c] = true
+	return out
+
+
+## The tiles train t occupies (`occupied`, from tiles_of) plus its upcoming tiles
+## (Train.upcoming_tiles): where a pass partner could still meet it.
+func _ahead(t: Train, occupied: Dictionary) -> Dictionary:
+	var out := occupied.duplicate()
+	for c in t.upcoming_tiles():
+		out[c] = true
 	return out
 
 
@@ -204,20 +225,48 @@ func allow_pass(a: Train, b: Train) -> void:
 		_waits.erase(b)
 
 
-func set_waiting(t: Train, on: Train) -> void:
+## Trains a and b (a pass pair) share a tile (update): the first time this happens for the pair,
+## both must keep passing speed for train.passing_min_seconds of game time.
+func begin_pass_slow(a: Train, b: Train) -> void:
+	var p: Dictionary = _pairs.get(_key(a, b), {})
+	if p.is_empty() or p.get("slowed", false):
+		return
+	p["slowed"] = true
+	var secs := Config.num("train.passing_min_seconds")
+	_slow[a] = maxf(_slow.get(a, 0.0), secs)
+	_slow[b] = maxf(_slow.get(b, 0.0), secs)
+
+
+## Whether t must still keep passing speed (see begin_pass_slow).
+func pass_slow(t: Train) -> bool:
+	return _slow.get(t, 0.0) > 0.0
+
+
+## Train t waits for `on`. `same_way`: `on` runs ahead of t the same way (t just queues behind it).
+func set_waiting(t: Train, on: Train, same_way := false) -> void:
 	_waits[t] = on
+	if same_way:
+		_same_way[t] = true
+	else:
+		_same_way.erase(t)
 
 
 func clear_waiting(t: Train) -> void:
 	_waits.erase(t)
+	_same_way.erase(t)
 
 
-## Whether t waiting for `on` closes a cycle of trains waiting for each other.
-func deadlocked(t: Train, on: Train) -> bool:
+## Whether t waiting for `on` closes a cycle of trains waiting for each other. `only_same_way`:
+## count the cycle only if every other wait in it is a same-way follow too (set_waiting), i.e. a
+## loop of track packed with trains queued behind each other (the caller's own t -> on link is
+## taken as same-way).
+func deadlocked(t: Train, on: Train, only_same_way := false) -> bool:
 	var x = on
 	for i in 64:
 		if x == t:
 			return true
+		if only_same_way and not _same_way.has(x):
+			return false
 		x = _waits.get(x)
 		if x == null or not is_instance_valid(x):
 			return false
@@ -233,6 +282,8 @@ func release(t: Train) -> void:
 		if _holder[c] == t:
 			_holder.erase(c)
 	_waits.erase(t)
+	_same_way.erase(t)
+	_slow.erase(t)
 	_occ.erase(t)
 
 

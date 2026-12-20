@@ -116,7 +116,10 @@ func can_exit(c: Vector2i, d: int) -> bool:
 ## version; do not modify it.
 ## `avoid` (cell -> anything): tiles the route may not enter (a detour around other trains, see
 ## Traffic). Such searches run a -> b, aren't cached, and are empty if b itself is avoided.
-func find_path(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
+## `allowed` (cell -> anything): when not empty, the route may use only these cells (plus a and
+## b), e.g. a line's covered cells (TrainLine.covered_cells). Cached per allowed set: by
+## `allowed_key` when given (non-zero, e.g. TrainLine.covered_key), else by allowed.hash().
+func find_path(a: Vector2i, b: Vector2i, avoid := {}, allowed := {}, allowed_key := 0) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if not masks.has(a) or not masks.has(b):
 		return out
@@ -125,12 +128,15 @@ func find_path(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
 		_cache_version = version
 		_build_cost_tables()
 	if not avoid.is_empty():
-		return out if avoid.has(b) else _search(a, b, avoid)
-	var key := Hex.id(a) * Hex.W * Hex.H + Hex.id(b)
+		return out if avoid.has(b) else _search(a, b, avoid, allowed)
+	var key: Variant = Hex.id(a) * Hex.W * Hex.H + Hex.id(b)
+	if not allowed.is_empty():
+		# allowed_key (e.g. TrainLine.covered_key, hashed once per route rebuild) saves hashing the set.
+		key = "%d|%d|%d" % [key, allowed.size(), allowed_key if allowed_key != 0 else allowed.hash()]
 	if _path_cache.has(key):
 		return _path_cache[key]
 	var forward := Hex.id(a) <= Hex.id(b)
-	var path := _search(a, b) if forward else _search(b, a)
+	var path := _search(a, b, {}, allowed) if forward else _search(b, a, {}, allowed)
 	if not forward:
 		path.reverse()
 	_path_cache[key] = path
@@ -200,8 +206,9 @@ func _corner_cost(u: Vector2, v: Vector2, top: float) -> float:
 ## Step cost: length (anchor -> edge midpoint -> anchor) / allowed speed (terrain of both tiles)
 ## plus the corner losses at the edge midpoint and at the anchor we leave. Ties go to the
 ## lower state (tile id, entry direction), so the result is deterministic. Tiles in `avoid` are
-## never entered.
-func _search(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
+## never entered; when `allowed` isn't empty, only its tiles (and b) are.
+func _search(a: Vector2i, b: Vector2i, avoid := {}, allowed := {}) -> Array[Vector2i]:
+	var limited := not allowed.is_empty()
 	var out: Array[Vector2i] = []
 	var anchors := {}
 	var start := Hex.id(a) * 7 + 6
@@ -231,16 +238,16 @@ func _search(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
 			if not can_exit(c, d):
 				continue
 			var n := Hex.neighbor(c, d)
-			if avoid.has(n):
+			if avoid.has(n) or (limited and n != b and not allowed.has(n)):
 				continue
 			var na: Vector2 = _anchor_cached(anchors, n)
 			var mid := edge_mid(c, n)
-			var allowed := _max_speed * minf(tc, _terrain_speed(n))
-			var t := (ca.distance_to(mid) + mid.distance_to(na)) / allowed
-			t += _corner_cost(mid - ca, na - mid, allowed)
+			var top_speed := _max_speed * minf(tc, _terrain_speed(n))
+			var t := (ca.distance_to(mid) + mid.distance_to(na)) / top_speed
+			t += _corner_cost(mid - ca, na - mid, top_speed)
 			if came < 6:
 				var pc := Hex.neighbor(c, (came + 3) % 6)   # the tile we came from
-				t += _corner_cost(ca - edge_mid(pc, c), mid - ca, allowed)
+				t += _corner_cost(ca - edge_mid(pc, c), mid - ca, top_speed)
 			var ncost := cost + int(round(t * _TIME_UNIT))
 			var ns := Hex.id(n) * 7 + d
 			if not best.has(ns) or ncost < best[ns] or (ncost == best[ns] and s < prev[ns]):

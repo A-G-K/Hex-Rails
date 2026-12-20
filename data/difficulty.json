@@ -26,7 +26,7 @@
 				"quota.towns_max": 1,
 				"quota.additive": true,
 				"quota.wants": [1, 1],
-				"quota.want_fill_share": 0.4,
+				"quota.want_fill_share": 1.0,
 				"quota.warn_seconds": 60,
 				"town.want_growth_factor": 0.25,
 				"town.make_growth_factor": 0.3
@@ -50,7 +50,7 @@
 				"quota.towns_max": 2,
 				"quota.additive": true,
 				"quota.wants": [1, 2],
-				"quota.want_fill_share": 0.5,
+				"quota.want_fill_share": 1.0,
 				"quota.warn_seconds": 60,
 				"town.want_growth_factor": 0.3,
 				"town.make_growth_factor": 0.3
@@ -74,7 +74,7 @@
 				"quota.towns_max": 3,
 				"quota.additive": true,
 				"quota.wants": [1, 2],
-				"quota.want_fill_share": 0.6,
+				"quota.want_fill_share": 1.0,
 				"quota.warn_seconds": 60,
 				"town.want_growth_factor": 0.35,
 				"town.make_growth_factor": 0.3

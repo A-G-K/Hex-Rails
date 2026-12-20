@@ -36,8 +36,18 @@ var last_year_profit := 0
 var year_by_res := {}
 var last_year_by_res := {}
 
-var _path_key := ""
-var _path_cells := {}
+## Route cache (see _ensure_routes): rebuilt only when the network version, this line's waypoint
+## stamp (_route_stamp, bumped by invalidate_routes) or Station.tiles_stamp differ from the build.
+var _route_stamp := 0
+var _built := Vector3i(-1, -1, -1)   # (network.version, _route_stamp, Station.tiles_stamp) of the build
+var _path_cells := {}    # covered_cells
+## Hash of covered_cells, computed once per rebuild (TrackNetwork.find_path's allowed_key).
+var covered_key := 0
+var _legs: Array = []    # legs()
+var _net: TrackNetwork   # the network the routes were last built with (for leg_of)
+## Edges the line drives both ways (is_two_way): Vector4i(a.x, a.y, b.x, b.y) -> true, stored for
+## both directions. Rebuilt with the routes.
+var _two_way := {}
 
 
 func _init(order := 0, line_color := Color.WHITE) -> void:
@@ -83,7 +93,10 @@ static func make_stop(cell: Vector2i, stations: Dictionary) -> Dictionary:
 ## Re-read which station stands on each waypoint (after a station was built, extended or bulldozed).
 func sync_stations(stations: Dictionary) -> void:
 	for i in waypoints.size():
-		stops[i]["station"] = stations.get(waypoints[i])
+		var st = stations.get(waypoints[i])
+		if stops[i]["station"] != st:
+			stops[i]["station"] = st
+			_route_stamp += 1
 
 
 ## Insert a waypoint so it becomes waypoints[i] (0..size). Trains keep heading for the same waypoint.
@@ -94,7 +107,7 @@ func insert_waypoint(i: int, cell: Vector2i, stations: Dictionary) -> void:
 	for t in trains:
 		if i <= t.stop_index and waypoints.size() > 1:
 			t.stop_index += 1
-	_path_key = ""
+	_route_stamp += 1
 
 
 ## Remove waypoint i. A train heading for it heads for the next one instead.
@@ -112,7 +125,7 @@ func remove_waypoint(i: int) -> void:
 			t.stop_index = 0
 		else:
 			t.stop_index = posmod(t.stop_index, waypoints.size())
-	_path_key = ""
+	_route_stamp += 1
 
 
 ## Put waypoint i on another cell. Its cargo lists are kept only if the station stays the same.
@@ -122,7 +135,7 @@ func set_waypoint(i: int, cell: Vector2i, stations: Dictionary) -> void:
 		fresh = stops[i]
 	waypoints[i] = cell
 	stops[i] = fresh
-	_path_key = ""
+	_route_stamp += 1
 
 
 ## Swap waypoint i with its neighbour i + dir (dir -1 or +1); trains keep their target. False if out of range.
@@ -141,7 +154,7 @@ func swap_waypoint(i: int, dir: int) -> bool:
 			t.stop_index = j
 		elif t.stop_index == j:
 			t.stop_index = i
-	_path_key = ""
+	_route_stamp += 1
 	return true
 
 
@@ -166,23 +179,133 @@ func station_at(i: int) -> Station:
 
 # ---------------------------------------------------------------- track covered
 
-## Every cell the line runs over: the shortest paths between consecutive waypoints (looping), plus
-## the waypoints. Cached until the track or the waypoints change.
+## The line's route, one entry per leg i (waypoint i -> i+1, the last leg back to waypoint 0):
+## {trunk: Array[Vector2i], branches: Array (of Array[Vector2i]), cells: {cell: true}}.
+##   trunk    - the fastest path between the two waypoints (empty: no route)
+##   branches - multi-tile stations: at the destination, the part of the path to each other tile
+##              of the station after it leaves the trunk (starting at the split cell); at the
+##              origin, the path from each other tile of the station up to where it joins the trunk.
+## Cached until the track, the waypoints or a stop's station tiles change. Don't modify it.
+func legs(network: TrackNetwork) -> Array:
+	_ensure_routes(network)
+	return _legs
+
+
+## Every cell the line runs over: every leg's trunk and branches, plus the waypoints. Trains plan
+## only over these cells (TrackNetwork.find_path's `allowed`). Cached like legs().
 func covered_cells(network: TrackNetwork) -> Dictionary:
-	var key := "%d|%s" % [network.version, str(waypoints)]
-	if key != _path_key:
-		_path_key = key
-		_path_cells = {}
-		for c in waypoints:
-			_path_cells[c] = true
-		for i in waypoints.size():
-			for c in network.find_path(waypoints[i], waypoints[(i + 1) % waypoints.size()]):
-				_path_cells[c] = true
+	_ensure_routes(network)
 	return _path_cells
 
 
 func covers(network: TrackNetwork, c: Vector2i) -> bool:
 	return covered_cells(network).has(c)
+
+
+## The earliest leg (waypoint i -> i+1) whose route (trunk or branches) runs over `cell`, -1 if
+## none. Uses `network`, or the one the routes were last built with.
+func leg_of(cell: Vector2i, network: TrackNetwork = null) -> int:
+	if network == null:
+		network = _net
+	if network == null:
+		return -1
+	_ensure_routes(network)
+	for i in _legs.size():
+		if _legs[i]["cells"].has(cell):
+			return i
+	return -1
+
+
+## Force the routes to be rebuilt on next use (waypoints or their stations changed).
+func invalidate_routes() -> void:
+	_route_stamp += 1
+
+
+func _ensure_routes(network: TrackNetwork) -> void:
+	_net = network
+	var key := Vector3i(network.version, _route_stamp, Station.tiles_stamp)
+	if key == _built:
+		return
+	_built = key
+	_path_cells = {}
+	covered_key = 0
+	_legs = []
+	_two_way = {}
+	for c in waypoints:
+		_path_cells[c] = true
+	var n := waypoints.size()
+	if n < 2:
+		covered_key = _path_cells.hash()
+		return
+	for i in n:
+		var j := (i + 1) % n
+		var from := waypoints[i]
+		var to := waypoints[j]
+		var trunk: Array[Vector2i] = network.find_path(from, to)
+		var leg := {"trunk": trunk, "branches": [], "cells": {}}
+		if not trunk.is_empty():
+			var on_trunk := {}
+			for c in trunk:
+				on_trunk[c] = true
+			# Arrival branches: to every other tile of the destination station.
+			var st_to: Station = stops[j]["station"] if j < stops.size() else null
+			if st_to != null and is_instance_valid(st_to):
+				for t in st_to.tiles:
+					if t == to or on_trunk.has(t) or not network.has(t):
+						continue
+					var p: Array[Vector2i] = network.find_path(from, t)
+					if p.is_empty():
+						continue
+					var k := 0
+					while k + 1 < p.size() and k + 1 < trunk.size() and p[k + 1] == trunk[k + 1]:
+						k += 1
+					leg["branches"].append(p.slice(k))
+			# Departure branches: from every other tile of the origin station to the trunk.
+			var st_from: Station = stops[i]["station"] if i < stops.size() else null
+			if st_from != null and is_instance_valid(st_from):
+				for t in st_from.tiles:
+					if t == from or on_trunk.has(t) or not network.has(t):
+						continue
+					var p: Array[Vector2i] = network.find_path(t, to)
+					if p.is_empty():
+						continue
+					var k := 0
+					while k < p.size() and not on_trunk.has(p[k]):
+						k += 1
+					leg["branches"].append(p.slice(0, mini(k + 1, p.size())))
+		for c in trunk:
+			leg["cells"][c] = true
+		for b in leg["branches"]:
+			for c in b:
+				leg["cells"][c] = true
+		_path_cells.merge(leg["cells"])
+		_legs.append(leg)
+	covered_key = _path_cells.hash()
+	_build_two_way()
+
+
+## Fills _two_way: every step a -> b of any leg (trunk or branch) whose reverse b -> a is also a
+## step somewhere in the line.
+func _build_two_way() -> void:
+	var steps := {}
+	for leg in _legs:
+		var runs: Array = [leg["trunk"]]
+		runs.append_array(leg["branches"])
+		for p: Array in runs:
+			for k in p.size() - 1:
+				var a: Vector2i = p[k]
+				var b: Vector2i = p[k + 1]
+				steps[Vector4i(a.x, a.y, b.x, b.y)] = true
+	for s: Vector4i in steps:
+		if steps.has(Vector4i(s.z, s.w, s.x, s.y)):
+			_two_way[s] = true
+
+
+## Whether the line drives the edge between neighbouring tiles a and b both ways (one leg or
+## branch steps a -> b and another b -> a). Cached with the routes.
+func is_two_way(a: Vector2i, b: Vector2i, network: TrackNetwork) -> bool:
+	_ensure_routes(network)
+	return _two_way.has(Vector4i(a.x, a.y, b.x, b.y))
 
 
 # ---------------------------------------------------------------- cargo lists

@@ -12,22 +12,13 @@
 		"height": 96,
 		"_notes": "town_count is the most towns the map can hold; the game starts with towns.start_count and adds more each year.",
 		"town_count": 30,
-		"town_min_spacing": 9,
-		"river_count": 14,
-		"_notes_terrain": [
-			"Marsh: buildable wet land (track does not clear it, trains crawl through it). A non-water, non-mountain cell becomes marsh when its elevation is at most marsh_max_elevation, a river is within marsh_river_distance hexes, and a roll beats 1 - marsh_chance.",
-			"Jungle: dense forest (track clears it to grass, costs.jungle_clear). A land cell becomes jungle where the moisture noise is above jungle_moisture (keep it above forest_moisture).",
-			"Mountain and forest: land becomes mountain where the elevation noise is above mountain_elevation (higher = fewer mountains), and forest where the moisture noise is above forest_moisture (lower = more forest, less grass plains).",
-			"marsh_tint / jungle_tint: TileData.modulate colours applied to the grass_05 (marsh) and forest (jungle) tiles; they are multiplied onto the bright green art, so marsh_tint is a murky olive-brown."
-		],
-		"marsh_max_elevation": 0.06,
-		"marsh_river_distance": 2,
-		"marsh_chance": 0.6,
-		"marsh_tint": "#a89a6a",
-		"jungle_moisture": 0.3,
-		"mountain_elevation": 0.38,
-		"forest_moisture": 0.08,
-		"jungle_tint": "#2f9a3c"
+		"_notes_terrain": "Terrain, rivers and product gradient maps are generated from data/mapgen.json (read as Config 'mapgen.*').",
+		"town_min_spacing": 9
+	},
+
+	"line": {
+		"_notes": "start_with_train: creating a line also buys its first train (the line is refused when the player can't afford costs.train). false = a new line starts with no trains.",
+		"start_with_train": true
 	},
 
 	"towns": {
@@ -105,7 +96,9 @@
 			"load_bob_seconds: how long a train bobs (hop and squash, locomotive then each carriage) when goods are loaded or unloaded.",
 			"load_seconds / unload_seconds: PER CARRIAGE: at each station stop a train unloads carriage by carriage (unload_seconds each), then loads carriage by carriage (load_seconds each); carriages with nothing to unload or load cost no time.",
 			"turnaround_seconds: extra stop time when a train leaves a STOP station back the way it came.",
-			"detour_factor: a train blocked by another train takes a detour around it when the detour is at most this many times the normal route's length. block_timeout: seconds a blocked train waits (with no detour) before it passes through the blocker slowly (passing_distance / passing_speed_factor).",
+			"detour_factor: a train blocked by another train takes a detour around it when the detour is at most this many times the normal route's length. block_timeout: seconds a train waits for a blocker that can never move by itself (no route / no line) before passing through it slowly (passing_distance / passing_speed_factor). Trains never pass a train that can still move, except to break a deadlock (e.g. two trains meeting head-on on single track; a follower only when the whole cycle is followers packed around a loop).",
+			"passing_min_seconds: once two trains start passing through each other, both stay at passing speed for at least this many seconds of game time, even if they clear sooner.",
+			"wait_for_two_way: a train about to enter a stretch its own line drives both ways (the same tiles in both directions) waits at the entry while a train coming the other way is on that stretch, looking up to two_way_lookahead tiles ahead. false = the old behaviour (enter and pass through slowly).",
 			"OBSOLETE (kept until the code that reads it is updated): capacity."
 		],
 		"max_speed": 260,
@@ -122,16 +115,20 @@
 		"carriages": 3,
 		"capacity_per_carriage": 8,
 		"max_cargo_types": 3,
-		"passing_distance": 80,
-		"passing_speed_factor": 0.2,
+		"passing_distance": 120,
+		"passing_speed_factor": 0.06,
+		"passing_min_seconds": 1.5,
 		"detour_factor": 2.0,
-		"block_timeout": 15
+		"block_timeout": 15,
+		"wait_for_two_way": true,
+		"two_way_lookahead": 40
 	},
 
 	"quota": {
 		"_notes": [
 			"Must-have quotas: from year start_year, each year start picks towns_min..towns_max (random) towns with at least one want; each must have 'wants' [min, max] of its wants satisfied (clamped to its number of wants) before the year ends, or the game is lost.",
-			"A want counts as satisfied once the town has bought want_fill_share of its yearly amount of it this year (rounded up).",
+			"A want counts as satisfied once the town has bought want_fill_share of its yearly amount of it this year (rounded up; 1.0 = the whole yearly amount).",
+			"tick_seconds / tick_volume_db: while the red quota warning shows, a clock ticks (sfx 'tick' and 'tock' alternately) every tick_seconds of game time (faster at 2x/4x, silent while paused), at tick_volume_db.",
 			"additive: true keeps last year's quota towns and adds new ones; false replaces the list every year. Quotas never grow.",
 			"warn_seconds: a red banner lists the towns still short of their quota in the last this many seconds of the year.",
 			"Every key here can be overridden per difficulty in data/difficulty.json."
@@ -141,8 +138,10 @@
 		"towns_max": 2,
 		"additive": true,
 		"wants": [1, 2],
-		"want_fill_share": 0.5,
-		"warn_seconds": 60
+		"want_fill_share": 1.0,
+		"warn_seconds": 60,
+		"tick_seconds": 1.0,
+		"tick_volume_db": -4
 	},
 
 	"trade": {
@@ -150,12 +149,12 @@
 			"station_build_radius: a station may only be built within this many hexes of a town tile (1 = adjacent). station_town_radius: the town a station trades with is the nearest one within this many hexes.",
 			"price_multiplier: scales every good's price (data/difficulty.json changes it per difficulty).",
 			"sale_bubble_seconds: a town's sales are shown as one '+$X' bubble (with base price and distance bonus) once this many seconds of game time have passed since its first unshown sale.",
-			"inventory_cap_per_resource: units of each resource a town's shared inventory (and an interchange station's storage) holds.",
+			"inventory_cap_per_resource: units of each resource a town's shared inventory (and a depot's or interchange station's storage) holds. A hard cap: it does not stretch to what the town still wants.",
 			"OBSOLETE (kept until the code that reads it is updated): station_storage_cap."
 		],
 		"station_build_radius": 1,
 		"station_town_radius": 1,
-		"inventory_cap_per_resource": 30,
+		"inventory_cap_per_resource": 64,
 		"distance_bonus_per_tiles": 25,
 		"price_multiplier": 1.0,
 		"sale_bubble_seconds": 1.0,
@@ -166,14 +165,15 @@
 		"_notes": [
 			"roles: every town is a CONSUMER (makes 'products' and wants 'demands' resources: 1 and 2) or a PRODUCER (2 made, 1 wanted); producer_chance is the chance a town is a producer (the starting towns always include one of each).",
 			"A town's yearly demand quota for a resource is rolled from that resource's production_per_year range times 0.6-1.1 (whole units, at least 1); demand is refilled to the quota at year end and does not regrow in between. Produced stock is the town's yearly batch, refilled at year end (see Town.refill_demand).",
-			"consume_batch / consume_batch_seconds: a town sells units from its shared inventory in batches of consume_batch every consume_batch_seconds of game time (best-paid wanted resource first).",
+			"consume_batch_seconds: every this many seconds of game time a town buys from its shared inventory, best-paid good first. EACH stored good it still wants sells n = min(stored, wanted, max(consume_min, round(stored * share))), where share = lerp(0, consume_max_share, clamp((wanted - consume_want_low) / (consume_want_high - consume_want_low), 0, 1)) and wanted = what is left of the town's yearly want. So 64 stored with 128+ wanted sells 32 at a time; a small want sells consume_min.",
 			"amount_step: yearly production and demand quotas, and the stock batch, are whole multiples of this many units (quotas at least one step).",
 			"new_producer_no_wants_chance: chance that a producer town spawned after the start wants nothing.",
 			"At year end existing wants and makes grow with how well they were served: yearly want = old * (1 + want_growth_factor * share of last year's amount the town bought); yearly batch = old * (1 + make_growth_factor * share of last year's batch picked up); rounded to amount_step (at least one step). New wants and products get a fresh roll. The inventory carries over.",
-			"Growth (levels, deliveries_needed) is checked only at year end, so level-ups show in the year-start changes dialog.",
+			"Growth (levels, deliveries_needed) is checked only at year end, so level-ups show in the year-start town-changes showcase.",
 			"growth_far_want_chance: when growth gives a town a new product, the chance that a town in the farthest third (from the producer) that neither makes nor wants it gets a permanent want for it; otherwise ensure_makes_wanted picks the nearest town.",
 			"ensure_makes_wanted: when true, every resource some town makes is wanted by at least one other town (WorldMap.ensure_makes_wanted adds a permanent want to a town that neither makes nor wants it; run after generation, after each new town and after growth).",
 			"wants_only_existing: when true, a town only ever wants goods some town makes (generation rolls every town's products first, then its wants from the goods that exist; growth wants and new towns follow the same rule). When false, wants are rolled from all tier 1 goods as before.",
+			"max_makes / max_wants / max_goods: caps on a town's goods: at most max_makes products, max_wants wants and max_goods of both together. Rolls, growth (tries the other kind, else levels up with no new good), ensure_makes_wanted, far wants and the next-new-town want all respect them.",
 			"OBSOLETE (kept until the code that reads them is updated): demand_change_seconds, demand_changes."
 		],
 		"roles": {
@@ -182,14 +182,20 @@
 		},
 		"producer_chance": 0.5,
 		"amount_step": 20,
-		"consume_batch": 8,
 		"consume_batch_seconds": 5,
+		"consume_min": 4,
+		"consume_max_share": 0.5,
+		"consume_want_low": 32,
+		"consume_want_high": 128,
 		"new_producer_no_wants_chance": 0.35,
 		"ensure_makes_wanted": true,
 		"wants_only_existing": true,
 		"want_growth_factor": 0.3,
 		"make_growth_factor": 0.3,
 		"growth_far_want_chance": 0.5,
+		"max_makes": 3,
+		"max_wants": 3,
+		"max_goods": 5,
 		"demand_change_seconds": [90, 200],
 		"demand_changes": false,
 		"initial_products": [1, 3],
@@ -211,9 +217,22 @@
 		"tax_warn_seconds": 30,
 		"tax_alarm_seconds": 10,
 		"train_list_max_height_frac": 0.4,
-		"line_arrow_every_tiles": 3,
-		"_notes_line_arrow_size": "line_arrow_size: multiplier on the direction arrowheads drawn along train lines (1.0 = the old v0.2.4 size).",
-		"line_arrow_size": 1.4,
+		"line_arrow_every_tiles": 5,
+		"_notes_line_arrow_size": "line_arrow_every_tiles: a direction arrow every this many tiles of a line. line_arrow_size: multiplier on the arrowheads (1.0 = the old v0.2.4 size). A stretch a line drives both ways gets a pair of arrows: each sits line_arrow_offset px (world, zoom 1) further to the right of its travel than half its head, and the two are staggered line_arrow_gap px along the track. One-way arrows sit centred on the line. line_arrow_stem_width / line_arrow_stem_length: the little stem behind each arrowhead, as multiples of the head size (width is capped below the head's base); length 0 = no stem.",
+		"line_arrow_size": 1.6,
+		"line_arrow_stem_width": 0.35,
+		"line_arrow_stem_length": 0.6,
+		"line_arrow_offset": 6,
+		"line_arrow_gap": 6 ,
+		"_notes_line_ribbon": "line_ribbon_width: world px (at zoom 1) of each line in a shared ribbon; lines sharing track are drawn side by side, each lane line_ribbon_width + line_ribbon_gap from the next (gap = empty px between neighbouring lanes). add_stop_hint_delay / add_stop_hint_fade: seconds (real time) the mouse must rest on the SELECTED line before the '+ Add stop' hint fades in, and how long it fades. add_stop_hint_snap: how near (fraction of a tile's 60 px) the mouse must be to the line for the hint. add_stop_hold_seconds: how long (real time) the mouse button must be held on the '+' (a ring fills meanwhile) to place a stop right there on the line (inserted in that leg); a plain click selects as usual.",
+		"line_ribbon_width": 6.0,
+		"line_ribbon_gap": 4,
+		"add_stop_hint_delay": 0.5,
+		"add_stop_hint_fade": 0.3,
+		"add_stop_hint_snap": 0.6,
+		"add_stop_hold_seconds": 0.6,
+		"_notes_train_off_line_tint": "train_off_line_tint: colour multiplied onto a train's locomotive and carriages while it stands on track its line doesn't cover (e.g. after a redraw) and drives back to the line (status 'Rejoining line'); the cargo badge keeps its colour.",
+		"train_off_line_tint": "#ff9a9a",
 		"scale": 0.75,
 		"size_min": 0.7,
 		"size_max": 1.5,
@@ -226,11 +245,7 @@
 	},
 
 	"input": {
-		"_notes": "Bulldoze drag brush: a drag only takes a cell when the cursor is within the brush radius of its centre; the radius is a fraction of a cell's centre-to-edge distance (60 world px): brush_slow with the mouse still, shrinking to brush_fast at brush_speed_ref screen px/s and faster; brush_smoothing (s) is the time constant of the smoothed mouse speed. Track drag walks the mouse's world path in steps of drag_sample_step (fraction of 60 px) and lays every cell it crosses, each a neighbour of the last. drag_switch_margin: the cursor must be this much (fraction of 60 px) nearer the next cell's centre than the current one's before it is taken (higher = less sensitive at edges). drag_lock_tolerance: after 2 steps the same way the drag locks onto that straight line while the cursor stays within this distance (fraction of 60 px) of it (higher = straighter runs, turns need a bigger move).",
-		"brush_slow": 0.8,
-		"brush_fast": 0.35,
-		"brush_speed_ref": 1500,
-		"brush_smoothing": 0.1,
+		"_notes": "Track and bulldoze drags walk the mouse's world path in steps of drag_sample_step (fraction of 60 px) and lays every cell it crosses, each a neighbour of the last. drag_switch_margin: the cursor must be this much (fraction of 60 px) nearer the next cell's centre than the current one's before it is taken (higher = less sensitive at edges). drag_lock_tolerance: after 2 steps the same way the drag locks onto that straight line while the cursor stays within this distance (fraction of 60 px) of it (higher = straighter runs, turns need a bigger move).",
 		"drag_sample_step": 0.1,
 		"drag_switch_margin": 0.45,
 		"drag_lock_tolerance": 1.2

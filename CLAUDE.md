@@ -70,11 +70,12 @@ required.
 ```
 data/config.json     every tunable number + the resource list (read by Config)
 data/difficulty.json casual / normal / challenging presets: config keys each overrides (Config.set_difficulty)
+data/mapgen.json     map generation (Config "mapgen.*"): terrain, marsh, rivers, per-good product gradient maps
 scenes/main.tscn     single Node2D -> scripts/main.gd; everything else is built in code
 scripts/
   main.gd            composition root, game loop, ALL player actions
   core/              config, settings (user://settings.cfg), game_data, hex, sfx   (pure static helpers)
-  world/             world map, generation, towns, town labels
+  world/             world map, generation, gradient maps (+ debug heatmap), towns, town labels, quotas
   rail/              track network, tiles (each bobs under a train), train lines + overlay, stations, trains, cargo, logistics
   economy/           economy
   ui/                HUD, UiKit and every panel/dialog (files listed in IMPLEMENTATION.md's Scripts table)
@@ -102,7 +103,7 @@ easy to break:
 
 - **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `bulldoze`, `create_line`,
   `delete_line`, `redraw_line`, `reorder_waypoint`, `set_line_color`, `focus_line`, `focus_cell`, `buy_line_train`, `sell_line_train`,
-  `toggle_stop_resource(line, i, kind, r)`, `open_line_setup`, `select_line`, `select_line_at`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns`,
+  `toggle_stop_resource(line, i, kind, r)`, `open_line_setup`, `select_line`, `select_line_at`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns` (ends the new-town showcase), `show_debug_map`,
   `cycle_speed`, `restart`, `open_train_setup`, `confirm_sell_train`, `continue_endless`, `set_difficulty`,
   `close_resource_changes`, `toggle_settings`, `set_ui_size`, `set_volume`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
   input code.
@@ -112,7 +113,7 @@ easy to break:
   `main.sim_delta(delta)` (0 while paused, ×2, ×4). The camera, input, UI and effects use real `delta`. Don't use
   `Engine.time_scale` (the tests' `U.run_until` sets it) or tree pause (the year dialog uses it).
 - **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes run then: `Sfx`, `ScreenBob` and every
-  `ModalDialog` (`YearDialog`, `NewTownsDialog`, `WinDialog`, confirms). Every open `ModalDialog` also sets game speed
+  `ModalDialog` (`YearDialog`, `WinDialog`, `QuotaFailedDialog`, confirms; the year-start banners are a showcase, not dialogs, and lock input via `Main.input_locked()`). Every open `ModalDialog` also sets game speed
   to 0 (`Main.push_modal_pause`/`pop_modal_pause`, counted).
 - **Train lines (v0.2.5):** trains belong to a `TrainLine` and loop its waypoints; there are no signs, no Train
   tool and no stop picking. Trains are bought only from the Line panel (`buy_line_train`). `Main.stations` has one
@@ -137,7 +138,7 @@ easy to break:
 
 ## Rules
 
-1. **Gameplay numbers go in `data/config.json`**, read with `Config.num/integer/value("a.b")`. Add the key
+1. **Gameplay numbers go in `data/config.json`** (map generation numbers in `data/mapgen.json`, read as `mapgen.*`), read with `Config.num/integer/value("a.b")`. Add the key
    before reading it, because a missing key errors and returns `null`. Don't copy the pre-existing hard-coded
    values: town random ranges, `world_gen.gd` constants, `CameraRig` pan and zoom, `Train.CARRIAGE_GAP`.
 2. **Code goes in its layer's folder:** map and towns in `world/`, anything on track in `rail/`, money in
@@ -161,12 +162,12 @@ easy to break:
    `CloseFinances`, `LineList`, `LineListToggle`, `LineRow<n>`, `LineBuyTrain`, `LineSellTrain`, `LineRedraw`,
    `LineDelete`, `LineFocus`, `LineColor`, `LineStop<i>`, `LineStopUp<i>`, `LineStopDown<i>`, `LineTrainsToggle`,
    `LineConfigureCargo`, `LineStopRemove<i>`, `LineAddStop`, `LineStatsTable`, `LineExpenses`, `LineTrain<n>`, `LineWarning`, `LineWarnBuy`, `LineAddStopFirst`, `LineInsertStop<i>`, `StationLine<n>`, `ModeHintCancel`, `ModeHintDone`, `SetupDone`, `SetupRow<i>`,
-   `MoreGoods_<kind>_<stop>`, `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownsOK`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
-   `WinContinue`, `ResourceChangesOK`, `Difficulty_<preset>` (`casual`, `normal`, `challenging`), `QuotaOK`, `QuotaRestart`, `SettingsButton`,
-   `SettingsUiScale`, `SettingsVolume`, `CloseSettings`, `ControlsHelp`, the toolbar buttons
+   `MoreGoods_<kind>_<stop>`, `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownBanner`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
+   `WinContinue`, `TownChangeBanner`, `Difficulty_<preset>` (`casual`, `normal`, `challenging`), `QuotaTownBanner`, `QuotaRestart`, `SettingsButton`, `DebugMapsButton`, `DebugFps`, `DebugMapValue` (debug builds only),
+   `SettingsUiScale`, `SettingsVolume`, `CloseSettings`, `Icons8Credit`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
    `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).
-5. **Assets are Kenney CC0.** Add the licence to `assets/licenses/`, then run the import check to generate the
+5. **Assets are Kenney CC0** (plus a few user-added icons8 icons in `assets/icons/icons8/`, which need the "Icons by Icons8" credit kept in Settings). Add the licence to `assets/licenses/`, then run the import check to generate the
    `.import` files.
 6. **Maps are random** (`randomize()`, no seed). Tests must search for suitable sites (`U.find_trade_route`,
    `U.straight_land`, `U.find_ring`) and never use fixed cells.

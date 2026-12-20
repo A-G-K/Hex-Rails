@@ -3,6 +3,45 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.7 (2026-12-18)
+
+- **Lines start with a train:** creating a line buys its first train straight away (you need the money for it).
+  Lines must connect different stations, so a line can't have zero length.
+- **Trains stay on their line:** a line shows every route its trains can take, including the branches into each
+  tile of a bigger station. Trains never leave the line, and wait where the branches split when the station is full.
+- **Passing hurts more:** trains crawl past each other on single track, so double track pays off.
+- **Trains queue instead of barging through:** a train behind another going the same way always waits, and trains only pass through each other when waiting can never work (two trains meeting head-on on single track, or a train that can't move). Passing trains stay slow until their last carriages clear.
+- **Smarter single track:** where a line runs both ways over the same track, a train waits before entering while a train coming the other way is on it, instead of meeting it head-on.
+- **Line arrows** have a small stem.
+  Trains only slow down when they are really on the same track; trains on separate track after a junction
+  carry on at speed.
+- **Shared track shows every line:** lines on the same track are drawn side by side like a ribbon, with a small gap
+  between them. Direction arrows look like they did before (big on the selected line, small and faint on the rest).
+- **"+ Add stop" hint:** rest the mouse on the selected line and a "+" appears; hold the mouse on it until the ring
+  fills to place a stop right there. A quick click still just selects lines.
+- **Town changes are shown on the map:** level-ups and changed goods get their own banner as the camera visits each
+  town, instead of the year-start dialog.
+- **Trains rejoining their line glow light red** after you redraw or reorder a line, until they are back on it.
+- **Quota towns are shown on the map:** at the start of a year the camera visits each must-have town with a
+  "MUST-HAVE QUOTA" banner instead of a dialog. A met quota turns green on the town's label.
+- **New towns are shown on the map:** the camera visits each new town with an "A NEW TOWN APPEARED" banner instead of
+  a dialog.
+- **Town stock and selling:** towns hold at most 64 of each good and sell faster the more they have and the more they
+  want, so trains have time to pick goods up.
+- **Fair quotas:** must-have quotas are only set when the map can actually supply them. The game pauses when the quota
+  warning appears.
+- **Harder quotas:** a must-have want now needs its whole yearly amount. A clock ticks in the last minute while a
+  quota is still unmet.
+- **Banners take over the screen:** while a town banner shows, the map and buttons are locked; click to skip.
+- **Towns keep a short list:** at most 3 goods made, 3 wanted and 5 in total.
+- **"+ Add stop" is always written out** in the Line panel.
+- **Bulldoze drags like track.**
+- **New maps:** goods come from regions (each good has its own spread; rare ones are patchier), and rivers flow more
+  naturally without folding back on themselves.
+- **Clearer line colour box** in the Line panel.
+- **Fix:** bulldozing a bridge, ocean or marsh track now refunds its full build cost, not just the plain track price.
+- Icons by Icons8 (credited in Settings).
+
 ## v0.2.6 (2026-12-17)
 
 - **Must-have quotas:** from year 3, 1–2 towns a year must have a number of their wants satisfied (shown in red on

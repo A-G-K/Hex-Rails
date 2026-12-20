@@ -9,6 +9,9 @@ var display_name: String
 var cell: Vector2i        # the first tile (tiles[0]); the name label hangs under the group
 ## Every tile of the station. Main.stations maps each of these cells to this Station.
 var tiles: Array[Vector2i] = []
+## Bumped whenever any station's tiles change (setup, add_tile, remove_tile), so route caches
+## (TrainLine, LineOverlay) can tell cheaply that a station grew or shrank.
+static var tiles_stamp := 0
 var town: Town          # null when the station isn't near a town
 ## Cargo lots waiting here (see Cargo). A station at a town shares the town's inventory
 ## (Town.storage), so all of a town's stations see the same goods; a townless station
@@ -35,6 +38,7 @@ const CONTENTS_Y := 60.0  # stored-goods row, under the name (name is UiKit.size
 func setup(c: Vector2i, near_town: Town, station_name: String) -> void:
 	cell = c
 	tiles = [c]
+	tiles_stamp += 1
 	town = near_town
 	display_name = station_name
 	position = Hex.center(c)
@@ -94,6 +98,7 @@ func can_extend_with(c: Vector2i) -> bool:
 ## Add tile c (the caller checked can_extend_with and paid).
 func add_tile(c: Vector2i) -> void:
 	tiles.append(c)
+	tiles_stamp += 1
 	_add_sprite(c)
 	refresh_label()
 
@@ -105,6 +110,7 @@ func remove_tile(c: Vector2i) -> void:
 	if i < 0:
 		return
 	tiles.remove_at(i)
+	tiles_stamp += 1
 	_sprites[i].queue_free()
 	_sprites.remove_at(i)
 	if not tiles.is_empty():

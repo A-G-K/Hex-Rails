@@ -1,0 +1,69 @@
+{
+	"_notes": [
+		"Map generation settings, read as Config 'mapgen.*' (e.g. Config.num(\"mapgen.rivers.count\")). Every map uses fresh random noise seeds.",
+		"Noise fields: frequency is per hex (higher = smaller features), octaves adds finer detail. Raw noise is roughly -1..1; GradientMaps also keeps each field normalised to 0..1 over the map (the debug maps show those)."
+	],
+
+	"terrain": {
+		"_notes": [
+			"elevation / hydration: the two noise fields terrain is made from (hydration was called moisture). The raw (not normalised) values are compared with the thresholds below.",
+			"edge_falloff_start / edge_falloff_depth: elevation drops by up to edge_falloff_depth towards the map edge, starting at edge_falloff_start (0 = map centre, 1 = edge), so the map is ringed by sea.",
+			"Cells below water_below are water, below sand_below sand. Land above mountain_elevation is mountain (higher = fewer mountains); else hydration above jungle_hydration is jungle (keep it above forest_hydration), above forest_hydration forest (lower = more forest, less grass), else grass.",
+			"marsh_tint / jungle_tint: TileData.modulate colours on the grass_05 (marsh) and forest (jungle) tiles; multiplied onto the bright green art, so marsh_tint is a murky olive-brown."
+		],
+		"elevation": { "frequency": 0.045, "octaves": 4 },
+		"hydration": { "frequency": 0.08, "octaves": 3 },
+		"edge_falloff_start": 0.78,
+		"edge_falloff_depth": 0.7,
+		"water_below": -0.28,
+		"sand_below": -0.23,
+		"mountain_elevation": 0.38,
+		"jungle_hydration": 0.3,
+		"forest_hydration": 0.08,
+		"marsh_tint": "#a89a6a",
+		"jungle_tint": "#2f9a3c"
+	},
+
+	"marsh": {
+		"_notes": "Marsh: buildable wet land (track does not clear it, trains crawl through it). A non-water, non-mountain, non-river cell becomes marsh when its raw elevation is at most max_elevation, a river is within river_distance hexes, and a roll beats 1 - chance.",
+		"max_elevation": 0.06,
+		"river_distance": 2,
+		"chance": 0.6
+	},
+
+	"rivers": {
+		"_notes": [
+			"count: the most rivers a map gets. Sources are land cells (not mountain) with raw elevation above source_elevation AND normalised hydration (0..1) above source_hydration, at least min_spacing hexes from every river cell so far.",
+			"A river flows with momentum: it keeps a smoothed heading (heading_smoothing: how much each step turns the heading towards the step taken, 0..1). Each step it picks a neighbour within max_turn_deg of the heading, scoring the neighbour's elevation minus straightness x (how straight the step is, -1..1) plus a random 0..wiggle; lowest score wins.",
+			"no_fold_distance: a step may not land closer than this many hexes to any of the river's own earlier cells except the one it steps from (2 = never next to its own earlier cells), so it can't fold back.",
+			"A river ends when it reaches water or another river. Rivers shorter than min_length cells, or that get stuck or run past max_length steps, are dropped."
+		],
+		"count": 14,
+		"source_elevation": 0.17,
+		"source_hydration": 0.45,
+		"min_spacing": 6,
+		"heading_smoothing": 0.5,
+		"max_turn_deg": 60,
+		"straightness": 0.02,
+		"wiggle": 0.03,
+		"no_fold_distance": 2,
+		"min_length": 8,
+		"max_length": 90
+	},
+
+	"products": {
+		"_notes": [
+			"Product gradient maps: one noise field per resource; a town's chance to make a good depends on the field at the town. Field value = clamp((n - threshold) / (1 - threshold), 0, 1) * strength, n = the noise normalised to 0..1 over the map (below threshold counts 0).",
+			"defaults apply to every resource; overrides (keyed by resource id) replace any of frequency, octaves, threshold, strength for that resource.",
+			"Without a threshold override, coverage comes from rarity: threshold = lerp(threshold_common, threshold_rare, 1 - rarity / max rarity), so rare goods get small, scarce patches and common goods larger ones. The maps are meant to be SPARSE: patches of different goods rarely overlap, so a town usually sits in only one or two goods' patches and its product roll is decided by where it is, not nearly uniform. Lower thresholds = more overlap.",
+			"town_sample_radius: a town's value is the average over its tiles and every cell within this many hexes of its centre.",
+			"fallback_weight: floor on that value when picking, so a good with no patch near any town can still be picked (rarely). Pick weight = rarity x max(fallback_weight, town value)."
+		],
+		"defaults": { "frequency": 0.06, "octaves": 2, "strength": 1.0 },
+		"threshold_common": 0.55,
+		"threshold_rare": 0.82,
+		"overrides": {},
+		"town_sample_radius": 2,
+		"fallback_weight": 0.02
+	}
+}

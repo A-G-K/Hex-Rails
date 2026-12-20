@@ -2,7 +2,7 @@ class_name LinePanel
 extends VBoxContainer
 ## Info panel for one train line (shown by Hud.show_info on the right, opened by selecting a line).
 ## Top to bottom: the title row ("Line N" in the line's colour, a small Focus button LineFocus that
-## pans the camera to the line, and a colour box LineColor, a ColorPickerButton: the colour is
+## pans the camera to the line, and a square colour swatch LineColor, a ColorPickerButton: the colour is
 ## applied when its popup closes, so the panel is never rebuilt under an open popup); "Line k of n
 ## here" when several lines share the clicked tile; the STOPS component (own darker background):
 ## rows "1 · <flag> Oakford" or "2 · Waypoint", each a clickable button LineStop<i> (pans to the
@@ -68,8 +68,12 @@ func _init(m, l: TrainLine) -> void:
 	_color_btn.color = line.color
 	_color_btn.edit_alpha = false
 	_color_btn.focus_mode = Control.FOCUS_NONE
-	_color_btn.custom_minimum_size = Vector2(UiKit.size(40), UiKit.size(26))
+	_color_btn.custom_minimum_size = Vector2(UiKit.size(28), UiKit.size(28))
 	_color_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_style_swatch(_color_btn, line.color)
+	# The swatch's colour is drawn over the stylebox, so hover brightens the whole button.
+	_color_btn.mouse_entered.connect(func(): _color_btn.self_modulate = Color(1.2, 1.2, 1.2))
+	_color_btn.mouse_exited.connect(func(): _color_btn.self_modulate = Color.WHITE)
 	_color_btn.tooltip_text = UiKit.tip("Change this line's colour.")
 	_color_btn.popup_closed.connect(_apply_color)
 	head.add_child(_color_btn)
@@ -105,7 +109,7 @@ func _init(m, l: TrainLine) -> void:
 	stops_vb.add_child(UiKit.section("Stops"))
 	_stops_box = VBoxContainer.new()
 	_stops_box.name = "LineStops"
-	_stops_box.add_theme_constant_override("separation", UiKit.gap(-8))  # "+" rows sit tight between stops
+	_stops_box.add_theme_constant_override("separation", UiKit.gap(-8))  # "+ Add stop" rows sit tight between stops
 	stops_vb.add_theme_constant_override("separation", UiKit.gap(-8))
 	stops_vb.add_child(_stops_box)
 	var add_first := _plus_button(0, "LineAddStopFirst", "Add a stop at the start.")
@@ -227,6 +231,27 @@ static func _selectable(c: Control) -> void:
 func _apply_color() -> void:
 	if line != null and main.lines.has(line) and _color_btn.color != line.color:
 		main.set_line_color(line, _color_btn.color)
+		_style_swatch(_color_btn, line.color)
+
+
+## The LineColor button looks like a plain colour swatch: a square filled with the line colour,
+## a white 2 px border and a thin dark outline, with no button chrome (hover a little brighter).
+static func _style_swatch(b: ColorPickerButton, col: Color) -> void:
+	for state in ["normal", "pressed", "hover", "hover_pressed", "focus", "disabled"]:
+		var lit: bool = state.begins_with("hover") or state == "pressed"
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col.lightened(0.15) if lit else col
+		sb.border_color = Color(1, 1, 1) if lit else Color(0.95, 0.95, 0.95)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(3)
+		sb.set_content_margin_all(2)  # the picked colour fills exactly the inside of the border
+		sb.shadow_color = Color(0, 0, 0, 0.85)  # the dark outline round the white border
+		sb.shadow_size = 1
+		if state == "focus":
+			sb.draw_center = false
+			sb.border_color = Color(0, 0, 0, 0)
+			sb.shadow_size = 0
+		b.add_theme_stylebox_override(state, sb)
 
 
 func _toggle_trains() -> void:
@@ -343,17 +368,17 @@ func _refresh_stops() -> void:
 	_relayout()
 
 
-## A tiny faded "+" between stop i-1 and stop i: grows and brightens under the mouse (real time).
+## A faded "+ Add stop" between stop i-1 and stop i: grows and brightens under the mouse (real time).
 func _insert_button(i: int) -> Button:
 	return _plus_button(i, "LineInsertStop%d" % i, "Add a stop between stops %d and %d." % [i, i + 1])
 
 
-## The faded "+" add-stop button (start, between stops, end): no padding, a full-row hit area
-## 20 px tall, glyph size 18 growing to 24 on hover. `i` is the insert index (-1 = append).
+## The faded "+ Add stop" button (start, between stops, end): no padding, a full-row hit area
+## 20 px tall, text size 15 growing to 17 on hover. `i` is the insert index (-1 = append).
 func _plus_button(i: int, node_name: String, tip: String) -> Button:
 	var b := Button.new()
 	b.name = node_name
-	b.text = "+"
+	b.text = "+ Add stop"
 	b.flat = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -365,7 +390,7 @@ func _plus_button(i: int, node_name: String, tip: String) -> Button:
 		sb.set_content_margin_all(0)
 		b.add_theme_stylebox_override(state, sb)
 	var set_look := func(t: float):
-		b.add_theme_font_size_override("font_size", UiKit.size(int(lerpf(18.0, 22.0, t))))
+		b.add_theme_font_size_override("font_size", UiKit.size(int(lerpf(15.0, 17.0, t))))
 		b.add_theme_color_override("font_color", Color(0.8, 0.9, 1.0, lerpf(0.3, 1.0, t)))
 		b.add_theme_color_override("font_hover_color", Color(0.8, 0.9, 1.0, lerpf(0.3, 1.0, t)))
 		b.add_theme_color_override("font_pressed_color", Color(0.8, 0.9, 1.0, 1.0))
@@ -374,13 +399,9 @@ func _plus_button(i: int, node_name: String, tip: String) -> Button:
 		var tw := b.create_tween()
 		tw.set_ignore_time_scale(true)
 		tw.tween_method(set_look, 1.0 - to, to, 0.12)
-	# Hover reveals "+ Add stop" (fading in with the glyph); the row height stays the same.
-	b.mouse_entered.connect(func():
-		b.text = "+ Add stop"
-		fade.call(1.0))
-	b.mouse_exited.connect(func():
-		b.text = "+"
-		fade.call(0.0))
+	# Always "+ Add stop": hover brightens it and grows it a little; the row height stays the same.
+	b.mouse_entered.connect(func(): fade.call(1.0))
+	b.mouse_exited.connect(func(): fade.call(0.0))
 	b.pressed.connect(func(): main.controller.begin_add_stop(line, i))  # -1 appends
 	return b
 
