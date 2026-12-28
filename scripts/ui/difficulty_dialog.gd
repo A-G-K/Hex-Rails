@@ -1,11 +1,11 @@
 class_name DifficultyDialog
 extends ModalDialog
 ## Shown when a game starts (and again after Restart): one big button per preset in
-## data/difficulty.json (Difficulty_easy / Difficulty_normal / Difficulty_challenging), with no
+## data/difficulty.json (Difficulty_casual / Difficulty_normal / Difficulty_challenging), with no
 ## other text. Picking one calls Main.set_difficulty, which applies it and
 ## closes the dialog.
 
-const COLORS := {"easy": Color(0.25, 0.55, 0.3), "normal": Color(0.25, 0.45, 0.7), "challenging": Color(0.7, 0.3, 0.25)}
+const COLORS := {"casual": Color(0.25, 0.55, 0.3), "normal": Color(0.25, 0.45, 0.7), "challenging": Color(0.7, 0.3, 0.25)}
 
 
 func setup(m) -> void:

@@ -2,6 +2,9 @@ class_name WorldMap
 extends Node2D
 ## The map the railway is built on: terrain tiles, elevation, rivers and towns.
 ## Generation lives in WorldGen; this node stores the result and answers map queries.
+## Children, bottom to top: the terrain TileMapLayer, the rivers (smooth curves through each
+## river's cells) and the paved ground under town stations (set_paved). The track network is a
+## later sibling, so it draws above all of them.
 
 const T := GameData.Terrain
 
@@ -11,8 +14,8 @@ const SRC_SAND := 1
 const SRC_FOREST := [2, 3]
 const SRC_MOUNTAIN := [4, 5]
 const SRC_WATER := 6
-const SRC_MARSH := 7      # grass_05 tinted with map.marsh_tint
-const SRC_JUNGLE := [8, 9]  # the forest tiles tinted with map.jungle_tint
+const SRC_MARSH := 7      # grass_05 tinted with mapgen.terrain.marsh_tint
+const SRC_JUNGLE := [8, 9]  # the forest tiles tinted with mapgen.terrain.jungle_tint
 const SRC_TOWN_CENTER := [10, 11, 12]
 const SRC_TOWN_HOUSE := [13, 14, 15, 16, 17]
 const TILE_TEXTURES := {
@@ -24,10 +27,25 @@ const TILE_TEXTURES := {
 
 const RIVER_WATER := Color(0.224, 0.424, 0.686)
 const RIVER_BANK := Color(0.86, 0.8, 0.6)
+## Paved ground under town stations: the grey and orange-brown rim of the town tiles' ground.
+const PAVED_FILL := Color("#a3a6aa")
+const PAVED_RIM := Color("#b0703a")
+const PAVED_SEAM := Color(0.36, 0.37, 0.39, 0.35)
+const PAVED_RIM_WIDTH := 4.0
+## Points per river cell on the smooth river curve.
+const RIVER_CURVE_STEPS := 6
 
 var terrain := PackedByteArray()
 var elevation := PackedFloat32Array()
+## The elevation, hydration and per-product gradient fields (built by WorldGen.generate; null
+## before that). Product picks (Town.roll_makes, Upgrades) and the debug maps read it.
+var gradients: GradientMaps
 var rivers := {}      # Vector2i -> bitmask of river flow directions
+## Each river's cells in flow order, source first, ending in the water or river cell it joins
+## (WorldGen._rivers). _draw_rivers draws a smooth curve through them.
+var river_paths: Array = []
+## Cells drawn as paved concrete (set_paved): every tile of a town station.
+var paved := {}
 var towns: Array[Town] = []
 var town_at := {}     # Vector2i -> Town
 var used_names := {}  # town name -> true, so towns added later get new names
@@ -41,6 +59,7 @@ var layer: TileMapLayer
 var is_tile_free: Callable = func(_c: Vector2i) -> bool: return true
 
 var _river_draw: Node2D
+var _paved_draw: Node2D
 
 
 func setup() -> void:
@@ -54,6 +73,9 @@ func setup() -> void:
 	_river_draw = Node2D.new()
 	_river_draw.draw.connect(_draw_rivers)
 	add_child(_river_draw)
+	_paved_draw = Node2D.new()
+	_paved_draw.draw.connect(_draw_paved)
+	add_child(_paved_draw)
 
 
 func _build_tileset() -> TileSet:
@@ -71,9 +93,9 @@ func _build_tileset() -> TileSet:
 			# The hexagon pack has no water tile; tint a flat stone tile blue.
 			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color(0.35, 0.62, 1.0)
 		elif src_id == SRC_MARSH:
-			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("map.marsh_tint")))
+			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("mapgen.terrain.marsh_tint")))
 		elif src_id in SRC_JUNGLE:
-			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("map.jungle_tint")))
+			src.get_tile_data(Vector2i.ZERO, 0).modulate = Color.html(str(Config.value("mapgen.terrain.jungle_tint")))
 		ts.add_source(src, src_id)
 	return ts
 
@@ -189,7 +211,8 @@ func _on_town_grew(step: Dictionary, town: Town) -> void:
 	var candidates: Array[Vector2i] = []
 	for tc in town.tiles:
 		for n in Hex.neighbors(tc):
-			if is_land(n) and not town_at.has(n) and n not in candidates and is_tile_free.call(n):
+			if is_land(n) and not town_at.has(n) and not paved.has(n) and n not in candidates \
+					and is_tile_free.call(n):
 				candidates.append(n)
 	candidates.shuffle()
 	for n in candidates.slice(0, wanted):
@@ -218,6 +241,60 @@ func wantable_goods(tier := 0) -> Array[int]:
 	return out
 
 
+## Growth gave `producer` the new product r: a town in the farthest third (by Hex.distance from
+## the producer) that neither makes nor wants r, and has room for a want (Town.can_add_want),
+## gets a permanent want for it. Returns false (ensure_makes_wanted then picks the nearest town)
+## when no such town exists.
+func add_far_want(r: int, producer: Town) -> bool:
+	var others: Array[Town] = []
+	for t in towns:
+		if t != producer:
+			others.append(t)
+	if others.is_empty():
+		return false
+	others.sort_custom(func(a: Town, b: Town) -> bool:
+		return Hex.distance(a.center, producer.center) > Hex.distance(b.center, producer.center))
+	var far := others.slice(0, maxi(1, ceili(others.size() / 3.0)))
+	var cands := far.filter(func(t: Town) -> bool:
+		return not t.production.has(r) and not t.demand.has(r) and t.can_add_want())
+	if cands.is_empty():
+		return false
+	return (cands.pick_random() as Town).add_demand(r, true)
+
+
+## The town that will need product r once `producer` starts making it (shown on the upgrade card,
+## Upgrades.roll_offers): the nearest other town (by Hex.distance of centres) that already wants r;
+## else, among other towns that neither make nor want r and have room for a want (Town.can_add_want),
+## with chance town.growth_far_want_chance a random one in the farthest third (like add_far_want),
+## otherwise the nearest, preferring towns with a free want slot (like ensure_makes_wanted).
+## Null when no town qualifies.
+func pick_buyer(r: int, producer: Town) -> Town:
+	var others: Array[Town] = []
+	for t in towns:
+		if t != producer:
+			others.append(t)
+	var by_dist := func(a: Town, b: Town) -> bool:
+		return Hex.distance(a.center, producer.center) < Hex.distance(b.center, producer.center)
+	others.sort_custom(by_dist)
+	for t in others:
+		if t.demand.has(r):
+			return t
+	var cands := others.filter(func(t: Town) -> bool:
+		return not t.production.has(r) and t.can_add_want())
+	if cands.is_empty():
+		return null
+	if randf() < Config.num("town.growth_far_want_chance"):
+		# The farthest third of all other towns (as add_far_want), among the candidates.
+		var far := others.slice(others.size() - maxi(1, ceili(others.size() / 3.0)))
+		var far_cands := cands.filter(func(t: Town) -> bool: return t in far)
+		if not far_cands.is_empty():
+			return far_cands.pick_random()
+	for t in cands:
+		if t.want_slots_free() > 0:
+			return t
+	return cands[0]
+
+
 ## Resources some town makes that no other town wants.
 func unmet_makes() -> Array[int]:
 	var out: Array[int] = []
@@ -230,7 +307,7 @@ func unmet_makes() -> Array[int]:
 
 ## Makes sure every resource a town makes is wanted by at least one other town (config
 ## town.ensure_makes_wanted). For each unmet resource, a town that neither makes nor wants it
-## gets a permanent want: first a town in `prefer` (e.g. a new town), then one with a free want
+## and has room for a want (Town.can_add_want) gets a permanent want: first a town in `prefer` (e.g. a new town), then one with a free want
 ## slot, then the nearest to a producer. Returns how many wants were added.
 ## Towns are never removed; if removal is ever added, call this after it.
 func ensure_makes_wanted(prefer: Array = []) -> int:
@@ -243,7 +320,7 @@ func ensure_makes_wanted(prefer: Array = []) -> int:
 		for t in towns:
 			if t.production.has(r):
 				producers.append(t)
-			elif not t.demand.has(r):
+			elif not t.demand.has(r) and t.can_add_want():
 				cands.append(t)
 		if cands.is_empty():
 			push_warning("No town can take a want for resource %d" % r)
@@ -261,9 +338,47 @@ func ensure_makes_wanted(prefer: Array = []) -> int:
 				if d < best_d:
 					best_d = d
 					best = t
-		best.add_demand(r, true)
-		added += 1
+		if best.add_demand(r, true):
+			added += 1
 	return added
+
+
+# ---------------------------------------------------------------- paved ground
+
+## Concrete ground under `cells` (cell -> true; Station.paved_cells: every tile of every town
+## station), replacing the previous set. Redraws only when the set changed. Towns don't grow
+## onto paved cells.
+func set_paved(cells: Dictionary) -> void:
+	if cells.size() == paved.size() and cells.keys().all(func(c: Vector2i) -> bool: return paved.has(c)):
+		return
+	paved = cells.duplicate()
+	if _paved_draw != null:
+		_paved_draw.queue_redraw()
+
+
+## Each paved cell: a grey hex (PAVED_FILL) with faint paving seams (the three diagonals through
+## the centre plus an inner ring) and an orange-brown rim (PAVED_RIM) on the
+## sides that don't face another paved cell or a town tile.
+func _draw_paved() -> void:
+	for c: Vector2i in paved:
+		var ctr := Hex.center(c)
+		var pts := Hex.corners(ctr)
+		_paved_draw.draw_colored_polygon(pts, PAVED_FILL)
+		# Paving seams: the three corner-to-corner diagonals (six triangular slabs), cut by a ring.
+		for k in 3:
+			_paved_draw.draw_line(pts[k].lerp(ctr, 0.08), pts[k + 3].lerp(ctr, 0.08), PAVED_SEAM, 1.5)
+		var inner := PackedVector2Array()
+		for p in pts:
+			inner.append(ctr.lerp(p, 0.55))
+		inner.append(inner[0])
+		_paved_draw.draw_polyline(inner, PAVED_SEAM, 1.5)
+		for d in 6:
+			var n := Hex.neighbor(c, d)
+			if paved.has(n) or town_at.has(n):
+				continue
+			# Side facing direction d (E, NE, NW, W, SW, SE) runs between corners (7 - d) % 6 and the next.
+			var a := (7 - d) % 6
+			_paved_draw.draw_line(pts[a], pts[(a + 1) % 6], PAVED_RIM, PAVED_RIM_WIDTH)
 
 
 # ---------------------------------------------------------------- rivers
@@ -272,18 +387,63 @@ func redraw_rivers() -> void:
 	_river_draw.queue_redraw()
 
 
+## Every river as a smooth curve (Catmull-Rom through its cell centres, river_curve): a sandy
+## bank, then the water on top. A river flowing into water stops on the shore (the middle of the
+## edge between its last land cell and the water cell) with no cap there, so it never paints onto
+## the sea; a river joining another river ends at that cell's centre. The source, and the end of a
+## river joining another, get round caps so joins look clean.
 func _draw_rivers() -> void:
-	var halves := []
-	for c in rivers:
-		var a := Hex.center(c)
-		for d in 6:
-			if (rivers[c] >> d) & 1 == 1:
-				halves.append([a, (a + Hex.center(Hex.neighbor(c, d))) * 0.5])
-	for c in rivers:
-		_river_draw.draw_circle(Hex.center(c), 19.0, RIVER_BANK)
-	for h in halves:
-		_river_draw.draw_line(h[0], h[1], RIVER_BANK, 38.0)
-	for c in rivers:
-		_river_draw.draw_circle(Hex.center(c), 14.0, RIVER_WATER)
-	for h in halves:
-		_river_draw.draw_line(h[0], h[1], RIVER_WATER, 28.0)
+	var curves: Array[PackedVector2Array] = []
+	var capped: Array[bool] = []  # whether the curve's end gets a round cap
+	for path: Array in river_paths:
+		curves.append(river_curve(path))
+		capped.append(not _river_ends_in_water(path))
+	for i in curves.size():
+		var pts := curves[i]
+		_river_draw.draw_polyline(pts, RIVER_BANK, 38.0, true)
+		_river_draw.draw_circle(pts[0], 19.0, RIVER_BANK)
+		if capped[i]:
+			_river_draw.draw_circle(pts[-1], 19.0, RIVER_BANK)
+	for i in curves.size():
+		var pts := curves[i]
+		_river_draw.draw_polyline(pts, RIVER_WATER, 28.0, true)
+		_river_draw.draw_circle(pts[0], 14.0, RIVER_WATER)
+		if capped[i]:
+			_river_draw.draw_circle(pts[-1], 14.0, RIVER_WATER)
+
+
+## The drawn curve of one river path (cells from source to end): Catmull-Rom through the cell
+## centres; when the path ends in a water cell, its last point is moved to the shore (the middle
+## of the edge shared with the last land cell).
+func river_curve(path: Array) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for c: Vector2i in path:
+		pts.append(Hex.center(c))
+	if _river_ends_in_water(path):
+		pts[-1] = Hex.center(path[-2]).lerp(Hex.center(path[-1]), 0.5)
+	return _smooth(pts)
+
+
+func _river_ends_in_water(path: Array) -> bool:
+	return path.size() >= 2 and terrain_at(path[-1]) == T.WATER
+
+
+## A Catmull-Rom spline through `pts` (centripetal-free uniform form), RIVER_CURVE_STEPS points
+## per segment, passing through every point.
+static func _smooth(pts: PackedVector2Array) -> PackedVector2Array:
+	if pts.size() < 3:
+		return pts
+	var out := PackedVector2Array()
+	for i in pts.size() - 1:
+		var p0 := pts[maxi(i - 1, 0)]
+		var p1 := pts[i]
+		var p2 := pts[i + 1]
+		var p3 := pts[mini(i + 2, pts.size() - 1)]
+		for k in RIVER_CURVE_STEPS:
+			var t := float(k) / RIVER_CURVE_STEPS
+			var t2 := t * t
+			var t3 := t2 * t
+			out.append(0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+				+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3))
+	out.append(pts[-1])
+	return out

@@ -3,11 +3,15 @@ extends CanvasLayer
 ## Screen UI shell: money + Finances button (top-left), year/tax tracker (top-centre),
 ## one flat bottom strip (tool buttons, a "?" controls-help button and the speed buttons; every
 ## explanation lives in tooltips), info panel host (right), toasts and dialogs,
-## the mode hint strip while a line is created or redrawn (ModeHint), the line setup screen
+## the mode hint strip while a line is created or redrawn (ModeHint), the red must-have quota
+## banner under the top bar in the year's last quota.warn_seconds, the line setup screen
 ## (RouteCargoDialog, centre), the compact bottom-left list of lines (LineList) and the bulldoze
 ## frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
-## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, NewTownsDialog and WinDialog (all ModalDialog), plus show_confirm;
+## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, WinDialog
+## and QuotaFailedDialog (all ModalDialog), plus show_confirm; the new-town and town-changes
+## showcases show a NewTownBanner (TownChangeBanner for town changes); the year-start town upgrade
+## and contract choices show a ChoicePanel (bottom-centre, above the toolbar);
 ## a line's Cargo button opens the setup screen (RouteCargoDialog).
 
 var main  # Main node
@@ -15,10 +19,22 @@ var main  # Main node
 var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
-var new_towns_dialog: NewTownsDialog  # after the year report, when towns appeared
-var resource_changes_dialog: ResourceChangesDialog  # after the new year (and new towns) when towns' goods changed
+var new_town_banner: NewTownBanner  # the new-town or town-changes showcase's banner (Main drives it), or null
+## The year-start choice (town upgrade or contract, Main drives it), or null; ChoiceBlocker under it
+## swallows HUD clicks while it is shown (not while hidden).
+var choice_panel: ChoicePanel
+var choice_blocker: Control
+## Transparent full-screen Control under the showcase banner (node InputBlocker): while a showcase
+## runs it swallows every click on the HUD, and a click skips to the next banner. Null otherwise.
+var input_blocker: Control
+var debug_maps_button: MenuButton  # debug builds only: gradient heatmaps (Main.show_debug_map)
+var debug_map_value: PanelContainer  # debug builds only: hovered tile's gradient value (DebugMapValue)
+var _debug_map_label: Label
+var _debug_map_cell := Vector2i(-9999, -9999)
+var _debug_map_key := ""
 var difficulty_dialog: DifficultyDialog  # at the start of a game
 var win_dialog: WinDialog  # after the goal year is paid
+var quota_failed_dialog: QuotaFailedDialog  # at year end when a quota was missed (game over), or null
 var confirm_dialog: ModalDialog  # a yes/no question, or null
 var settings_dialog: SettingsDialog  # from the top-left SettingsButton, or null
 var settings_button: Button
@@ -50,6 +66,9 @@ var _info_scroll: ScrollContainer
 var _toolbar: PanelContainer
 var speed_bar: SpeedBar
 var _start_hint: Label  # "Unpause to Start the Year"
+var _quota_banner: PanelContainer  # red "Fill must-have quotas: A, B" under the top bar near year end
+var _quota_label: Label
+const QUOTA_BANNER_COLOR := Color(0.6, 0.12, 0.1, 0.92)
 
 ## Indexed by BuildController.Tool. "Select" is the no-tool state and has no button.
 const TOOL_NAMES := ["Select", "Track", "Station", "Line", "Bulldoze"]
@@ -102,7 +121,7 @@ func tool_hint(t: int) -> String:
 		BuildController.Tool.STATION:
 			return "$%d. Place it on track, or on open land to lay the track too. Next to a town it trades with that town and shares its stock with the town's other stations; elsewhere it is a depot for interchanges and waypoints." % Config.integer("costs.station")
 		BuildController.Tool.LINE:
-			return "Create a train line: click track tiles (usually stations) to add its waypoints in order, then press Enter or click the last one again. Trains run the line as a loop. Then buy trains for it from its panel. Right-click removes the last waypoint."
+			return "Create a train line: click its first stop, then its second (track tiles, usually stations); the line is made at once and trains run it as a loop. Add more stops and buy trains from its panel. Right-click undoes the first stop."
 		_:
 			return "Removes a station tile, then track, or clears forest and jungle for a fee (%d%% refund on removals). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
 
@@ -149,6 +168,7 @@ func _ready() -> void:
 	_build_line_list()
 	_build_mode_hint()
 	_build_toast()
+	_build_quota_banner()
 	finance_panel = FinancePanel.new()
 	finance_panel.economy = main.economy
 	finance_panel.visible = false
@@ -368,6 +388,151 @@ func _build_settings_button() -> void:
 	settings_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	settings_button.position = Vector2(UiKit.gap(4), UiKit.gap(4))
 	root.add_child(settings_button)
+	if OS.is_debug_build():
+		_build_debug_maps_button()
+
+
+## Debug builds only: "Maps ▾" (DebugMapsButton) right of SettingsButton. Its menu lists "Off",
+## "All products" and every gradient map (WorldMap.gradients) grouped under section headers
+## (GradientMaps.group); picking one calls Main.show_debug_map.
+func _build_debug_maps_button() -> void:
+	var b := MenuButton.new()
+	b.name = "DebugMapsButton"
+	b.text = "Maps ▾"
+	b.flat = false
+	b.focus_mode = Control.FOCUS_NONE
+	b.tooltip_text = UiKit.tip("Debug: show a generation gradient map over the world")
+	b.add_theme_font_size_override("font_size", UiKit.size(16))
+	b.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	root.add_child(b)
+	debug_maps_button = b
+	var keys: Array = []  # menu id -> key ("" = Off)
+	var popup := b.get_popup()
+	popup.add_theme_font_size_override("font_size", UiKit.size(16))
+	b.about_to_popup.connect(func():
+		popup.clear()
+		keys.clear()
+		popup.add_item("Off", 0)
+		keys.append("")
+		popup.add_item("All products", keys.size())
+		keys.append(GradientDebugView.ALL_KEY)
+		var g = main.world.get("gradients")
+		if g != null:
+			# Grouped by GradientMaps.group(key) ("Sources", "Mixes", "Tier 1", "Tier 2+"), each under
+			# a section header, groups in order of first appearance.
+			var groups: Array[String] = []
+			var by_group := {}
+			for k in g.keys():
+				var grp := str(g.group(k)) if g.has_method("group") else ""
+				if not by_group.has(grp):
+					by_group[grp] = []
+					groups.append(grp)
+				by_group[grp].append(k)
+			for grp in groups:
+				if grp != "":
+					popup.add_separator(grp)
+				for k in by_group[grp]:
+					popup.add_item(g.label(k), keys.size())
+					keys.append(k))
+	popup.id_pressed.connect(func(id: int):
+		if id >= 0 and id < keys.size():
+			main.show_debug_map(keys[id]))
+	# DebugFps: "FPS 60 · 16.7 ms" right of the Maps button, refreshed 4× a second in real time
+	# (a Timer that also runs while the tree is paused).
+	var fps := UiKit.label("FPS -", 16, UiKit.TEXT)
+	fps.name = "DebugFps"
+	fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps.add_theme_color_override("font_outline_color", Color.BLACK)
+	fps.add_theme_constant_override("outline_size", 4)
+	root.add_child(fps)
+	var timer := Timer.new()
+	timer.wait_time = 0.25
+	timer.autostart = true
+	timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	timer.timeout.connect(func():
+		var f := Engine.get_frames_per_second()
+		fps.text = "FPS %d · %.1f ms" % [roundi(f), 1000.0 / maxf(f, 1.0)])
+	fps.add_child(timer)
+	var place := func():
+		b.position = Vector2(settings_button.position.x + settings_button.size.x + UiKit.gap(4), settings_button.position.y)
+		fps.position = Vector2(b.position.x + b.size.x + UiKit.gap(4),
+			b.position.y + roundf((b.size.y - fps.size.y) * 0.5))
+	settings_button.resized.connect(place)
+	b.resized.connect(place)
+	place.call_deferred()
+	_build_debug_map_value()
+
+
+## Debug builds only: DebugMapValue, a small dark box next to the mouse that shows the hovered
+## tile's value on the gradient map shown (Main.debug_map_view). Updated in _process.
+func _build_debug_map_value() -> void:
+	var p := UiKit.panel(0.85)
+	p.name = "DebugMapValue"
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := p.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	sb.set_content_margin_all(UiKit.gap(6))
+	sb.set_corner_radius_all(6)
+	p.add_theme_stylebox_override("panel", sb)
+	var l := UiKit.label("", 14, UiKit.TEXT)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 3)
+	p.add_child(l)
+	p.visible = false
+	root.add_child(p)
+	debug_map_value = p
+	_debug_map_label = l
+
+
+func _process(_delta: float) -> void:
+	if debug_map_value != null:
+		_update_debug_map_value()
+
+
+## Shows DebugMapValue at the mouse while a gradient map is on and the mouse is over the map
+## (not over UI, not during an input-locking showcase); the text is rebuilt only when the
+## hovered cell or the map changes.
+func _update_debug_map_value() -> void:
+	var view = main.get("debug_map_view")
+	var on: bool = view != null and view.visible and not main.input_locked() \
+		and get_viewport().gui_get_hovered_control() == null
+	var c := Vector2i(-1, -1)
+	if on:
+		c = Hex.from_pixel(main.get_global_mouse_position())
+		on = Hex.in_bounds(c)
+	if not on:
+		debug_map_value.visible = false
+		_debug_map_cell = Vector2i(-9999, -9999)
+		return
+	var key: String = view.current_key()
+	if c != _debug_map_cell or key != _debug_map_key:
+		_debug_map_cell = c
+		_debug_map_key = key
+		_debug_map_label.text = debug_map_text(main.world.gradients, key, c)
+		debug_map_value.reset_size()
+	var at := get_viewport().get_mouse_position() / UiKit.ui_scale() \
+		+ Vector2(UiKit.gap(16), UiKit.gap(16))
+	var room := UiKit.ui_size(main) - debug_map_value.size
+	debug_map_value.position = Vector2(clampf(at.x, 0.0, maxf(room.x, 0.0)), clampf(at.y, 0.0, maxf(room.y, 0.0)))
+	debug_map_value.visible = true
+
+
+## DebugMapValue's text for map `key` at cell c: "Coal 0.62", "Coal 0.00 (noise 0.48, needs
+## 0.61)" under a product's cut-off, "Elevation 0.41", or for GradientDebugView.ALL_KEY every
+## product with a patch there ("Coal 0.62 · Grain 0.10", else "No product patch").
+static func debug_map_text(g: GradientMaps, key: String, c: Vector2i) -> String:
+	if g == null:
+		return ""
+	if key == GradientDebugView.ALL_KEY:
+		var parts: Array[String] = []
+		for k in g.keys():
+			if g.is_product(k) and g.value(k, c) > 0.0:
+				parts.append("%s %.2f" % [g.label(k), g.value(k, c)])
+		return " · ".join(parts) if not parts.is_empty() else "No product patch"
+	var v := g.value(key, c)
+	if g.is_product(key) and v <= 0.0:
+		return "%s %.2f (noise %.2f, needs %.2f)" % [g.label(key), v, g.raw(key, c), g.threshold(key)]
+	return "%s %.2f" % [g.label(key), v]
 
 
 ## The UI scale changed (Settings): scale the layer and lay everything out again.
@@ -384,6 +549,8 @@ func _on_resized() -> void:
 	relayout_line_list()
 	relayout_cargo_setup()
 	relayout_mode_hint()
+	_place_new_town_banner.call_deferred()
+	_place_choice_panel.call_deferred()
 	if _toast and _toast.modulate.a > 0.01:
 		toast(_toast.text)
 	if finance_panel:
@@ -445,10 +612,53 @@ func _build_toast() -> void:
 	root.add_child(_start_hint)
 
 
+## The red quota warning (QuotaBanner), hidden until update_top shows it.
+func _build_quota_banner() -> void:
+	_quota_banner = PanelContainer.new()
+	_quota_banner.name = "QuotaBanner"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = QUOTA_BANNER_COLOR
+	sb.border_color = Color(1.0, 0.45, 0.4)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(UiKit.gap(6))
+	_quota_banner.add_theme_stylebox_override("panel", sb)
+	_quota_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quota_label = UiKit.label("", 20)
+	_quota_label.name = "QuotaBannerText"
+	_quota_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quota_banner.add_child(_quota_label)
+	_quota_banner.visible = false
+	root.add_child(_quota_banner)
+
+
+## Show the banner while Main.quota_warning_active() (under quota.warn_seconds left in the year
+## and quota towns unmet).
+func _update_quota_banner() -> void:
+	var towns: Array = []
+	if main.quota_warning_active():
+		towns = main.quotas.unmet_towns()
+	_quota_banner.visible = not towns.is_empty()
+	if towns.is_empty():
+		return
+	var text := "Fill must-have quotas: " + QuotaFailedDialog._names(towns)
+	if _quota_label.text != text:
+		_quota_label.text = text
+		_quota_banner.reset_size()
+	var vp := UiKit.ui_size(root)
+	_quota_banner.position = Vector2(roundf((vp.x - _quota_banner.size.x) * 0.5), below_year())
+
+
+## The banner's text, for tests ("" when hidden).
+func quota_banner_text() -> String:
+	return _quota_label.text if _quota_banner.visible else ""
+
+
 # ---------------------------------------------------------------- top bar
 
 func update_top() -> void:
 	_update_start_hint()
+	_update_quota_banner()
 	var eco: Economy = main.economy
 	var tax: int = eco.tax()
 	var upkeep: int = main.upkeep_now()
@@ -505,7 +715,8 @@ func update_top() -> void:
 ## "Unpause to Start the Year", centred under the top bar while a new year waits for its first unpause.
 func _update_start_hint() -> void:
 	var show: bool = main.awaiting_year_start and main.speed == 0.0 and main.get_tree().paused == false \
-		and resource_changes_dialog == null and new_towns_dialog == null and dialog == null
+		and new_town_banner == null and dialog == null \
+		and quota_failed_dialog == null and choice_panel == null
 	_start_hint.visible = show
 	if show:
 		_start_hint.reset_size()
@@ -770,32 +981,147 @@ func close_year_dialog() -> void:
 		dialog = null
 
 
-## The "new towns" dialog shown after Continue (game still paused); OK calls main.close_new_towns.
-func show_new_towns(towns: Array) -> void:
-	close_new_towns_dialog()
-	new_towns_dialog = NewTownsDialog.new()
-	new_towns_dialog.setup(towns, main)
-	add_child(new_towns_dialog)
+## The new-town showcase's banner for `town` (Main._show_next_new_town), centred under the year
+## panel; `on_done` runs when its time is up or it is clicked. Replaces any open one.
+func show_new_town_banner(town: Town, on_done: Callable) -> void:
+	_show_banner(NewTownBanner.new(town, on_done))
 
 
-func close_new_towns_dialog() -> void:
-	if new_towns_dialog:
-		new_towns_dialog.queue_free()
-		new_towns_dialog = null
+## The town-changes showcase's banner (Main._show_next_town_change) for one entry of
+## Main.resource_changes() (NewTownBanner.changes_banner, node TownChangeBanner), same slot and place.
+func show_town_change_banner(entry: Dictionary, on_done: Callable) -> void:
+	_show_banner(NewTownBanner.changes_banner(entry, on_done))
 
 
-## The resource-changes dialog (see Main.resource_changes); OK calls main.close_resource_changes.
-func show_resource_changes(changes: Array) -> void:
-	close_resource_changes_dialog()
-	resource_changes_dialog = ResourceChangesDialog.new()
-	add_child(resource_changes_dialog)
-	resource_changes_dialog.setup(changes, main)
+func _show_banner(b: NewTownBanner) -> void:
+	close_new_town_banner()
+	_open_input_blocker()
+	new_town_banner = b
+	root.add_child(new_town_banner)
+	_place_new_town_banner.call_deferred()
 
 
-func close_resource_changes_dialog() -> void:
-	if resource_changes_dialog:
-		resource_changes_dialog.queue_free()
-		resource_changes_dialog = null
+## Puts the InputBlocker over the whole HUD (on top of everything shown so far; the banner goes
+## above it). Main.input_locked also stops the map and camera.
+func _open_input_blocker() -> void:
+	if input_blocker != null:
+		root.move_child(input_blocker, -1)
+		return
+	input_blocker = Control.new()
+	input_blocker.name = "InputBlocker"
+	input_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+	input_blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	input_blocker.gui_input.connect(_on_blocker_input)
+	root.add_child(input_blocker)
+
+
+## A click on the blocker skips to the next banner, like a click on the banner (the wheel does not).
+func _on_blocker_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	input_blocker.accept_event()
+	var mb := event as InputEventMouseButton
+	if mb.pressed and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE] \
+			and new_town_banner != null:
+		new_town_banner.finish()
+
+
+func _close_input_blocker() -> void:
+	if input_blocker:
+		input_blocker.queue_free()
+		input_blocker = null
+
+
+func _place_new_town_banner() -> void:
+	if new_town_banner == null:
+		return
+	new_town_banner.reset_size()
+	var vp := UiKit.ui_size(root)
+	new_town_banner.position = Vector2(roundf((vp.x - new_town_banner.size.x) * 0.5), below_year() + UiKit.gap(24))
+
+
+## Closes the showcase banner and the InputBlocker (the next banner, if any, brings it back).
+func close_new_town_banner() -> void:
+	_close_input_blocker()
+	if new_town_banner:
+		new_town_banner.queue_free()
+		new_town_banner = null
+
+
+# ---------------------------------------------------------------- year-start choices
+
+## Show the year-start choice `p` (Main._show_choice): docked bottom-centre above the toolbar, with
+## the ChoiceBlocker under it swallowing every other HUD click while it is open. Replaces any open one.
+func show_choice_panel(p: ChoicePanel) -> void:
+	close_choice_panel()
+	choice_blocker = Control.new()
+	choice_blocker.name = "ChoiceBlocker"
+	choice_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+	choice_blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	choice_blocker.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton:
+			choice_blocker.accept_event())
+	root.add_child(choice_blocker)
+	choice_panel = p
+	root.add_child(p)
+	p.resized.connect(_place_choice_panel)
+	_place_choice_panel.call_deferred()
+
+
+## Collapse the choice to its Show button (hidden = true: the map and HUD take input again) or open it.
+func set_choices_hidden(hidden: bool) -> void:
+	if choice_panel == null:
+		return
+	choice_panel.set_collapsed(hidden)
+	if choice_blocker:
+		choice_blocker.visible = not hidden
+	_place_choice_panel.call_deferred()
+
+
+func close_choice_panel() -> void:
+	if choice_blocker:
+		choice_blocker.queue_free()
+		choice_blocker = null
+	if choice_panel:
+		choice_panel.queue_free()
+		choice_panel = null
+
+
+## Bottom-centre, its bottom just above the toolbar (never above the year panel).
+func _place_choice_panel() -> void:
+	if choice_panel == null or not is_instance_valid(choice_panel):
+		return
+	var sz := choice_panel.get_combined_minimum_size()
+	if choice_panel.size != sz:
+		choice_panel.size = sz
+	var vp := UiKit.ui_size(root)
+	var bottom := _toolbar.get_global_rect().position.y - UiKit.gap(8)
+	var y := maxf(below_year(), bottom - sz.y)
+	var pos := Vector2(roundf((vp.x - sz.x) * 0.5), roundf(y))
+	if choice_panel.position != pos:
+		choice_panel.position = pos
+
+
+## The top of the open choice strip (Hud units), or the toolbar's top when no strip shows: Main
+## centres a focused town between the year panel and this.
+func choice_panel_top() -> float:
+	if choice_panel != null and is_instance_valid(choice_panel):
+		return choice_panel.get_global_rect().position.y
+	return _toolbar.get_global_rect().position.y
+
+
+## The game-over dialog when quota towns weren't satisfied by year end; QuotaRestart calls main.restart.
+func show_quota_failed(towns: Array) -> void:
+	close_quota_failed_dialog()
+	quota_failed_dialog = QuotaFailedDialog.new()
+	add_child(quota_failed_dialog)
+	quota_failed_dialog.setup(towns, main)
+
+
+func close_quota_failed_dialog() -> void:
+	if quota_failed_dialog:
+		quota_failed_dialog.queue_free()
+		quota_failed_dialog = null
 
 
 ## The difficulty dialog shown when a game starts; its buttons call main.set_difficulty.

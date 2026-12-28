@@ -9,3 +9,6 @@ test-subagent/
 # Exported game builds (see export_presets.cfg)
 builds/
 builds2/
+
+# Subagent plans and prompts (kept locally for reference)
+agent-logs/

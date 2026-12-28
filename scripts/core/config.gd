@@ -1,8 +1,11 @@
 class_name Config
 ## Reads data/config.json, which holds every tunable number and the resource list.
 ## Look values up by dotted path: Config.num("costs.track"), Config.integer("train.capacity").
+## data/mapgen.json (map generation: terrain, rivers, product gradient maps) is loaded alongside
+## and read under the "mapgen" prefix: Config.num("mapgen.rivers.count").
 
 const PATH := "res://data/config.json"
+const MAPGEN_PATH := "res://data/mapgen.json"
 const DIFFICULTY_PATH := "res://data/difficulty.json"
 
 static var data: Dictionary = {}
@@ -25,6 +28,11 @@ static func load_from(path: String) -> void:
 		push_error("Config: could not parse %s" % path)
 		return
 	data = parsed
+	var mapgen: Variant = JSON.parse_string(FileAccess.get_file_as_string(MAPGEN_PATH))
+	if typeof(mapgen) == TYPE_DICTIONARY:
+		data["mapgen"] = mapgen
+	else:
+		push_error("Config: could not parse %s" % MAPGEN_PATH)
 	_overridden = {}
 	resources.clear()
 	for r: Dictionary in data["resources"]:

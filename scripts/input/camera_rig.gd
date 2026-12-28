@@ -1,7 +1,8 @@
 class_name CameraRig
 extends Camera2D
 ## WASD/arrow panning, middle-mouse drag panning and mouse-wheel zoom toward the cursor,
-## clamped to the map.
+## clamped to the map. All of it is off while `input_locked` says so (Main's showcases); focus_on
+## glides still run then.
 
 signal zoom_changed(z: float)
 
@@ -13,6 +14,8 @@ const MAX_ZOOM := 1.6
 var middle_dragging := false
 
 var _focus_tween: Tween
+## Returns true while the player may not move the camera (Main sets it to Main.input_locked).
+var input_locked: Callable = func() -> bool: return false
 
 
 func _ready() -> void:
@@ -31,6 +34,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if input_locked.call():
+		middle_dragging = false
+		return
 	var move := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if move != Vector2.ZERO:
 		if focusing():
@@ -40,6 +46,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if input_locked.call():
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		middle_dragging = event.pressed
 		get_viewport().set_input_as_handled()

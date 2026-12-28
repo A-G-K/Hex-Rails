@@ -9,7 +9,10 @@ const SOUNDS := {
 	"dropoff": {"file": "drop_002", "pitch": 0.8, "volume_db": 0.0},
 	"pickup": {"file": "click_002", "pitch": 1.4, "volume_db": -4.0},
 	"coin": {"file": "confirmation_001", "volume_db": -8.0, "pitch": 1.3},
+	"tick": "tick_001", "tock": "tick_002",  # the quota warning's clock (Main._update_quota_tick)
 }
+## Sounds whose volume_db comes from a config key instead of SOUNDS.
+const CONFIG_VOLUME := {"tick": "quota.tick_volume_db", "tock": "quota.tick_volume_db"}
 
 var _players := {}
 
@@ -24,6 +27,8 @@ func _ready() -> void:
 		if entry is Dictionary:
 			p.volume_db = float(entry.get("volume_db", 0.0))
 			p.pitch_scale = float(entry.get("pitch", 1.0))
+		if CONFIG_VOLUME.has(key):
+			p.volume_db = Config.num(CONFIG_VOLUME[key])
 		add_child(p)
 		_players[key] = p
 

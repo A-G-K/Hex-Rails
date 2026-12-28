@@ -6,7 +6,9 @@ extends PanelContainer
 ## columns: a swatch in the line's colour,
 ## "Line 2", the stop names (short, clipped with "…"), and the train count. Clicking a row selects
 ## the line (Main.select_line, which opens its panel) and moves the camera to it (Main.focus_line);
-## the selected row's text is brighter and bolder. Hidden while there are no lines. refresh() runs from Hud.refresh_info
+## the selected row's text is brighter and bolder; a small amber "!" after the name marks a line that picks
+## up a good no stop drops off (TrainLine.undropped_pickups; not while the line's cargo setup
+## screen is open, so it appears once that is closed). Hidden while there are no lines. refresh() runs from Hud.refresh_info
 ## (every 0.25 s); rows are rebuilt only when the set of lines, their stops, a train count or the
 ## selection changes. The mouse wheel over the list scrolls it and never reaches the camera.
 
@@ -114,10 +116,18 @@ static func stops_text(line: TrainLine) -> String:
 	return t if t != "" else "no stations"
 
 
+## The goods the row's amber "!" warns about: TrainLine.undropped_pickups, or none while the line's
+## cargo setup screen is open (the warning shows once it is closed).
+func _shown_pickups(line: TrainLine) -> Array:
+	if main.setup_line == line:
+		return []
+	return line.undropped_pickups()
+
+
 func _layout_key() -> String:
 	var parts := []
 	for line: TrainLine in main.lines:
-		parts.append("%d:%d:%s" % [line.number, line.trains.size(), stops_text(line)])
+		parts.append("%d:%d:%s:%s" % [line.number, line.trains.size(), stops_text(line), str(_shown_pickups(line))])
 	parts.append("sel%d" % (main.selected_line.number if main.selected_line else -1))
 	return "|".join(parts)
 
@@ -190,6 +200,19 @@ func _make_row(line: TrainLine) -> PanelContainer:
 		name_l.add_theme_constant_override("outline_size", 2)
 		name_l.add_theme_color_override("font_outline_color", ROW_LIT)
 	hb.add_child(name_l)
+	var undropped := _shown_pickups(line)
+	if not undropped.is_empty():
+		# Small amber "!": some good is picked up but never dropped off (its own tooltip says which).
+		var warn := UiKit.label("!", ROW_FONT, UiKit.WARN_COLOR)
+		warn.name = "PickupWarning"
+		warn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		warn.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+		warn.add_theme_constant_override("outline_size", 4)
+		warn.mouse_filter = Control.MOUSE_FILTER_PASS  # its tooltip shows; clicks still reach the row
+		var names := PackedStringArray(undropped.map(func(r: int) -> String: return GameData.res_name(r)))
+		warn.tooltip_text = UiKit.tip("%s: %s %s picked up but never dropped off. %s" % [line.title(), ", ".join(names),
+			"is" if names.size() == 1 else "are", UiKit.PICKUP_WARNING_TIP])
+		hb.add_child(warn)
 	var stops_l := UiKit.label(stops_text(line), ROW_FONT, Color(0.85, 0.9, 1.0) if lit else UiKit.TEXT_2)
 	stops_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	stops_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL

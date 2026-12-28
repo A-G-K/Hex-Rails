@@ -3,6 +3,87 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.8 (2026-12-20)
+
+- **Pick a town to upgrade:** towns no longer grow on their own. At the start of each year (from year 2; year 3 on
+  Challenging) you get 3 towns to choose from, each showing the tier 2 or 3 good it would start making and which town
+  will need it (clicking a card rings both towns). Accept one and it levels up, and that town starts wanting the good. Towns' wants and production now stay the same every year.
+- **Pick a contract:** instead of the game choosing must-have towns, you choose 1 of 3 contracts each year. Each card
+  shows the town, how many of its wants you must fill, and how far the nearest producer of each one is. Contracts add
+  up over the years.
+- **Hide / Show:** both choices dock at the bottom of the screen. Press Hide to look around the map, Show to bring
+  them back. Clicking a card moves the camera to that town and highlights it.
+- **One station per town:** a town's station has no tile limit and its tiles no longer need to touch. Any station
+  tile you build next to a town joins that town's station. Town station tiles sit on concrete, and opening a station
+  outlines all its tiles.
+- **Where goods come from:** raw goods follow terrain maps (fertile, wet land for grain, mineral ground for iron, oil has
+  its own map). Tier 2 and 3 goods can only appear near towns that want what they are made from (planks near towns that want
+  wood).
+- **Winding rivers:** rivers meander in S-bends and are drawn as smooth curves.
+- **Pickup warning:** after you close the cargo setup screen, a line that picks up a good but never drops it off
+  shows an amber warning in its panel and a "!" in the line list.
+- **Trains behind each other always queue:** a train following another the same way no longer slows both down by
+  passing through it, also when the one ahead is stopped at a station or turning off.
+- **Rare goods glow:** tier 2 goods have a faint blue glow, tier 3 goods a purple one, and their tooltips say how rare
+  they are.
+
+## v0.2.7 (2026-12-18)
+
+- **Lines start with a train:** creating a line buys its first train straight away (you need the money for it).
+  Lines must connect different stations, so a line can't have zero length.
+- **Trains stay on their line:** a line shows every route its trains can take, including the branches into each
+  tile of a bigger station. Trains never leave the line, and wait where the branches split when the station is full.
+- **Passing hurts more:** trains crawl past each other on single track, so double track pays off.
+- **Trains queue instead of barging through:** a train behind another going the same way always waits, and trains only pass through each other when waiting can never work (two trains meeting head-on on single track, or a train that can't move). Passing trains stay slow until their last carriages clear.
+- **Smarter single track:** where a line runs both ways over the same track, a train waits before entering while a train coming the other way is on it, instead of meeting it head-on.
+- **Line arrows** have a small stem.
+- **Town products:** every spot on the map now has at least three candidate goods per tier, and a town's roll ignores goods far weaker than the best fit, so where a town stands decides what it makes.
+  Trains only slow down when they are really on the same track; trains on separate track after a junction
+  carry on at speed.
+- **Shared track shows every line:** lines on the same track are drawn side by side like a ribbon, with a small gap
+  between them. Direction arrows look like they did before (big on the selected line, small and faint on the rest).
+- **"+ Add stop" hint:** rest the mouse on the selected line and a "+" appears; hold the mouse on it until the ring
+  fills to place a stop right there. A quick click still just selects lines.
+- **Town changes are shown on the map:** level-ups and changed goods get their own banner as the camera visits each
+  town, instead of the year-start dialog.
+- **Trains rejoining their line glow light red** after you redraw or reorder a line, until they are back on it.
+- **Quota towns are shown on the map:** at the start of a year the camera visits each must-have town with a
+  "MUST-HAVE QUOTA" banner instead of a dialog. A met quota turns green on the town's label.
+- **New towns are shown on the map:** the camera visits each new town with an "A NEW TOWN APPEARED" banner instead of
+  a dialog.
+- **Town stock and selling:** towns hold at most 64 of each good and sell faster the more they have and the more they
+  want, so trains have time to pick goods up.
+- **Fair quotas:** must-have quotas are only set when the map can actually supply them. The game pauses when the quota
+  warning appears.
+- **Harder quotas:** a must-have want now needs its whole yearly amount. A clock ticks in the last minute while a
+  quota is still unmet.
+- **Banners take over the screen:** while a town banner shows, the map and buttons are locked; click to skip.
+- **Towns keep a short list:** at most 3 goods made, 3 wanted and 5 in total.
+- **"+ Add stop" is always written out** in the Line panel.
+- **Bulldoze drags like track.**
+- **New maps:** goods come from regions (each good has its own spread; rare ones are patchier), and rivers flow more
+  naturally without folding back on themselves.
+- **Clearer line colour box** in the Line panel.
+- **Fix:** bulldozing a bridge, ocean or marsh track now refunds its full build cost, not just the plain track price.
+- Icons by Icons8 (credited in Settings).
+
+## v0.2.6 (2026-12-17)
+
+- **Must-have quotas:** from year 3, 1–2 towns a year must have a number of their wants satisfied (shown in red on
+  their label). A dialog lists them at the start of the year, a red banner warns in the last minute, and missing one
+  ends the game. Casual starts them later; Challenging picks more towns.
+- **Train congestion:** trains never share a tile (loaded carriages count too), queue behind each other, and wait at
+  junctions until their path is clear. They take a detour when there is one, and only pass through another train
+  (slowly) when there is no other way, such as on single track.
+- **Even drop-offs:** goods dropped at several stations are split evenly between them. Trains have at most 3 carriages.
+- **Smoother track dragging:** diagonal and vertical drags no longer skip tiles, and horizontal drags stay straight
+  instead of zig-zagging.
+- **Quicker lines:** click two stops to create a line; add more from the Line panel (Redraw is unchanged).
+- **Towns grow at year end:** level-ups and new goods appear only when a year ends. Wants and makes grow with how well
+  you served them. A new tier 2 product is often wanted by a far-away town.
+- **Shorter year-start summary:** the 3 biggest town changes, at most 2 goods each.
+- **"Easy" is now "Casual".**
+
 ## v0.2.5 (2026-12-16)
 
 - **Train lines:** trains are no longer placed. Use the new Line tool (key 3) to click waypoints along track (usually
