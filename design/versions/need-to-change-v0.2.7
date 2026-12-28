@@ -1,0 +1,50 @@
+
+v0.2.7
+
+Requirements:
+1. placing a line should start with a train, so maybe no longer does a warning dialog is needed
+2. color box needs to look like a box, and not look like a minimise button
+3. It should not be possible to make a train line with 0 length, it would be impossible to select
+4. Trains need to be slowed down more when passing each other, to encourage players to make double-track train line
+5. trains should always follow the path of the train line, this means that a train line should render all possible routes that a train could take from station to station
+  - a train station could have multiple train station tiles, in which case, the train line should only split off at the closest interstation whereby all paths to different train staiton tiles can be split and waii there
+  - train pathing can only happen on top of a train line
+6. products/goods distribution needs to be more interesting, try using a gradient map like simplex noise, to spread out products
+  - each product gets their own seperate gradient map, all numbers adjustable in config file called "mapgen.json"
+  - rarer products have gradient map that is more scarce, and more common products get more visible gradient map
+  - have a debug button next to settings button (only applies for debug and editor builds), that allows you to visualise all different gradient maps
+  - when town is made, products are chosen on a weighted table based on overlapping gradient maps and then chosen.
+7. when a new town is made, instead of showing a dialog, we should briefly focus on the town and have special UI showing this is a "A NEW TOWN APPEARED"
+8. sometimes its impossible to meet town quota because consumption itself does not keep up
+  - lets make it so towns have max inventory of 64
+  - try making consumption scale where its proportional to both capacity and "wants"
+  - the idea is that is to try to give trains enough time to pickup products, before town consumes them, this may be an interesting mechanic
+  - so where max capacity (64) and "wants" of at least 128 should consume 50% of capacity per consumption cycle
+  - and where min capacity (0) and "wants" of at least 32, should consume only 4 per consumption cycle
+  - all this should be somehow configurable, if we need to tweak the constants in the formula
+9. when quota warnings are given, game itself should pause
+10. demolish need to behave the same way as placing tracks, like a brush's like
+11. overlapping train lines need to look more obvious that there are indeed 2 train lines. we need to render both lines together side by side 
+  - like how it works in most train maps, i.e like how a rainbow ribbon is drawn
+12. rivers are weird, they need to be snakey but sometimes its too snakey that they fold themselves too much which is not realistic
+  - since we are implementing gradient map system, we can have another gradient map for hydration and another for elevation, which can we can try to make a more natural river generation
+  - all gradient maps should be visible in debug menu, and configurable in "mapgen.json"
+13. when creating a quota "must have" requirement for a town, there should be an algorithm that guarantees that this is possible
+  - we should do a check to see all current town quotas, based on the current map, can possibly be filled at all, we may have to iterate on several combinations
+  - if not possible, then we'd have to change the quota requirements which was going to be added for the current year
+  - in the worst case, it may not be possible to apply quota at all, though this should be a rare case if not impossible
+14. need to be more obvious that player can indeed adjust a train line into more than just a straight line, what if hovering over a specific line shows a tiny text and icon saying "add a stop"
+  - this should be calculated on nearest train line to the mouse and the icon snaps to nearest train line
+  - add a small delay that it slowly appears
+  - the stop should be placed in the most logical place in the list, which should often be between station. if train line is omnidirectional, or overlapping itself, then pick the earliest in the list
+15. fix removing some tiles (like bridge) does not give full refund
+16. towns can have no more than 3 "wants" or "needs". and no more combined total of 5. 
+
+
+Thoughts for later:
+1. Need to be more obvious how town train stations work, and show that they are indeed connected
+2. need to be more obvious that player can indeed adjust a train line into more than just a straight line
+3. Need to show warning if pickup a product but never dropoff
+4. Maybe quota system should have started from year 2 onwards, make it more like a main mechanic because it forces players to think and then make a decision
+5. probably need a way to show that tier 2 goods are higher rarity and more valuable, like a star or a color glow or something
+6. explore roguelike elements like picking upgrades

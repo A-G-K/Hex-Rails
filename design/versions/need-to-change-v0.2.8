@@ -1,0 +1,29 @@
+
+v0.2.8
+
+Requirements:
+1. placing stations no longer has 3 tile restriction. Also any station connected to a town is treated as the same station
+2. New quota mechanic, instead of randomly choosing which town will have quota, players get 3 choices, of contracts, which they must complete in quota
+  - they should also be able to press hide, to see the map and press show again to show choices and therefore make better decisions
+3. towns no longer increase in demand / wants, they stay constant
+  - however, similar to quota, players get 3 choices about which town they get to upgrade and make tier 2 products
+4. gradient map should determine both terrain generation and products generation (for raw products / tier 1 products)
+  - we can combine several gradient maps for different raw products together, we can determine several terrain factors like hydration, forestation, fertile, and etc.
+  - for example, wheat gradient map should be closer to high levels of hydration and fertile, and etc. therefore wheat gradient map is the addition of 2 gradient maps
+  - however some products might need special gradient maps, for example oil might be its own thing
+  - tier 2 products and above should be influnced by what raw products exists within its vicinity, therefore it would have its own specific gradient map
+  - for example, lumber can only appear nearby towns where wood has been "wanted"
+  - all this needs to be configurable, such as what products are influenced by which gradient map
+  - need a way to sort out which gradient maps are source, and which are the addition/influnced by multiple gradient maps
+5. rivers should be more meandry, meaning more curves like a natural river would. on top of generating based on gradient map, it will also have a meander factor
+6. Need to show warning if pickup a product but never dropoff
+7. tier 2 goods needs to to show that tier 2 goods are higher rarity and more valuable
+  - tier 2 should have a tiny rare blue glow
+  - tier 3 should have a tiny rare purple glow
+8. Need to be more obvious how town train stations work, and show that they are indeed connected
+  - we can try to do this by changing the terrain below. making the whole ground concrete
+  
+
+
+Thoughts for later:
+1. Need to be more obvious how town train stations work, and show that they are indeed connected

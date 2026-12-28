@@ -1,0 +1,25 @@
+
+v0.2.2
+
+1. start the game paused
+2. trains should go faster if tracks are straight, and slow down when they reach a corner turn
+3. terrain like marsh or sand should slow down the trains
+4. each town should either be a consumer town or a producer town. a consumer town starts with 2 wants and 1 makes. a producer town starts with 2 makes and 1 wants.
+5. trains should only hold 8 goods at a time. 8 goods per carriage. but they may take up to 4 different types of goods: that means 8 x 4. it should also show in the ui the max amount for example 3/8. this also means trains should be cheaper, it now costs 400.
+6. only 1 train can occupy 1 station at a time, otherwise they'd have to wait
+7. there should be a small 0.5s loading/unloading time, when a train is at a station
+8. towns have an inventory. another line should say "has' underneath "makes" and "wants". this means that some resource dropped of at a station south of town can be easily picked up by a station north of the town. this also means that for as long as the town has wants, it will keep taking from the inventory to satisfy and make money, with a tooltip shown as well about money made. all this means that when there is a station next to a town, station inventory should be shared with town inventory 
+9. add a jungle tile, which costs twice as much as compared to forest to clear
+10. when the game is paused, bulldozing should refund the full amount
+11. when building tracks, money tooltip should show per tile, and not after release mouse button
+12. train stations should now only be allowed to be placed next to a town.
+13. trains take additional 1sec to turn around at a station, which means that there can be a benefit to make a full circle loop
+14. when having the first town upgrade to tier 2, it should always make a new reesource. then the system should guarantee that the next new town should want that resource
+15. interchange station inventory and town station inventory have maximum 30 limit per resource
+16. money from tax should be deducted after all dialogues are closed.
+17. when hovering over the town tile, all town tiles should slightly glow and have a ring around the entire town. this is to show the player that it is indeed clickable
+18. total demand should only be refilled per year, all the numbers will need to be reworked for this to make sense
+19. opening a train cargo setup dialog should pause the game
+20. new towns also only appear after having transported enough resources. this should be adjustable and grows exponentially. first 100 goods can lead to 1 new town. if over 2 thresholds then make new town at the end of that year
+21. every town, should have a procedrually generated flag, which is shown whenever the town name is written in the UI. the flags should let players distinguish each town seperatelly
+22. you should be able to remove/move up/move down stops, inside the train setup dialog

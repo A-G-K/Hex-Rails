@@ -1,0 +1,42 @@
+
+v0.2.5
+
+Requirements:
+1. bulldoze tool should also be able to delete terrain
+2. Rework train mechanic into a train line mechanic, instead of placing trains, players create a train line
+  - create train line is button that players can click from the bottom of the screen, players can click anywhere on a track to open create train line mode
+  - during create train line mode: players can click anywhere to create a waypoint and draw a line across tracks (can only click on a valid track)
+  - during create train line mode: usually, the waypoint should be a train station
+  - players can also click on a train to view a train line, and view a train line panel on the right of the screen which shows a list of waypoints and trains
+  - in train line panel: buttons just below the train list for if players can buy/sell trains for that particular train line
+  - in train line panel: should show how many units of products has been tranfered for that line for that year, and how much profit was made
+  - in train line panel: they can also select each train station to set what resources are transferred, a button which opens the train setup screen
+  - in train line panel: there is button at the bottom right called "edit line" to enter edit train line mode
+  - edit train line mode: players can click and drag on the line to create new waypoint, and right click on waypoint to delete it
+  - during edit train line mode or create train mode, there should always be some help text at the top of the screen. keep text very concise and to guide players
+  - a train line must have at least 2 waypoints
+  - train line is visualised in the screen by a solid color line (color is PCG). it is shown solid and strong when train line is selected and faded when not in selection but still present
+  - signs are removed from the game
+  - players still need to place stations
+  - no longer need to place trains, this is all managed by train line panel
+3. Clicking on a train line should open a station panel on the right, which shows all train lines associated with that station, clicking on a train line opens that train line panel
+4. bulldozing does a full refund for normal and easy modes, and in challenging it always costs money to refund
+5. hide irrelevant resources in train setup screen. only show the ones that are either exported, imported, produced or makes. other goods are hidden until player decides to click a more button
+6. only go up to 7 years to win the game
+7. new train extension mechanic, which allows player to place adjacent stations to extend it
+  - this should not affect how you can have multiple different train stations connected to a town
+  - trains now take 1 second to unload and 1 second to load, this is adjustable in config
+  - all train stations must be connected
+  - train lines automatically handle train station routing, upon approach the train stationm trains go to the nearest unoccpied train station
+  - train stations can only be as big as 3 tiles, this means any train station tile cannot be further than 3 tiles. any placements in that scenario is treated as a seperate train station
+  - when extending train station, it should show in the tile itself with text "extending" and all the train station tiles are highlighted
+8. town panel should also show what it has been importing and exporting
+  - it should show how many units imported and exported for that year
+  - it should show much profit has been made from importing/consuming for that year
+  - small list showing all associated train lines, clicking on a train line opens that train line panel
+  
+
+
+Thoughts for later:
+1. train line probably needs to be more obvious / more intuitive for resources transfered from far away to be worth more
+2. UI will need iteration

@@ -1,0 +1,28 @@
+
+v0.2.4
+
+Requirements:
+1. new sounds for pickup/dropoff from open source sound libraries online
+2. when earning profit, it should show in bubble, the base prace and the distance bonus. since many different resources can come from different places, we can average out the bonus
+3. along with "wanted" and "makes" in the resource icon under train setup, it should also have indications for "imported" and "exported" in small grey text to help players understand where things are coming from where
+4. should say in the town info, produced per year and demanded per year. and also quantity produced as of now and quantity demanded now 
+5. unloading and loading trains should have a little bob animation
+6. go back to how it was before, whereby tracks should have a little bob animation for each track segment (instead of how it is currently, using a shader)
+7. players should also be allowed to place stations anywhere (like in previous builds) to make an interchange station where they can drop off / pick up things. or simply use them to make waypoints for train. this needs to be added back in
+8. On the train setup screen, resources that are not relevant meaning not wanted, produced, imported, or exported should be greyed out, until it is selected.
+  - From a technical perspective: This probably means that stations and/or towns need to track what resources are being procued, wanted, imported and exported. this informaiton can then feed into train setup menu
+9. the start of each new year is paused. have text below the top bar with "Unpause to Start the Year"
+10. aside from having a dialog for new towns. a new dialog should show resource changes after new year
+11. removing a route in the train setup by click "X" should have a confirmation dialog
+12. start of the game should have a simple difficulty dialog "easy", "normal", "challenging", which changes tax growth rate, goods earned and such, all configurable in a difficulty.json config file (previously all held in config.json)
+
+
+Thoughts for later:
+1. need to balance demand and supply, demand should always have a way to supply, this inconsistency needs to be fixed
+2. need an easier way for players to measure ratios
+3. consider train line mechanic to replace train mechanic
+4. needs to be more obvious / more intuitive for resources transfered from far away to be worth more
+5. train setup could instead of a dialog be more in-world, so player immersion is not ruined
+6. Can we make resources shown in train setup UI more contextual or is that impossible to do without restricting control?
+7. what if the game was more about fulfilling wants rather than being taxed?
+8. city tooltip is waaay too big and covers too many things. how can this be resolved?

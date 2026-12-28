@@ -1,0 +1,40 @@
+
+v0.2.6
+
+Requirements:
+1. towns with "wants" occasionally has a "must have" requirement appear in their town tooltip, which players must fill their minimum quota to prevent from losing
+  - the "must have" term or quota means that players must satisfy at a minimum number of wants that the town requires, this also means that quota > wants should never ever happen  
+  - this mechanic only applies from year 3 and onwards
+  - losing screen will be a "failed to meet quota dialog"
+  - with less than 1 minute remaining in the year, if the player has not filled all quotas, red warning messages will appear at the top telling them that they must fulfill A, B, C towns quota
+  - upon starting a year, a simple dialog will tell them which towns, if any, that will require quotas to be filled. keep the dialog as concise and simple as possible, but have text explaining clearly that they must fill quotas for these towns to prevent losing
+  - the quota is PCG across towns and additive, between 1 - 2 towns per year (from year 3 onwards). all this should be configurable per difficulty including from what year, and min/max, and whether its additive or should replaced
+2. rework train behaviour, trains should always wait for other trains, making players thing more about congestion (check that that track is not occupied by a train)
+  - under normal rules: no 2 trains should ever occupy the same tile
+  - under normal rules: trains will always wait behind another train that is ahead, respecting the same tile rule
+  - exception to the normal rule: if a train has no choice and no other path other than to collide through another train, then they will do so 
+  - same tile train rule should also apply to train carriages, meaning a long train will create more congestion 
+  - routing rule: an intersection is a track tile that contains more awawthan 2 connections (a.k.a train junction) and has special rules
+  - routing rule: adjacent intersection tracks combine as one big intersection and will be logically treated as such
+  - routing rule: trains upon reaching an intersection will by default always wait, they can only pass if their desired path will not collide with another train who is executing 
+3. change train carriage to max 3
+4. when drag clicking the tracks, particularly in diagonals, it doesn't smoothly place down tracks, this needs to be investigated and fixed
+5. when placing a line, it will no longer continue, player will simply place 2 points and create a line then. No longer need to close the loop. Aawdding more stops will be done through train line UI (by pressing add stop or redraw line)
+6. rename "easy" difficulty to "casual"
+7. when picking up a product and then dropping off to at least more than 1 station, it should be evenly split
+8. [REMOVED]
+9. new products like tier 2 products, when a town has leveled up may produce these products, however the opposite should have a 50% chance to be in a far-away town
+10. town level up, changes and added products can only happen after year ends, it should also show in the dialog
+11. the growth dialog needs to be redesigned to be very concise and easy to read quickly, pick only at most 2 products 2 grow for any given town, and pick only 3 towns that grow prioritising town change that has the biggest number
+12. products "wants" and "needs" should have a configurable factor, for their growth based on satisfied demand, that way players are forced to further optimise their existing networks
+
+
+Thoughts for later:
+1. UI will need redesign later
+2. rivers are weird, need to reimplement
+3. towns and products could be related to terrain generated potentially, to make it more immersive
+4. line UI / line arrows could use some improvement, they look a little weird
+5. collapsable in train list of train line panel not obvious that you can click
+6. more thoughtful stats would be nice
+7. need to redistribute new products more, to encourage challenge
+8. what if products "wants" and "needs" grow more based on satisfied demand? that way players are forced to further optimise their existing networks
