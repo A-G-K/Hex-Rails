@@ -3,11 +3,10 @@ extends PanelContainer
 ## A year-start showcase banner (Hud.show_new_town_banner, driven by Main). By default the new-town
 ## banner (node NewTownBanner): a big gold "A NEW TOWN APPEARED" title, the town's flag and name, and
 ## small Makes (green) / Wants (orange) icon rows. `opts` turns it into another town banner:
-## {name, title, color, body (a line under the name), quota_need (> 0: one "Wants" row whose
-## satisfied goods are tinted green instead of the Makes / Wants rows), change_lines ([{res, color,
-## text}]: one icon + coloured text row each, instead of the Makes / Wants rows)}.
-## `quota_banner(t, need, cb)` builds the must-have quota one (QuotaTownBanner) and
-## `changes_banner(entry, cb)` the year-start town-changes one (TownChangeBanner). It fades in, stays SHOW_SECONDS (real time, also
+## {name, title, color, body (a line under the name), change_lines ([{res, color, text}]: one icon +
+## coloured text row each, instead of the Makes / Wants rows)}.
+## `changes_banner(entry, cb)` builds the year-start town-changes one (TownChangeBanner). (Contracts
+## are chosen in a ChoicePanel since v0.2.8; there is no quota banner.) It fades in, stays SHOW_SECONDS (real time, also
 ## while the game is paused) and fades out, then calls `on_done` (Main shows the next town). A click
 ## on it skips to the next at once.
 
@@ -16,8 +15,6 @@ const SHOW_SECONDS := 2.5
 ## Fade in / out time (real seconds).
 const FADE_SECONDS := 0.35
 const TITLE_COLOR := Color(1.0, 0.82, 0.3)
-## The must-have quota banner's title and border colour (red-orange).
-const QUOTA_COLOR := Color(1.0, 0.45, 0.3)
 ## The town-changes banner: gold for a level-up, light blue for other changes.
 const LEVEL_COLOR := Color(1.0, 0.85, 0.25)
 const CHANGED_COLOR := Color(0.55, 0.8, 1.0)
@@ -67,8 +64,6 @@ func _init(t: Town, on_done: Callable, opts := {}) -> void:
 	if opts.has("change_lines"):
 		for line: Dictionary in opts["change_lines"]:
 			_change_row(col, line)
-	elif int(opts.get("quota_need", 0)) > 0:
-		_goods_row(col, "Wants", t.demand.keys(), UiKit.DROPOFF_COLOR, true)
 	else:
 		_goods_row(col, "Makes", t.production.keys(), UiKit.PICKUP_COLOR)
 		_goods_row(col, "Wants", t.demand.keys(), UiKit.DROPOFF_COLOR)
@@ -82,15 +77,6 @@ func _ready() -> void:
 	_tween.tween_interval(maxf(0.0, SHOW_SECONDS - 2.0 * FADE_SECONDS))
 	_tween.tween_property(self, "modulate:a", 0.0, FADE_SECONDS)
 	_tween.tween_callback(finish)
-
-
-## The must-have quota banner for town t (node QuotaTownBanner): red-orange "MUST-HAVE QUOTA",
-## "Satisfy N of its M wants before the year ends" and its wanted goods (satisfied ones green).
-static func quota_banner(t: Town, need: int, on_done: Callable) -> NewTownBanner:
-	var m := t.demand.size()
-	return NewTownBanner.new(t, on_done, {"name": "QuotaTownBanner", "title": "MUST-HAVE QUOTA",
-		"color": QUOTA_COLOR, "quota_need": need,
-		"body": "Satisfy %d of its %d want%s before the year ends" % [need, m, "" if m == 1 else "s"]})
 
 
 ## The year-start town-changes banner for one entry of Main.resource_changes() ({town, level,
@@ -115,9 +101,8 @@ func _change_row(into: VBoxContainer, line: Dictionary) -> void:
 	into.add_child(row)
 
 
-## "Makes:" / "Wants:" and one small icon per good (nothing when the list is empty). `mark_met`
-## tints the goods the town's quota already counts as satisfied (Town.want_satisfied) green.
-func _goods_row(into: VBoxContainer, what: String, res: Array, col: Color, mark_met := false) -> void:
+## "Makes:" / "Wants:" and one small icon per good (nothing when the list is empty).
+func _goods_row(into: VBoxContainer, what: String, res: Array, col: Color) -> void:
 	if res.is_empty():
 		return
 	var row := HBoxContainer.new()
@@ -126,10 +111,7 @@ func _goods_row(into: VBoxContainer, what: String, res: Array, col: Color, mark_
 	row.add_theme_constant_override("separation", UiKit.gap(4))
 	row.add_child(UiKit.label(what + ":", 16, col))
 	for r in res:
-		var icon := GameData.make_icon(int(r), 24)
-		if mark_met and town.want_satisfied(int(r)):
-			icon.modulate = Color(0.6, 1.0, 0.6)
-		row.add_child(icon)
+		row.add_child(GameData.make_icon(int(r), 24))
 	into.add_child(row)
 
 

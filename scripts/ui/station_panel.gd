@@ -1,6 +1,6 @@
 class_name StationPanel
 extends VBoxContainer
-## Info panel for a town and/or a station: production, demand, growth progress and the goods
+## Info panel for a town and/or a station: production, demand, its level and the goods
 ## in stock (the town's shared inventory, which all its stations use: Station.storage /
 ## Town.storage, capped per good at trade.inventory_cap_per_resource). Titles and the
 ## "Station serving" line show the town's flag (UiKit.town_name). Under the growth line a town
@@ -78,10 +78,13 @@ func refresh() -> bool:
 			_dem.add_child(UiKit.resource_row(r, "%s · %d now · $%d/unit" % [Town.per_year_text(int(town.demand_cap.get(r, 0))), town.wanted(r), int(GameData.price(r))]))
 		var step := town.next_growth()
 		if step.is_empty():
-			_growth.text = "Level %d (max) - %d units delivered" % [town.level, town.delivered]
+			_growth.text = "Level %d (max)" % town.level
 		else:
-			_growth.text = "Level %d - %d / %d units delivered to grow at year end (unlocks tier %d)" % [
-				town.level, town.delivered, int(step["deliveries_needed"]), int(step["unlocks_tier"])]
+			# Towns level up only through the year-start upgrade choice (Main.choose_upgrade).
+			_growth.text = "Level %d - can be picked for an upgrade at a year start (a tier %d product)" % [
+				town.level, int(step.get("unlocks_tier", town.level + 1))]
+		_growth.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_growth.custom_minimum_size.x = 300.0
 		_year.text = "This year: imported %d · exported %d · profit %s" % [town.year_imported, town.year_exported, GameData.format_money(town.year_profit)]
 	if _lines_box:
 		_refresh_lines()

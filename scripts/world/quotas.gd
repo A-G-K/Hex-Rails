@@ -1,11 +1,15 @@
 class_name Quotas
 extends RefCounted
-## Must-have quotas: from year quota.start_year, each year start picks a few towns that must have
-## a number of their wants satisfied (Town.want_satisfied) before the year ends, or the game is
-## lost (Main._end_year). Quotas never grow; quota.additive keeps last year's towns and adds new ones.
+## Contracts (must-have quotas): from year quota.start_year, each year start offers
+## quota.choices contracts (roll_offers); the player accepts quota.picks_per_year of them
+## (accept_offer). A contract town must have a number of its wants satisfied (Town.want_satisfied)
+## before the year ends, or the game is lost (Main._end_year). Contracts never grow;
+## quota.additive keeps last year's contracts and adds the new ones.
 
 ## The quota towns: {town: Town, need: int} (need = how many of its wants must be satisfied).
 var active: Array[Dictionary] = []
+## Set by roll_offers when quota.additive is off: the next accept_offer replaces the list.
+var _replace_next := false
 
 
 ## True when no town has a quota.
@@ -44,54 +48,58 @@ func unmet_towns() -> Array[Town]:
 	return out
 
 
-## Year start: pick randi_range(quota.towns_min, quota.towns_max) new quota towns among `towns`
-## with at least one want (and no quota yet, when quota.additive keeps the old ones; otherwise
-## the old list is replaced). Each rolls its need from quota.wants, clamped to its wants.
-## With a `map`, the new quotas must keep the whole list feasible (see feasible): a town that
-## doesn't fit is tried with a smaller need, then skipped for another town; if none fits, fewer
-## (or no) new quotas are set. Carried-over quotas are kept as they are. map == null: no check.
-func roll_year(towns: Array, map: WorldMap = null) -> void:
-	if not Config.value("quota.additive"):
-		_set_active([])
+## Year start: up to `n` contract offers {town, need} for the player to choose from (Main's choice
+## panel), each a different town with at least one want and no active contract. Each rolls its
+## need from quota.wants (clamped to its wants); with a `map`, an offer must be feasible together
+## with the active contracts (see feasible; with quota.additive off, on its own): a town that
+## doesn't fit is tried with a smaller need, then skipped. Fewer (or no) offers when fewer towns
+## fit. map == null: no check. Also clamps the carried-over contracts to their towns' wants.
+func roll_offers(towns: Array, map: WorldMap, n: int) -> Array[Dictionary]:
+	var additive: bool = Config.value("quota.additive")
+	_replace_next = not additive
 	for e in active:
 		e["need"] = need(e["town"])  # a town with fewer wants now keeps a reachable quota
-	var pool: Array = towns.filter(func(t: Town) -> bool: return t.demand.size() > 0 and _entry(t).is_empty())
+	var base: Array = active.duplicate() if additive else []
+	var pool: Array = towns.filter(func(t: Town) -> bool:
+		return t.demand.size() > 0 and (not additive or _entry(t).is_empty()))
 	pool.shuffle()
-	var count := randi_range(Config.integer("quota.towns_min"), Config.integer("quota.towns_max"))
 	var span: Array = Config.value("quota.wants")
-	var list := active.duplicate()
-	var rolled := {}  # Town -> its rolled need
+	var land := _landmasses(map) if map != null else PackedInt32Array()
+	var offers: Array[Dictionary] = []
 	for t: Town in pool:
-		rolled[t] = clampi(randi_range(int(span[0]), int(span[1])), 1, t.demand.size())
-	if map == null:
-		for t: Town in pool.slice(0, count):
-			list.append({"town": t, "need": rolled[t]})
-		_set_active(list)
-		return
-	var land := _landmasses(map)
-	var added := 0
-	# Pass 0: each town at its rolled need (other towns are tried before smaller needs);
-	# pass k: towns not taken yet, with their need lowered by k.
-	var taken := {}
-	var max_need := 1
-	for t: Town in pool:
-		max_need = maxi(max_need, rolled[t])
-	for lower in max_need:
-		for t: Town in pool:
-			if added >= count:
+		if offers.size() >= n:
+			break
+		var rolled := clampi(randi_range(int(span[0]), int(span[1])), 1, t.demand.size())
+		for k in range(rolled, 0, -1):
+			var offer := {"town": t, "need": k}
+			if map == null or feasible(base + [offer], map, land):
+				offers.append(offer)
 				break
-			var n: int = rolled[t] - lower
-			if taken.has(t) or n < 1:
-				continue
-			var trial := list.duplicate()
-			trial.append({"town": t, "need": n})
-			if feasible(trial, map, land):
-				list = trial
-				taken[t] = true
-				added += 1
-	if added < mini(count, pool.size()):
-		push_warning("Quotas: only %d of %d new must-have quotas are feasible this year" % [added, count])
+	return offers
+
+
+## The player accepted `offer` ({town, need}, from roll_offers): it joins the active contracts
+## (the first accept after a roll replaces last year's list when quota.additive is off) and the
+## town's quota_need mirrors it (Town.changed fires).
+func accept_offer(offer: Dictionary) -> void:
+	var list: Array = [] if _replace_next else active.duplicate()
+	_replace_next = false
+	list = list.filter(func(e: Dictionary) -> bool: return e["town"] != offer["town"])
+	list.append({"town": offer["town"], "need": int(offer["need"])})
 	_set_active(list)
+
+
+## Hexes from `town`'s centre to the centre of the nearest OTHER town that makes r; -1 if none.
+func nearest_producer_distance(town: Town, r: int, map: WorldMap) -> int:
+	var best := -1
+	if map == null:
+		return best
+	for t in map.towns:
+		if t != town and t.production.has(r):
+			var d := Hex.distance(town.center, t.center)
+			if best < 0 or d < best:
+				best = d
+	return best
 
 
 ## Whether every quota in `entries` ({town, need}) can be met in one year: some choice of `need`

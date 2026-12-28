@@ -4,7 +4,9 @@ extends VBoxContainer
 ## Top to bottom: the title row ("Line N" in the line's colour, a small Focus button LineFocus that
 ## pans the camera to the line, and a square colour swatch LineColor, a ColorPickerButton: the colour is
 ## applied when its popup closes, so the panel is never rebuilt under an open popup); "Line k of n
-## here" when several lines share the clicked tile; the STOPS component (own darker background):
+## here" when several lines share the clicked tile; the amber LinePickupWarning ("Grain is picked up
+## but never dropped off", one row per good of TrainLine.undropped_pickups; hidden while the line's
+## cargo setup screen is open, so it shows once that is closed); the STOPS component (own darker background):
 ## rows "1 · <flag> Oakford" or "2 · Waypoint", each a clickable button LineStop<i> (pans to the
 ## stop) with up / down buttons LineStopUp<i> / LineStopDown<i> (Main.reorder_waypoint); the TRAINS
 ## component (own background, collapsed by default, header toggle LineTrainsToggle "Trains (n) ▸/▾"
@@ -28,6 +30,7 @@ var line: TrainLine
 var _hint: Label
 var _warn: PanelContainer
 var _warn_buy: Button
+var _pickup_warn: PanelContainer
 var _stops_box: VBoxContainer
 var _trains_toggle: Button
 var _trains_box: VBoxContainer
@@ -103,6 +106,9 @@ func _init(m, l: TrainLine) -> void:
 	_hint =UiKit.label("", 13, UiKit.TEXT_2)
 	_hint.name = "LineHint"
 	add_child(_hint)
+	# Amber warning: goods some stop picks up that no stop drops off (TrainLine.undropped_pickups).
+	_pickup_warn = UiKit.pickup_warning_box("LinePickupWarning")
+	add_child(_pickup_warn)
 	# Stops component.
 	var stops_card := _card()
 	var stops_vb: VBoxContainer = stops_card.get_child(0)
@@ -283,6 +289,10 @@ func refresh() -> bool:
 	_warn.visible = empty
 	_buy.visible = not empty  # the warning's red Buy is the only buy button while it shows
 	_refresh_hint()
+	# Not while this line's cargo setup screen is open: the warning shows once it is closed.
+	var undropped: Array = [] if main.setup_line == line else line.undropped_pickups()
+	if UiKit.set_pickup_warning(_pickup_warn, undropped):
+		changed = true
 	_refresh_stops()
 	_refresh_trains()
 	_sell.disabled = empty

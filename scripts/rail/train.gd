@@ -90,6 +90,7 @@ var _heading := Vector2.ZERO
 var _badge: Node2D           # small icons above the train showing its cargo
 var _off_line_tinted := false  # the locomotive and carriages carry ui.train_off_line_tint (see _update_off_line_tint)
 var _badge_key := ""
+var _badge_glows := false      # a tier 2+ good is on the badge: redraw every frame (halo pulse)
 var _badge_tex := {}          # res -> icon texture (see _badge_texture)
 
 const SPRITES := [
@@ -415,7 +416,7 @@ func _find(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
 
 
 ## Where to head for waypoint idx: the waypoint's cell, or for a station the nearest of its tiles
-## (reachable on the line) that no other train holds. If all are held: the split cell, the last
+## on the line's routes (covered_cells) that no other train holds. If all are held: the split cell, the last
 ## cell the routes to all of them share, so the train waits there rather than on one branch (the
 ## nearest tile itself when we already stand on the split or past it). NO_CELL: no route.
 func _target_cell(idx: int, from: Vector2i) -> Vector2i:
@@ -427,7 +428,12 @@ func _target_cell(idx: int, from: Vector2i) -> Vector2i:
 	var best_len := 1 << 30
 	var common: Array[Vector2i] = []
 	var any := false
+	var allowed := _allowed()
 	for tc in st.tiles:
+		# Only tiles the line's routes reach (TrainLine drops branches to far tiles of the station,
+		# station.branch_max_extra); the waypoint tile is always covered.
+		if line and not allowed.has(tc) and tc != line.waypoints[idx]:
+			continue
 		var p: Array[Vector2i] = _find(from, tc)
 		if p.is_empty():
 			continue
@@ -571,13 +577,16 @@ func _pick_next() -> bool:
 		if _at_stop(stop_index):
 			if stops[stop_index]["station"] != null:
 				var holder: Train = traffic.blocker(self, cell) if traffic else null
-				if holder != null and traffic.deadlocked(self, holder):
-					traffic.allow_pass(self, holder)
+				# Unless it is coming toward this tile, the holder just runs ahead of us (or works
+				# the tile): a same-way wait, passed only in an all-same-way deadlock.
+				var follow := holder != null and _queues_behind_tile(cell, holder)
+				if holder != null and traffic.deadlocked(self, holder, follow):
+					traffic.allow_pass(self, holder, follow)
 					holder = null
 				if holder != null:
 					# Another train is working this tile (e.g. several trains bought at once):
 					# wait for it to leave, then unload/load carriage by carriage ourselves.
-					_wait_for(holder)
+					_wait_for(holder, follow)
 					return false
 				_arrive()
 				return false
@@ -589,7 +598,7 @@ func _pick_next() -> bool:
 			# wait here for the nearest one (_target_cell).
 			var h: Train = traffic.blocker(self, _split_wait_tile) if traffic else null
 			if h != null:
-				_wait_for(h)
+				_wait_for(h, _queues_behind_tile(_split_wait_tile, h))
 				return false
 		if path.size() < 2:
 			state = State.NO_ROUTE
@@ -617,13 +626,13 @@ func _pick_next() -> bool:
 				if not det.is_empty():
 					path = det
 				elif _should_pass(path, b):
-					traffic.allow_pass(self, b)
+					traffic.allow_pass(self, b, _queues_behind(path, b))
 				else:
-					_wait_for(b, _goes_our_way(path, b))
+					_wait_for(b, _queues_behind(path, b))
 					return false
 				b = traffic.try_enter(self, path, 1)
 			if b != null:
-				_wait_for(b, _goes_our_way(path, b))
+				_wait_for(b, _queues_behind(path, b))
 				return false
 			traffic.claim(self, path[1])
 			traffic.clear_waiting(self)
@@ -695,8 +704,8 @@ func _opposing(path: Array[Vector2i], b: Train) -> bool:
 			and not _goes_our_way(path, b)
 
 
-## Hold on this tile until train b gets out of the way (see _pick_next). `same_way`: b runs ahead
-## of us the same way (we just queue behind it; Traffic.deadlocked can ask for such waits only).
+## Hold on this tile until train b gets out of the way (see _pick_next). `same_way`: b isn't coming
+## toward us (_queues_behind): we just queue behind it; Traffic.deadlocked can ask for such waits only.
 func _wait_for(b: Train, same_way := false) -> void:
 	state = State.WAITING
 	speed = 0.0
@@ -708,7 +717,9 @@ func _wait_for(b: Train, same_way := false) -> void:
 
 
 ## Train b, blocking us, moves on ahead along our path the same way we go (or its locomotive is off
-## our path, so it is leaving it): we just queue behind it.
+## our path, so it is leaving it). Used by _detour (no detour around a train going our way) and
+## _opposing (the two-way wait). A train standing still or turning off our path is NOT counted here,
+## so we still detour around a train working a station; for waits and passing see _queues_behind.
 func _goes_our_way(path: Array[Vector2i], b: Train) -> bool:
 	var ib := path.find(b.cell)
 	if ib < 0:
@@ -717,6 +728,35 @@ func _goes_our_way(path: Array[Vector2i], b: Train) -> bool:
 	if h == NO_CELL:
 		return false
 	return path.find(h) > ib
+
+
+## Whether waiting for train b is a same-way queue: true unless b is actually coming toward us
+## along `path`. b's locomotive off our path, b standing still (heading() is NO_CELL: working a
+## station, waiting with no route) or b turning off our path all count as queueing behind it; b
+## heading for an earlier tile of our path than its own (or for the tile we came from) is coming
+## toward us. Same-way waits never lead to a pass except in an all-same-way deadlock (a loop
+## packed with trains), so trains behind each other never pass through and slow each other; a
+## mixed deadlock is broken by the train actually coming the other way.
+func _queues_behind(path: Array[Vector2i], b: Train) -> bool:
+	var ib := path.find(b.cell)
+	if ib < 0:
+		return true
+	var h := b.heading()
+	if h == NO_CELL:
+		return true
+	if h == _prev_cell and h != NO_CELL and h != cell:
+		return false
+	var ih := path.find(h)
+	return ih < 0 or ih > ib
+
+
+## _queues_behind for a train b holding tile c that isn't on a planned path (our station tile, or
+## the station tile we wait for where the routes split): same-way unless b is heading for c (c is
+## one of its upcoming tiles after its own).
+func _queues_behind_tile(c: Vector2i, b: Train) -> bool:
+	if b.cell == c:
+		return true  # standing on it (working the tile): it will move off, not toward it
+	return not b.upcoming_tiles().has(c)
 
 
 ## A route around the trains in our way to the same end tile, if one exists that is at most
@@ -740,14 +780,15 @@ func _detour(path: Array[Vector2i], b: Train) -> Array[Vector2i]:
 ## Whether to pass through train b instead of waiting for it. Trains pass only when waiting can
 ## never resolve the block:
 ## - a deadlock: b (through the trains it waits for) waits for us. A head-on train on single
-##   track counts once it arrives and waits on us. A follower (b runs ahead of us the same way)
-##   passes only when every wait in the cycle is such a follow (a loop packed with trains); a
-##   mixed deadlock is broken by one of its other trains;
+##   track counts once it arrives and waits on us. A follower (b isn't coming toward us,
+##   _queues_behind: running ahead the same way, standing still or turning off) passes only when
+##   every wait in the cycle is such a follow (a loop packed with trains); a mixed deadlock is
+##   broken by one of its other trains;
 ## - b is stuck for good (NO_ROUTE / IDLE) and we have waited train.block_timeout seconds.
 ## A blocker that can still move is always waited for (no timeout).
 func _should_pass(path: Array[Vector2i], b: Train) -> bool:
 	var traffic := _traffic()
-	if traffic.deadlocked(self, b, _goes_our_way(path, b)):
+	if traffic.deadlocked(self, b, _queues_behind(path, b)):
 		return true
 	return (b.state == State.NO_ROUTE or b.state == State.IDLE) \
 			and _blocked_for >= Config.num("train.block_timeout")
@@ -1219,10 +1260,14 @@ func badge_resources() -> Array:
 
 
 func _refresh_badge() -> void:
-	var key := str(badge_entries())
+	var entries := badge_entries()
+	var key := str(entries)
 	if key != _badge_key:
 		_badge_key = key
+		_badge_glows = entries.any(func(e): return GameData.tier(e[0]) >= 2)
 		_badge.queue_redraw()
+	elif _badge_glows and _badge.visible:
+		_badge.queue_redraw()  # the tier halo pulses (TierGlow.draw_halo reads the clock)
 
 
 func _draw_badge() -> void:
@@ -1246,6 +1291,8 @@ func _draw_badge() -> void:
 		var tex := _badge_texture(r)
 		var sc := SIZE / maxf(tex.get_width(), tex.get_height())
 		var sz := tex.get_size() * sc
+		# Tier 2 / 3 goods get a soft blue / purple halo behind the icon (none for tier 1).
+		TierGlow.draw_halo(_badge, Vector2(x + SIZE * 0.5, 0.0), SIZE * 0.5, r)
 		_badge.draw_texture_rect(tex, Rect2(Vector2(x + (SIZE - sz.x) * 0.5, -sz.y * 0.5), sz), false, GameData.res(r)["tint"])
 		x += SIZE + 3.0
 		var base := Vector2(x, fs * 0.36)

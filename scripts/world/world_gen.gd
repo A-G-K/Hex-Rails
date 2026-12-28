@@ -1,6 +1,6 @@
 class_name WorldGen
 ## Procedural generation (settings in data/mapgen.json): the gradient fields (GradientMaps), noise
-## terrain with a coastline, downhill rivers with momentum, marsh, then the starting towns near
+## terrain with a coastline, downhill meandering rivers with momentum, marsh, then the starting towns near
 ## the centre. add_towns places more towns later (at year ends).
 
 const T := GameData.Terrain
@@ -19,31 +19,35 @@ static func generate(map: WorldMap) -> void:
 	map.redraw_rivers()
 
 
-## Terrain from the raw elevation and hydration fields of map.gradients (thresholds in
-## mapgen.json "terrain").
+## Terrain from the fields of map.gradients that mapgen.json "terrain" names (elevation_field and
+## mountain_field by raw value, jungle_field and forest_field by 0..1 value; thresholds there).
+## map.elevation holds the raw elevation field (rivers and marsh read it).
 static func _terrain(map: WorldMap) -> void:
 	var g := map.gradients
 	var water := Config.num("mapgen.terrain.water_below")
 	var sand := Config.num("mapgen.terrain.sand_below")
 	var mountain_e := Config.num("mapgen.terrain.mountain_elevation")
-	var jungle_h := Config.num("mapgen.terrain.jungle_hydration")
-	var forest_h := Config.num("mapgen.terrain.forest_hydration")
+	var jungle_above := Config.num("mapgen.terrain.jungle_above")
+	var forest_above := Config.num("mapgen.terrain.forest_above")
+	var elev_key := str(Config.value("mapgen.terrain.elevation_field"))
+	var mount_key := str(Config.value("mapgen.terrain.mountain_field"))
+	var jungle_key := str(Config.value("mapgen.terrain.jungle_field"))
+	var forest_key := str(Config.value("mapgen.terrain.forest_field"))
 	for y in Hex.H:
 		for x in Hex.W:
 			var c := Vector2i(x, y)
-			var e := g.raw("elevation", c)
+			var e := g.raw(elev_key, c)
 			map.elevation[Hex.id(c)] = e
-			var m := g.raw("hydration", c)
 			var t: int
 			if e < water:
 				t = T.WATER
 			elif e < sand:
 				t = T.SAND
-			elif e > mountain_e:
+			elif g.raw(mount_key, c) > mountain_e:
 				t = T.MOUNTAIN
-			elif m > jungle_h:
+			elif g.value(jungle_key, c) > jungle_above:
 				t = T.JUNGLE
-			elif m > forest_h:
+			elif g.value(forest_key, c) > forest_above:
 				t = T.FOREST
 			else:
 				t = T.GRASS
@@ -56,11 +60,12 @@ static func _terrain(map: WorldMap) -> void:
 static func _rivers(map: WorldMap) -> void:
 	var src_e := Config.num("mapgen.rivers.source_elevation")
 	var src_h := Config.num("mapgen.rivers.source_hydration")
+	var hyd_key := str(Config.value("mapgen.terrain.hydration_field"))
 	var sources: Array[Vector2i] = []
 	for i in map.terrain.size():
 		var c := Hex.cell(i)
 		if map.terrain[i] != T.WATER and map.terrain[i] != T.MOUNTAIN and map.elevation[i] > src_e \
-				and map.gradients.value("hydration", c) > src_h:
+				and map.gradients.value(hyd_key, c) > src_h:
 			sources.append(c)
 	sources.shuffle()
 	var count := Config.integer("mapgen.rivers.count")
@@ -83,13 +88,18 @@ static func _rivers(map: WorldMap) -> void:
 		for p in path:
 			if map.terrain_at(p) != T.WATER:
 				map.set_terrain(p, T.RIVER)
+		map.river_paths.append(path)
 		made += 1
 
 
 ## One river's cells from `src` to the water or river cell it ends in (included), or [] when it
-## gets stuck or runs past rivers.max_length steps. Each step picks, among the neighbours within
-## rivers.max_turn_deg of the smoothed heading, the lowest elevation - straightness × cos(turn)
-## + random wiggle; cells closer than rivers.no_fold_distance to the river's own earlier cells
+## gets stuck or runs past rivers.max_length steps. The river meanders: its target heading is its
+## slow flow direction (smoothed by rivers.meander_flow_smoothing) rotated by meander_amplitude_deg × meander_factor ×
+## sin(phase + 2π·step / wavelength), with the wavelength rolled from rivers.meander_wavelength
+## and a random phase per river. Each step picks, among the neighbours within
+## rivers.max_turn_deg of the previous step's direction, the lowest elevation - straightness × cos(turn)
+## - meander_strength × cos(angle to the target) + random wiggle; cells closer than
+## rivers.no_fold_distance to the river's own earlier cells
 ## (other than the one it steps from) and mountains are never taken.
 static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 	var max_len := Config.integer("mapgen.rivers.max_length")
@@ -98,6 +108,13 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 	var wiggle := Config.num("mapgen.rivers.wiggle")
 	var smoothing := clampf(Config.num("mapgen.rivers.heading_smoothing"), 0.0, 1.0)
 	var no_fold := Config.integer("mapgen.rivers.no_fold_distance")
+	var amp := deg_to_rad(Config.num("mapgen.rivers.meander_amplitude_deg")) \
+		* clampf(Config.num("mapgen.rivers.meander_factor"), 0.0, 1.0)
+	var wl_span: Array = Config.value("mapgen.rivers.meander_wavelength")
+	var wavelength := maxf(1.0, randf_range(float(wl_span[0]), float(wl_span[1])))
+	var phase := randf() * TAU
+	var meander_w := Config.num("mapgen.rivers.meander_strength")
+	var flow_smoothing := clampf(Config.num("mapgen.rivers.meander_flow_smoothing"), 0.0, 1.0)
 	var path: Array[Vector2i] = [src]
 	# Start towards the lowest neighbour.
 	var heading := Vector2.ZERO
@@ -108,16 +125,21 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 			heading = (Hex.center(n) - Hex.center(src)).normalized()
 	if heading == Vector2.ZERO:
 		return []
+	# The slow general flow direction the meander swings around (follows the steps much more
+	# slowly than `heading`, so the S-bends don't drag it along).
+	var flow := heading
+	var last_dir := heading  # the previous step's direction; max_turn_deg is measured from it
 	var c := src
 	for step in max_len:
 		var best := Vector2i(-1, -1)
 		var best_score := INF
 		var best_dir := Vector2.ZERO
+		var target := flow.rotated(amp * sin(phase + TAU * step / wavelength))
 		for n in Hex.neighbors(c):
 			if not Hex.in_bounds(n) or map.terrain_at(n) == T.MOUNTAIN:
 				continue
 			var dir := (Hex.center(n) - Hex.center(c)).normalized()
-			if absf(heading.angle_to(dir)) > max_turn:
+			if absf(last_dir.angle_to(dir)) > max_turn:
 				continue
 			var folds := false
 			for i in path.size() - 1:
@@ -126,7 +148,8 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 					break
 			if folds:
 				continue
-			var score := map.elevation[Hex.id(n)] - straight * dir.dot(heading) + randf() * wiggle
+			var score := map.elevation[Hex.id(n)] - straight * dir.dot(heading) \
+				- meander_w * dir.dot(target) + randf() * wiggle
 			if score < best_score:
 				best_score = score
 				best = n
@@ -136,14 +159,19 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 		path.append(best)
 		if map.terrain_at(best) == T.WATER or map.rivers.has(best):
 			return path
+		last_dir = best_dir
 		heading = heading.lerp(best_dir, smoothing).normalized()
 		if heading == Vector2.ZERO:
 			heading = best_dir
+		flow = flow.lerp(best_dir, flow_smoothing).normalized()
+		if flow == Vector2.ZERO:
+			flow = best_dir
 		c = best
 	return []
 
 
-## Marsh: low cells near a river (mapgen.json "marsh": max_elevation, river_distance, chance).
+## Marsh: low cells near a river (mapgen.json "marsh": field (raw value), max_elevation,
+## river_distance, chance).
 ## Water, mountains and river cells stay as they are.
 static func _marsh(map: WorldMap) -> void:
 	var reach := Config.integer("mapgen.marsh.river_distance")
@@ -161,10 +189,11 @@ static func _marsh(map: WorldMap) -> void:
 					next.append(n)
 		frontier = next
 	var max_e := Config.num("mapgen.marsh.max_elevation")
+	var field := str(Config.value("mapgen.marsh.field"))
 	var chance := Config.num("mapgen.marsh.chance")
 	for c in near:
 		var t := map.terrain_at(c)
-		if t == T.WATER or t == T.MOUNTAIN or t == T.RIVER or t == T.TOWN or map.elevation[Hex.id(c)] > max_e:
+		if t == T.WATER or t == T.MOUNTAIN or t == T.RIVER or t == T.TOWN or map.gradients.raw(field, c) > max_e:
 			continue
 		if randf() < chance:
 			map.set_terrain(c, T.MARSH)

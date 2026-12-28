@@ -39,16 +39,23 @@ var new_towns: Array[Town] = []
 var _showcase: Array[Town] = []
 ## True while the new-town showcase runs (after Continue, before the year's dialogs).
 var showcasing := false
-## Must-have quota towns ({town, need}) still to show in the year-start quota showcase, and whether
-## it runs (_show_quotas; it follows the new-town showcase and the changes showcase).
-var _quota_showcase: Array = []
-var quota_showcasing := false
 ## Town changes ({town, level, lines}, from resource_changes()) still to show in the year-start
-## changes showcase, and whether it runs (it follows the new-town showcase, before the quotas).
+## changes showcase, and whether it runs (it follows the upgrade choice, before the contract choice).
 var _changes_showcase: Array = []
 var changes_showcasing := false
-## The resource changes found in _finish_year, shown once the new-town showcase ends.
-var _pending_changes: Array = []
+## The year-start choice that is open (a ChoicePanel; see _begin_year_choices): "upgrade" (a town to
+## upgrade), "contract" (a must-have quota to accept) or "" (none). The game can't be unpaused
+## while one is open (set_speed refuses).
+var choice_kind := ""
+## The open choice's offers: Upgrades.roll_offers ({town, level, res}) or Quotas.roll_offers ({town, need}).
+var choice_offers: Array = []
+## True while the player has hidden the open choice to look at the map (set_choices_hidden): map
+## input works again until it is shown.
+var choices_hidden := false
+## Contracts still to accept this year start (quota.picks_per_year, counted down by choose_contract).
+var _contract_picks_left := 0
+## The town upgraded at this year start (left out of the town-changes showcase: its card said it all).
+var _upgraded_town: Town
 ## True once this year's quota warning paused the game (item: quota warning pauses once per year).
 var _quota_warned := false
 ## Clock tick while the quota warning shows: game seconds since the last tick, and whether the
@@ -91,8 +98,11 @@ var awaiting_year_start := false
 ## Set before the scene is added (tests): don't show the difficulty dialog, play on normal.
 var skip_difficulty := false
 var _resource_snapshot := {}  # Town -> {production, demand, level}: what towns made and wanted at the year's start
-## Must-have quotas (from year quota.start_year): towns whose wants must be satisfied each year.
+## Must-have quotas (contracts, from year quota.start_year): towns whose wants must be satisfied each
+## year. The player picks them at each year start (choose_contract).
 var quotas := Quotas.new()
+## Town upgrades offered at each year start from year upgrade.start_year (choose_upgrade).
+var upgrades := Upgrades.new()
 var restarting := false  # set by restart(): the old scene must not simulate before it is freed
 
 
@@ -160,6 +170,7 @@ func _ready() -> void:
 
 	world.is_tile_free = func(c: Vector2i) -> bool: return not network.has(c) and not stations.has(c)
 	WorldGen.generate(world)
+	_refresh_paved()
 	camera.zoom_changed.connect(_on_zoom)
 	for town in world.towns:
 		_add_town_label(town)
@@ -185,10 +196,11 @@ func set_difficulty(preset: String) -> bool:
 	sfx.play("select")
 	hud.close_difficulty_dialog()
 	hud.update_top()
-	if quotas.is_empty() and economy.year >= Config.integer("quota.start_year"):
-		_roll_quotas_if_due()  # only when a preset starts quotas in year 1
-		_show_quotas()
-	if speed == 0.0 and _fresh_start:
+	# Only when a preset starts upgrades or contracts in year 1: the same year-start choices.
+	if not choice_pending() and quotas.is_empty() and (economy.year >= Config.integer("upgrade.start_year")
+			or economy.year >= Config.integer("quota.start_year")):
+		_begin_year_choices()
+	if speed == 0.0 and _fresh_start and not choice_pending():
 		_show_start_hint()
 	return true
 
@@ -284,7 +296,7 @@ func _on_zoom(z: float) -> void:
 		label.set_zoom_scale(s)
 
 
-## A town levelled up (at year end, in _finish_year): a bubble over it; the changes showcase shows it.
+## A town levelled up (the year-start upgrade choice, Upgrades.apply): a bubble over it.
 func _on_town_grew(step: Dictionary, town: Town) -> void:
 	fx.bubble(Hex.center(town.center), "%s grew to level %d!" % [town.name, int(step["level"])], Color(1.0, 0.9, 0.4), 22)
 
@@ -408,7 +420,8 @@ func _end_year() -> void:
 
 
 ## Close the report (Continue): finish the year (it starts paused), then show each new town in
-## turn (the showcase, NewTownBanner) if towns appeared, then the year's dialogs.
+## turn (the showcase, NewTownBanner) if towns appeared, then the year-start choices
+## (_begin_year_choices).
 func continue_after_year() -> void:
 	if economy.game_over:
 		# A lost game has no next year: never resume or show new towns, start over instead.
@@ -417,10 +430,9 @@ func continue_after_year() -> void:
 		return
 	sfx.play("close")
 	hud.close_year_dialog()
-	var changes := _finish_year()
+	_finish_year()
 	if economy.game_over or restarting:
 		return
-	_pending_changes = changes
 	if new_towns.is_empty():
 		_after_showcase()
 		return
@@ -453,20 +465,181 @@ func _end_showcase() -> void:
 	hud.close_new_town_banner()
 
 
-## After the new-town showcase: the town-changes showcase, then the quota showcase.
+## After the new-town showcase: the year-start choices.
 func _after_showcase() -> void:
-	var changes := _pending_changes
-	_pending_changes = []
+	_begin_year_choices()
+
+
+# ---------------------------------------------------------------- year-start choices
+
+## The year start, after the new-town showcase (also year 1, from set_difficulty, when a preset starts
+## upgrades or contracts then). In order, each step skipped silently when it has nothing to offer:
+## (a) from upgrade.start_year, pick a town to upgrade (ChoicePanel, gold; choose_upgrade);
+## (b) the town-changes showcase (resource_changes, after the upgrade; the snapshot is retaken);
+## (c) from quota.start_year, pick quota.picks_per_year contracts (ChoicePanel, red-orange;
+## choose_contract). The year then waits paused ("Unpause to Start the Year").
+func _begin_year_choices() -> void:
+	_upgraded_town = null
+	if economy.year >= Config.integer("upgrade.start_year"):
+		var offers: Array = upgrades.roll_offers(world, Config.integer("upgrade.choices"))
+		if not offers.is_empty():
+			_show_choice("upgrade", offers)
+			return
+	_after_upgrade()
+
+
+## Open a ChoicePanel of `kind` ("upgrade" / "contract") for `offers`; input is locked until it is
+## hidden or a card is accepted.
+func _show_choice(kind: String, offers: Array) -> void:
+	choice_kind = kind
+	choice_offers = offers
+	choices_hidden = false
+	controller.highlight_town = null
+	controller.highlight_buyer = null
+	var cards: Array = []
+	for o: Dictionary in offers:
+		cards.append(ChoicePanel.upgrade_card(o) if kind == "upgrade" else ChoicePanel.contract_card(o, quotas, world))
+	var p: ChoicePanel
+	if kind == "upgrade":
+		p = ChoicePanel.new("UPGRADE A TOWN", ChoicePanel.UPGRADE_COLOR, cards,
+			"Pick one town to grow: it levels up and starts making a rarer good.", choose_upgrade, focus_choice, set_choices_hidden)
+	else:
+		var n := _contract_picks_left
+		p = ChoicePanel.new("CHOOSE A CONTRACT", ChoicePanel.CONTRACT_COLOR, cards,
+			"Pick %s. Miss a contract by the year's end and the game is lost." % ("one" if n <= 1 else "%d more" % n),
+			choose_contract, focus_choice, set_choices_hidden)
+	hud.show_choice_panel(p)
+	hud.update_top()
+	sfx.play("open")
+
+
+## A choice card was clicked: glide the camera to its town (centred in the map area between the year
+## panel and the choice strip), ring it (BuildController.highlight_town) and light the card. An
+## upgrade card also rings the town that will need the product (highlight_buyer).
+func focus_choice(i: int) -> void:
+	if not choice_pending() or i < 0 or i >= choice_offers.size():
+		return
+	var t: Town = choice_offers[i]["town"]
+	controller.highlight_town = t
+	var buyer = choice_offers[i].get("buyer") if choice_kind == "upgrade" else null
+	controller.highlight_buyer = buyer if buyer != null and is_instance_valid(buyer) else null
+	if hud.choice_panel:
+		hud.choice_panel.set_selected(i)
+	var k := UiKit.ui_scale()
+	var vp := get_viewport().get_visible_rect().size
+	var top := hud.below_year() * k
+	var bottom := hud.choice_panel_top() * k if not choices_hidden else vp.y
+	var target_y := (top + bottom) * 0.5
+	camera.focus_on(Hex.center(t.center) + Vector2(0.0, (vp.y * 0.5 - target_y) / camera.zoom.x))
+	sfx.play("select")
+
+
+## Accept upgrade offer i (UPGRADE A TOWN's ChoiceAccept<i>): Upgrades.apply levels the town and
+## gives it the product; then the town-changes showcase and the contract choice follow. False (error
+## sound) when no upgrade choice is open or i is out of range.
+func choose_upgrade(i: int) -> bool:
+	if choice_kind != "upgrade" or i < 0 or i >= choice_offers.size():
+		sfx.play("error")
+		return false
+	var offer: Dictionary = choice_offers[i]
+	var t: Town = offer["town"]
+	upgrades.apply(offer)
+	_upgraded_town = t
+	sfx.play("year")
+	hud.toast("%s grew to level %d and now makes %s." % [t.name, int(offer["level"]), GameData.res_name(int(offer["res"]))], 4.0)
+	_close_choice()
+	_after_upgrade()
+	return true
+
+
+## After the upgrade choice (or none): the town-changes showcase (towns whose goods changed since the
+## last snapshot, the upgraded town left out), then the contract choice. The snapshot is retaken here.
+func _after_upgrade() -> void:
+	var changes := resource_changes(_upgraded_town)
+	_resource_snapshot = _take_resource_snapshot()
 	if changes.is_empty():
-		_show_quotas()
+		_begin_contract_choice()
 		return
 	_changes_showcase = changes.duplicate()
 	changes_showcasing = true
 	_show_next_town_change()
 
 
+## From year quota.start_year: offer contracts until quota.picks_per_year are accepted (or nothing is
+## left to offer); then the choices end.
+func _begin_contract_choice() -> void:
+	_contract_picks_left = 0
+	if economy.year >= Config.integer("quota.start_year"):
+		_contract_picks_left = maxi(0, Config.integer("quota.picks_per_year"))
+	_offer_contracts()
+
+
+func _offer_contracts() -> void:
+	if _contract_picks_left <= 0:
+		_end_choices()
+		return
+	var offers: Array = quotas.roll_offers(world.towns, world, Config.integer("quota.choices"))
+	if offers.is_empty():
+		_end_choices()
+		return
+	_show_choice("contract", offers)
+
+
+## Accept contract offer i (CHOOSE A CONTRACT's ChoiceAccept<i>): Quotas.accept_offer makes it a
+## must-have quota for this year (and later ones while quota.additive). False (error sound) when no
+## contract choice is open or i is out of range.
+func choose_contract(i: int) -> bool:
+	if choice_kind != "contract" or i < 0 or i >= choice_offers.size():
+		sfx.play("error")
+		return false
+	var offer: Dictionary = choice_offers[i]
+	var t: Town = offer["town"]
+	quotas.accept_offer(offer)
+	sfx.play("year")
+	hud.toast("Contract: satisfy %d of %s's wants before the year ends." % [int(offer["need"]), t.name], 4.0)
+	_contract_picks_left -= 1
+	_close_choice()
+	_offer_contracts()
+	return true
+
+
+## The choice strip's Hide (true) / Show (false): while hidden the map, camera and HUD take input
+## again (input_locked), but the game still can't be unpaused until a card is accepted.
+func set_choices_hidden(hidden: bool) -> void:
+	if not choice_pending() or hidden == choices_hidden:
+		return
+	choices_hidden = hidden
+	hud.set_choices_hidden(hidden)
+	sfx.play("close" if hidden else "open")
+
+
+## True while a year-start choice (upgrade or contract) waits for the player.
+func choice_pending() -> bool:
+	return choice_kind != ""
+
+
+func _close_choice() -> void:
+	choice_kind = ""
+	choice_offers = []
+	choices_hidden = false
+	if controller:
+		controller.highlight_town = null
+		controller.highlight_buyer = null
+	if hud:
+		hud.close_choice_panel()
+
+
+## The last year-start step is done: the year waits paused for the player ("Unpause to Start the
+## Year"; in year 1 "Press Space to start").
+func _end_choices() -> void:
+	_close_choice()
+	_upgraded_town = null
+	if not restarting and speed == 0.0 and _fresh_start:
+		_show_start_hint()
+
+
 ## Changes showcase step: glide to the next changed town and show its TownChangeBanner (it calls
-## this again when its time is up or it is clicked). After the last, the quota showcase follows.
+## this again when its time is up or it is clicked). After the last, the contract choice follows.
 func _show_next_town_change() -> void:
 	if not changes_showcasing or restarting:
 		return
@@ -488,22 +661,21 @@ func _end_changes_showcase() -> void:
 
 
 ## Everything that closes a year, after the report: pay the tax and upkeep previewed in
-## _end_year, start the next year (paused) and refill every town's yearly demand. Returns the
-## resource changes for the town-changes showcase that follows the new-town showcase.
-func _finish_year() -> Array:
+## _end_year, start the next year (paused) and refill every town's yearly demand (towns stay
+## constant; they grow only through the year-start upgrade choice). The year-start choices follow
+## the new-town showcase (_begin_year_choices).
+func _finish_year() -> void:
 	if not economy.pay_year_end(_year_tax, _year_upkeep):
 		restart()  # can't happen (money can't change while the tree is paused), but never resume unpaid
-		return []
+		return
 	economy.start_next_year()
 	_quota_warned = false
 	_reset_quota_tick()
 	for town in world.towns:
-		town.refill_demand()  # wants/makes grow with last year's deliveries and pick-ups
+		town.refill_demand()  # the same yearly amounts again
 		town.year_imported = 0
 		town.year_exported = 0
 		town.year_profit = 0
-	for town in world.towns.duplicate():
-		town.check_growth()  # level-ups happen only here, so the changes showcase shows them
 	for line in lines:
 		line.last_year_units = line.year_units
 		line.last_year_profit = line.year_profit
@@ -511,65 +683,19 @@ func _finish_year() -> Array:
 		line.year_profit = 0
 		line.last_year_by_res = line.year_by_res.duplicate(true)
 		line.year_by_res = {}
-	var changes := resource_changes()
-	_resource_snapshot = _take_resource_snapshot()
-	_roll_quotas_if_due()
 	get_tree().paused = false
 	# Every year starts paused: the player unpauses when ready (HUD: "Unpause to Start the Year").
 	set_speed(0.0)
 	awaiting_year_start = true
-	return changes
 
 
-## End the town-changes showcase now (skip the towns not shown yet), then show the year's
-## must-have quotas if any; the year stays paused until the player unpauses. No-op when no changes
-## showcase runs.
+## End the town-changes showcase now (skip the towns not shown yet), then the contract choice; the
+## year stays paused until the player unpauses. No-op when no changes showcase runs.
 func close_resource_changes() -> void:
 	if not changes_showcasing:
 		return
 	_end_changes_showcase()
-	_show_quotas()
-
-
-## From year quota.start_year, pick this year's must-have quota towns (Quotas.roll_year).
-func _roll_quotas_if_due() -> void:
-	if economy.year >= Config.integer("quota.start_year"):
-		quotas.roll_year(world.towns, world)
-
-
-## Year start: show each must-have quota town in turn (the quota showcase: the camera glides to it
-## and a QuotaTownBanner shows its need) when there are any. The year stays paused meanwhile.
-func _show_quotas() -> void:
-	if quotas.is_empty():
-		return
-	_end_showcase()
-	_quota_showcase = quotas.active.duplicate()
-	quota_showcasing = true
-	_show_next_quota_town()
-
-
-## Quota showcase step (the banner calls this again when its time is up or it is clicked).
-func _show_next_quota_town() -> void:
-	if not quota_showcasing or restarting:
-		return
-	if _quota_showcase.is_empty():
-		close_quota_dialog()
-		return
-	var e: Dictionary = _quota_showcase.pop_front()
-	var t: Town = e["town"]
-	camera.focus_on(Hex.center(t.center))
-	sfx.play("year")
-	hud.show_quota_town_banner(t, int(e["need"]), _show_next_quota_town)
-
-
-## End the quota showcase now (skip the towns not shown yet); the year stays paused until the
-## player unpauses. Does nothing when no quota showcase runs.
-func close_quota_dialog() -> void:
-	if not quota_showcasing:
-		return
-	quota_showcasing = false
-	_quota_showcase = []
-	hud.close_new_town_banner()
+	_begin_contract_choice()
 
 
 ## What each town makes and wants per year right now, to diff against at the next year's start.
@@ -592,11 +718,12 @@ const _RANK_NEW := 1.0e6
 ## ranked biggest first (level-up, then a new or lost good, then the largest yearly-amount
 ## change): [{town, level (new level if it levelled up this year end, else 0), lines: [{res,
 ## color, text}] (at most CHANGES_MAX_LINES, biggest first)}]. Towns with no change are left out,
-## and so are towns that appeared since (the new-town showcase covers them).
-func resource_changes() -> Array:
+## and so are towns that appeared since (the new-town showcase covers them) and `skip` (the town
+## just upgraded: its choice card showed the change).
+func resource_changes(skip: Town = null) -> Array:
 	var ranked := []
 	for t in world.towns:
-		if not _resource_snapshot.has(t):
+		if not _resource_snapshot.has(t) or t == skip:
 			continue
 		var was: Dictionary = _resource_snapshot[t]
 		var cands := []  # [score, line]
@@ -661,11 +788,12 @@ func close_new_towns() -> void:
 	_after_showcase()
 
 
-## True while a year-start showcase runs (new towns, town changes or quotas): the map, camera
-## and HUD take no player input then (BuildController, CameraRig, Hud's InputBlocker); a click
+## True while a year-start showcase runs (new towns, town changes) or a year-start choice is shown
+## (not while the player hid it): the map, camera and HUD take no player input then
+## (BuildController, CameraRig, Hud's InputBlocker / ChoiceBlocker); during a showcase a click
 ## anywhere skips to the next banner.
 func input_locked() -> bool:
-	return showcasing or changes_showcasing or quota_showcasing
+	return showcasing or changes_showcasing or (choice_pending() and not choices_hidden)
 
 
 ## The red quota warning's condition (Hud's QuotaBanner): the year clock runs, the game isn't
@@ -718,10 +846,10 @@ func restart() -> void:
 	_modal_resume_speed = 0.0
 	new_towns = []
 	_pending_report = {}
-	_pending_changes = []
 	_end_showcase()
 	_end_changes_showcase()
-	close_quota_dialog()
+	_close_choice()
+	_contract_picks_left = 0
 	hud.close_year_dialog()
 	hud.close_win_dialog()
 	hud.close_confirm()
@@ -732,8 +860,13 @@ func restart() -> void:
 	get_tree().reload_current_scene()
 
 
-## Speed bar and Space: 0 pauses the simulation, or one of config speed.steps.
+## Speed bar and Space: 0 pauses the simulation, or one of config speed.steps. Unpausing is refused
+## (toast + error sound) while a year-start choice waits (choice_pending).
 func set_speed(s: float) -> bool:
+	if s > 0.0 and choice_pending():
+		hud.toast("Pick a contract first." if choice_kind == "contract" else "Pick a town to upgrade first.")
+		sfx.play("error")
+		return false
 	if s != 0.0 and not Config.value("speed.steps").has(s) and not Config.value("speed.steps").has(int(s)):
 		hud.toast("That speed isn't available.")
 		sfx.play("error")
@@ -894,9 +1027,11 @@ func station_town_at(c: Vector2i) -> Town:
 
 
 ## Build a station on c, anywhere track can go (it serves the town next to it, if any; else
-## it is a "Depot", "Depot 2", ...). On a tile without
-## track it lays the track first (both paid together, so it never builds just the track);
-## that tile starts unlinked, like a clicked track tile, until track is dragged into it.
+## it is a "Depot", "Depot 2", ...). A tile serving a town that already has a station joins that
+## station (a town has one station; its tiles need not touch); a townless tile next to a station
+## joins it. On a tile without track it lays the track first (both paid together, so it never
+## builds just the track); that tile starts unlinked, like a clicked track tile, until track is
+## dragged into it.
 func place_station(c: Vector2i) -> Station:
 	if stations.has(c):
 		hud.toast("There is already a station here.")
@@ -917,6 +1052,7 @@ func place_station(c: Vector2i) -> Station:
 		extend.add_tile(c)
 		stations[c] = extend
 		_sync_lines()
+		_refresh_paved()
 		screen_bob.pulse(Hex.center(c))
 		sfx.play("place")
 		return extend
@@ -931,23 +1067,40 @@ func place_station(c: Vector2i) -> Station:
 	st.setup(c, town, station_name)
 	stations[c] = st
 	_sync_lines()
+	_refresh_paved()
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
 	return st
 
 
-## The station a new station tile on c would join instead of standing alone: one next to c that
-## has room (fewer than station.max_tiles tiles, and stays connected). Null if c is a station
-## already or there is none; the new tile is then a separate station. The UI previews with this.
+## The station a new station tile on c would join instead of standing alone (no tile cap):
+## when c serves a town (station_town_at), that town's station if it has one; when c serves no
+## town, a station next to c (town stations before depots, then the biggest). Null if c is a
+## station already or there is none; the new tile is then a separate station. The UI previews with this.
 func station_extend_target(c: Vector2i) -> Station:
 	if stations.has(c):
+		return null
+	var town := station_town_at(c)
+	if town != null:
+		for st in station_list():
+			if st.town == town:
+				return st
 		return null
 	var best: Station = null
 	for d in 6:
 		var st: Station = stations.get(Hex.neighbor(c, d))
-		if st != null and st != best and st.can_extend_with(c) and (best == null or st.tiles.size() > best.tiles.size()):
+		if st == null or st == best or not st.can_extend_with(c, null):
+			continue
+		if best == null or (st.town != null and best.town == null) \
+				or ((st.town != null) == (best.town != null) and st.tiles.size() > best.tiles.size()):
 			best = st
 	return best
+
+
+## Concrete ground under every tile of every town station (WorldMap.set_paved); call after any
+## station tile is added or removed.
+func _refresh_paved() -> void:
+	world.set_paved(Station.paved_cells(stations))
 
 
 ## The distinct stations, each once (`stations` has an entry per tile).
@@ -969,12 +1122,13 @@ func clear_cost(c: Vector2i) -> int:
 
 
 ## Remove what is on c: a station tile (asks first when it is on a line, unless `confirmed`), else
-## track, else clear forest or jungle (for clear_cost). Refunds follow _refund_of.
+## track, else clear forest or jungle (for clear_cost). Refunds follow _refund_of. A depot may
+## not be split in two; a town station's tiles need not touch, so removing one never splits it.
 func bulldoze(c: Vector2i, confirmed := false) -> void:
 	if stations.has(c):
 		var st: Station = stations[c]
 		var rest := st.tiles.filter(func(t): return t != c)
-		if not rest.is_empty() and not Station._connected(rest):
+		if st.town == null and not rest.is_empty() and not Station._connected(rest):
 			hud.toast("That would split the station.")
 			sfx.play("error")
 			return
@@ -991,6 +1145,7 @@ func bulldoze(c: Vector2i, confirmed := false) -> void:
 		if st.tiles.is_empty():
 			st.queue_free()
 		_sync_lines()
+		_refresh_paved()
 		give_refund(_refund_of("costs.station"), Hex.center(c))
 		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 		sfx.play("build")

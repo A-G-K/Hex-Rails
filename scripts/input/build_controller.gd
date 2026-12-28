@@ -18,6 +18,10 @@ extends Node2D
 ## click any number of stops, then Enter, Done or stop 1 again (2+ stops) calls Main.redraw_line.
 ## Right-click otherwise: puts a tool away; with no tool, closes an open panel, or else turns on
 ## Bulldoze.
+## Station outlines: while a station's or town's panel is open (StationPanel), or the Station tool
+## hovers a tile that would join a station (Main.station_extend_target), every tile of that station
+## is outlined, even tiles that don't touch. highlight_town (the year-start choice card clicked, set
+## by Main) glows like a hovered town, also while input is locked.
 ## Add-stop hint: with no tool, resting the mouse on the SELECTED line (LineOverlay.nearest_line_point)
 ## for ui.add_stop_hint_delay s fades in a "+" in the line's colour; holding the button on it for
 ## ui.add_stop_hold_seconds (a ring fills) places a stop there in that leg (Main.add_waypoint);
@@ -42,6 +46,22 @@ var redraw_target: TrainLine
 var add_stop_line: TrainLine
 ## Where the add-stop pick inserts the new stop (-1 = append at the end).
 var add_stop_index := -1
+## The town of the year-start choice card last clicked (Main.focus_choice): it pulses and is ringed
+## like a hovered town until the choice ends (null = none).
+var highlight_town: Town:
+	set(v):
+		highlight_town = v
+		queue_redraw()
+## The town that will need the clicked upgrade card's product (Main.focus_choice): ringed in the
+## contract colour (BUYER_GLOW) until the choice ends (null = none).
+var highlight_buyer: Town:
+	set(v):
+		highlight_buyer = v
+		queue_redraw()
+## Fill / ring colour of highlight_buyer (ChoicePanel.CONTRACT_COLOR).
+const BUYER_GLOW := Color(1.0, 0.45, 0.3)
+## Outline colour of every tile of the selected or joined station.
+const STATION_OUTLINE := Color(1.0, 0.9, 0.35)
 
 var _redraw_paused := false
 var _drag_last := NO_CELL
@@ -308,6 +328,8 @@ func _walks() -> bool:
 
 
 func _process(delta: float) -> void:
+	if highlight_town != null or highlight_buyer != null or not _panel_station_tiles().is_empty():
+		queue_redraw()  # the town glow pulses; the station's tiles may change
 	if main.input_locked():
 		_lock_input()
 		return
@@ -732,10 +754,10 @@ func _hover_town() -> Town:
 
 ## Every tile of town pulses with a soft tint, and a ring follows the town's outer boundary
 ## (the edges of its tiles that touch a non-town tile).
-func _draw_town_glow(town: Town) -> void:
+func _draw_town_glow(town: Town, tint := Color(1.0, 0.92, 0.55)) -> void:
 	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
-	var fill := Color(1.0, 0.9, 0.5, lerpf(0.10, 0.28, pulse))
-	var ring := Color(1.0, 0.92, 0.55, lerpf(0.7, 1.0, pulse))
+	var fill := Color(tint.lightened(0.1), lerpf(0.10, 0.28, pulse))
+	var ring := Color(tint, lerpf(0.7, 1.0, pulse))
 	var own := {}
 	for tc in town.tiles:
 		own[tc] = true
@@ -749,11 +771,45 @@ func _draw_town_glow(town: Town) -> void:
 				draw_line(pts[i], pts[(i + 1) % 6], ring, 5.0)
 
 
+## The tiles to outline for the open info panel: a StationPanel's station, or for a town's panel
+## every tile of the town's station(s). Empty when no such panel shows.
+func _panel_station_tiles() -> Array:
+	if main.hud == null:
+		return []
+	var p = main.hud.info_content
+	if not (p is StationPanel):
+		return []
+	var st = p.station
+	if st != null and is_instance_valid(st):
+		return st.tiles
+	if p.town == null:
+		return []
+	var out: Array = []
+	for s in main.station_list():
+		if s.town == p.town:
+			out.append_array(s.tiles)
+	return out
+
+
+## Outline each tile of a station (they need not touch).
+func _draw_station_tiles(tiles: Array, col: Color, width := 4.0, k := 0.86) -> void:
+	for tc in tiles:
+		draw_polyline(_closed(Hex.corners(Hex.center(tc), k)), col, width)
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
+	if highlight_town != null and is_instance_valid(highlight_town):
+		_draw_town_glow(highlight_town)
+	if highlight_buyer != null and is_instance_valid(highlight_buyer):
+		_draw_town_glow(highlight_buyer, BUYER_GLOW)
 	var glow := _hover_town()
-	if glow:
+	if glow and glow != highlight_town and glow != highlight_buyer:
 		_draw_town_glow(glow)
+	var panel_tiles := _panel_station_tiles()
+	if not panel_tiles.is_empty():
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.004)
+		_draw_station_tiles(panel_tiles, Color(STATION_OUTLINE, lerpf(0.65, 1.0, pulse)))
 	_draw_add_stop_hint()
 	if not Hex.in_bounds(hover):
 		return
@@ -790,8 +846,8 @@ func _draw() -> void:
 						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.9)), Color(0.4, 0.9, 1.0), 3.0)
 				if ext:
 					text = "Extending " + text
-					for tc in ext.tiles:
-						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.86)), Color(1.0, 0.9, 0.35), 4.0)
+					# Every tile of the station it joins (a town station's tiles need not touch).
+					_draw_station_tiles(ext.tiles, STATION_OUTLINE)
 		Tool.LINE:
 			if valid:
 				if redraw_target == null:

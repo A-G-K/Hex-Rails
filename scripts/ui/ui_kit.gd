@@ -262,7 +262,7 @@ static func resource_toggle(r: int, pressed: bool, on_toggle: Callable, on_color
 	b.expand_icon = true
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.custom_minimum_size = Vector2(46, 46)
-	b.tooltip_text = tip("%s (tier %d, $%d/unit)" % [GameData.res_name(r), GameData.tier(r), int(GameData.price(r))])
+	b.tooltip_text = tip(res_tooltip(r, "%s ($%d/unit)" % [GameData.res_name(r), int(GameData.price(r))]))
 	var tint: Color = GameData.res(r)["tint"]
 	for key in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
 		b.add_theme_color_override(key, tint)
@@ -276,7 +276,15 @@ static func resource_toggle(r: int, pressed: bool, on_toggle: Callable, on_color
 	b.add_theme_stylebox_override("hover_pressed", on)
 	b.set_meta("on_color", on_color)
 	b.toggled.connect(func(_on: bool): on_toggle.call())
+	TierGlow.apply_button(b, r)
 	return b
+
+
+## Tooltip text about good r: `text` followed, for tier 2 and 3 goods, by a line "Tier 2 · rare" /
+## "Tier 3 · very rare" (TierGlow.tier_text). Not wrapped: pass the result through tip().
+static func res_tooltip(r: int, text: String) -> String:
+	var note := TierGlow.tier_text(r)
+	return text if note == "" else text + "\n" + note
 
 
 ## A text toggle button whose "on" state is filled with col (the cargo list's
@@ -311,6 +319,68 @@ static func colored_toggle(text: String, col: Color, pressed: bool, on_toggle: C
 	b.set_meta("on_color", col)
 	b.toggled.connect(func(_on: bool): on_toggle.call())
 	return b
+
+
+## Amber warning colour (pick-ups that are never dropped off) and its box background.
+const WARN_COLOR := Color(1.0, 0.75, 0.25)
+const WARN_BG := Color(0.4, 0.26, 0.04, 0.85)
+
+
+## An amber warning box (hidden) named `node_name` for the goods a line picks up but never drops off
+## (LinePickupWarning in the Line panel, hidden while the line's setup screen is open); fill it with
+## set_pickup_warning.
+static func pickup_warning_box(node_name: String) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.name = node_name
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = WARN_BG
+	sb.border_color = WARN_COLOR
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(gap(2))
+	p.add_theme_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_STOP  # shows the tooltip
+	p.tooltip_text = tip(PICKUP_WARNING_TIP)
+	var vb := VBoxContainer.new()
+	vb.name = "Rows"
+	vb.add_theme_constant_override("separation", gap(-6))
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(vb)
+	p.visible = false
+	return p
+
+
+const PICKUP_WARNING_TIP := "Trains load these goods but no stop of this line drops them off, so they only ride along and get stashed back into station storage, earning nothing. Tick ↓ Drop off at a stop that wants them, or stop picking them up."
+
+
+## One row per good in `goods` ("<icon> Grain is picked up but never dropped off"); hidden when
+## empty. Rebuilt only when the list changes. Returns true when its contents changed.
+static func set_pickup_warning(box: PanelContainer, goods: Array) -> bool:
+	var key := str(goods)
+	if box.get_meta("goods_key", "") == key:
+		return false
+	box.set_meta("goods_key", key)
+	var vb: VBoxContainer = box.get_node("Rows")
+	clear(vb)
+	for r in goods:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", gap(-2))
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var warn := label("⚠", 14, WARN_COLOR)
+		warn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(warn)
+		var icon := GameData.make_icon(int(r), 20)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(icon)
+		var l := label("%s is picked up but never dropped off" % GameData.res_name(int(r)), 13, WARN_COLOR)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.custom_minimum_size.x = 200.0
+		row.add_child(l)
+		vb.add_child(row)
+	box.visible = not goods.is_empty()
+	return true
 
 
 ## Row: icon, name, value text.

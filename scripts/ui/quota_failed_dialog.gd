@@ -48,10 +48,10 @@ static func quota_row(t: Town, need: int, extra := "") -> Control:
 	for r in wants:
 		var done: bool = t.call("want_satisfied", int(r))  # Town.want_satisfied (world layer)
 		var icon := GameData.make_icon(int(r), 26)
-		icon.tooltip_text = UiKit.tip(GameData.res_name(int(r)) + (" (satisfied)" if done else ""))
+		icon.tooltip_text = UiKit.tip(UiKit.res_tooltip(int(r), GameData.res_name(int(r)) + (" (satisfied)" if done else "")))
 		icon.mouse_filter = Control.MOUSE_FILTER_PASS
 		if done:
-			icon.modulate = Color(0.6, 1.0, 0.6)
+			icon.self_modulate = Color(0.6, 1.0, 0.6)  # replaces the tint (make_icon tints self_modulate)
 		goods.add_child(icon)
 	if goods.get_child_count() > 0:
 		box.add_child(goods)

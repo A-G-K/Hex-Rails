@@ -71,8 +71,20 @@
 	},
 
 	"station": {
-		"_notes": "max_tiles: a station built next to an existing station extends it (one more tile, one train per tile) until it has this many connected tiles; after that, or if it would not stay connected, it is a new station.",
-		"max_tiles": 3
+		"_notes": [
+			"Stations have no tile limit. Every station tile that serves a town belongs to that town's ONE station (its tiles need not touch). A depot (no town) extends by adjacency and must stay connected.",
+			"branch_max_extra: a line route branches to another tile of a destination station only if that branch is at most this many tiles longer than the trunk route, so trains don't drive round the town to a far tile."
+		],
+		"branch_max_extra": 6
+	},
+
+	"upgrade": {
+		"_notes": [
+			"Town upgrades: from year start_year, each year start offers 'choices' towns to upgrade (below max level, with room for a product, and with at least one next-tier product whose gradient field is above 0 at the town; see mapgen.json 'fields' kind wanted_near). Towns are drawn weighted by the units they bought last year + 1. The player picks one: the town levels up (town.growth step), builds houses and gains that tier 2 (level 2) or tier 3 (level 3) product.",
+			"Fewer cards when fewer towns qualify; none that year when no town does. data/difficulty.json may override start_year."
+		],
+		"start_year": 2,
+		"choices": 3
 	},
 
 	"tax": {
@@ -116,7 +128,7 @@
 		"capacity_per_carriage": 8,
 		"max_cargo_types": 3,
 		"passing_distance": 120,
-		"passing_speed_factor": 0.06,
+		"passing_speed_factor": 0.15,
 		"passing_min_seconds": 1.5,
 		"detour_factor": 2.0,
 		"block_timeout": 15,
@@ -126,16 +138,16 @@
 
 	"quota": {
 		"_notes": [
-			"Must-have quotas: from year start_year, each year start picks towns_min..towns_max (random) towns with at least one want; each must have 'wants' [min, max] of its wants satisfied (clamped to its number of wants) before the year ends, or the game is lost.",
+			"Contracts (must-have quotas): from year start_year, each year start offers 'choices' contracts, each a different town with at least one want and no active contract, that must have 'wants' [min, max] (rolled, clamped to its number of wants) of its wants satisfied before the year ends, or the game is lost. Every offer is feasible together with the active contracts. The player accepts picks_per_year of them.",
 			"A want counts as satisfied once the town has bought want_fill_share of its yearly amount of it this year (rounded up; 1.0 = the whole yearly amount).",
 			"tick_seconds / tick_volume_db: while the red quota warning shows, a clock ticks (sfx 'tick' and 'tock' alternately) every tick_seconds of game time (faster at 2x/4x, silent while paused), at tick_volume_db.",
-			"additive: true keeps last year's quota towns and adds new ones; false replaces the list every year. Quotas never grow.",
+			"additive: true keeps last year's contracts and adds the new pick; false replaces the list every year. Contracts never grow.",
 			"warn_seconds: a red banner lists the towns still short of their quota in the last this many seconds of the year.",
 			"Every key here can be overridden per difficulty in data/difficulty.json."
 		],
 		"start_year": 3,
-		"towns_min": 1,
-		"towns_max": 2,
+		"choices": 3,
+		"picks_per_year": 1,
 		"additive": true,
 		"wants": [1, 2],
 		"want_fill_share": 1.0,
@@ -168,12 +180,12 @@
 			"consume_batch_seconds: every this many seconds of game time a town buys from its shared inventory, best-paid good first. EACH stored good it still wants sells n = min(stored, wanted, max(consume_min, round(stored * share))), where share = lerp(0, consume_max_share, clamp((wanted - consume_want_low) / (consume_want_high - consume_want_low), 0, 1)) and wanted = what is left of the town's yearly want. So 64 stored with 128+ wanted sells 32 at a time; a small want sells consume_min.",
 			"amount_step: yearly production and demand quotas, and the stock batch, are whole multiples of this many units (quotas at least one step).",
 			"new_producer_no_wants_chance: chance that a producer town spawned after the start wants nothing.",
-			"At year end existing wants and makes grow with how well they were served: yearly want = old * (1 + want_growth_factor * share of last year's amount the town bought); yearly batch = old * (1 + make_growth_factor * share of last year's batch picked up); rounded to amount_step (at least one step). New wants and products get a fresh roll. The inventory carries over.",
-			"Growth (levels, deliveries_needed) is checked only at year end, so level-ups show in the year-start town-changes showcase.",
-			"growth_far_want_chance: when growth gives a town a new product, the chance that a town in the farthest third (from the producer) that neither makes nor wants it gets a permanent want for it; otherwise ensure_makes_wanted picks the nearest town.",
+			"Towns stay constant: at year end every want and product refills to the same yearly amount (no growth). New wants and products get a fresh roll. The inventory carries over.",
+			"growth: the levels a town can reach. Towns level up only through the year-start upgrade choice (config 'upgrade'): a step sets the level, builds new_buildings houses and gives the town a product of unlocks_tier.",
+			"growth_far_want_chance: when an upgrade gives a town a new product, the chance that a town in the farthest third (from the producer) that neither makes nor wants it gets a permanent want for it; otherwise ensure_makes_wanted picks the nearest town.",
 			"ensure_makes_wanted: when true, every resource some town makes is wanted by at least one other town (WorldMap.ensure_makes_wanted adds a permanent want to a town that neither makes nor wants it; run after generation, after each new town and after growth).",
 			"wants_only_existing: when true, a town only ever wants goods some town makes (generation rolls every town's products first, then its wants from the goods that exist; growth wants and new towns follow the same rule). When false, wants are rolled from all tier 1 goods as before.",
-			"max_makes / max_wants / max_goods: caps on a town's goods: at most max_makes products, max_wants wants and max_goods of both together. Rolls, growth (tries the other kind, else levels up with no new good), ensure_makes_wanted, far wants and the next-new-town want all respect them.",
+			"max_makes / max_wants / max_goods: caps on a town's goods: at most max_makes products, max_wants wants and max_goods of both together. Rolls, upgrades (only offered to towns with room for a product), ensure_makes_wanted, far wants and the next-new-town want all respect them.",
 			"OBSOLETE (kept until the code that reads them is updated): demand_change_seconds, demand_changes."
 		],
 		"roles": {
@@ -190,8 +202,6 @@
 		"new_producer_no_wants_chance": 0.35,
 		"ensure_makes_wanted": true,
 		"wants_only_existing": true,
-		"want_growth_factor": 0.3,
-		"make_growth_factor": 0.3,
 		"growth_far_want_chance": 0.5,
 		"max_makes": 3,
 		"max_wants": 3,
@@ -201,8 +211,8 @@
 		"initial_products": [1, 3],
 		"initial_demands": [2, 3],
 		"growth": [
-			{ "level": 2, "deliveries_needed": 60, "new_buildings": 2, "unlocks_tier": 2, "produce_chance": 0.5 },
-			{ "level": 3, "deliveries_needed": 180, "new_buildings": 3, "unlocks_tier": 3, "produce_chance": 0.5 }
+			{ "level": 2, "new_buildings": 2, "unlocks_tier": 2 },
+			{ "level": 3, "new_buildings": 3, "unlocks_tier": 3 }
 		]
 	},
 
@@ -233,6 +243,11 @@
 		"add_stop_hold_seconds": 0.6,
 		"_notes_train_off_line_tint": "train_off_line_tint: colour multiplied onto a train's locomotive and carriages while it stands on track its line doesn't cover (e.g. after a redraw) and drives back to the line (status 'Rejoining line'); the cargo badge keeps its colour.",
 		"train_off_line_tint": "#ff9a9a",
+		"_notes_tier_glow": "tier_glow_colors: the soft halo around tier 2 and tier 3 good icons (keyed by tier; tier 1 has none). tier_glow_size: halo width in px at UI size 1x. tier_glow_strength: halo opacity 0..1. tier_glow_pulse_seconds: one slow pulse of the halo (real time).",
+		"tier_glow_colors": { "2": "#4da6ff", "3": "#b06bff" },
+		"tier_glow_size": 6,
+		"tier_glow_strength": 0.7,
+		"tier_glow_pulse_seconds": 2.4,
 		"scale": 0.75,
 		"size_min": 0.7,
 		"size_max": 1.5,

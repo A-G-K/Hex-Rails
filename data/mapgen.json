@@ -4,28 +4,62 @@
 		"Noise fields: frequency is per hex (higher = smaller features), octaves adds finer detail. Raw noise is roughly -1..1; GradientMaps also keeps each field normalised to 0..1 over the map (the debug maps show those)."
 	],
 
+	"fields": {
+		"_notes": [
+			"Named gradient maps, one value per cell. Terrain (terrain.*_field, marsh.field, rivers) and products (products.fields) read them by key. Keys starting with '_' are notes. A field key must not be a resource id (product maps use the resource ids).",
+			"kind 'noise' (a SOURCE): simplex noise with frequency (per hex, higher = smaller features) and octaves (finer detail). Optional edge_falloff {start, depth}: the raw value drops by up to depth towards the map edge, starting at start (0 = map centre, 1 = edge); elevation uses it so the map is ringed by sea. Raw noise is roughly -1..1; the field's value is it normalised to 0..1 over the map.",
+			"kind 'mix': combines other fields. op = 'sum' (default: the weighted sum), 'multiply', 'min' or 'max'. inputs = [{field, weight (default 1, may be negative), invert (true = use 1 - value), power (value ^ power, default 1)}]; each input term is weight x (invert? 1 - v : v) ^ power, using the input's 0..1 value. Optional noise {weight, frequency, octaves}: the field's own noise (-1..1) x weight is added, for local variety. The result is normalised to 0..1 over the map (normalise: false clamps it to 0..1 instead). Mixes may read other mixes; the build order follows the dependencies.",
+			"kind 'wanted_near' (LIVE, for tier 2+ goods): built at run time from the towns. inputs = [{good (resource id), weight}]. For every input and every town that wants the good (count 'wants', the default) or has bought some of it this game (count 'bought'), weight x falloff within radius hexes of the town centre; falloff 'linear' (1 - d / (radius + 1)) or 'none' (1). op 'max' (default) or 'sum' (clamped to 0..1) over all of them. 0 where no matching town is in reach. include_self (default true): false means a town's own wants don't count for its own product choice. Recomputed when upgrade offers are rolled and when the debug map shows it. A mix that reads a wanted_near field is live too.",
+			"Optional per field: label (debug Maps menu text, default the key capitalised) and group (debug Maps menu section; default 'Sources' for noise, 'Mixes' for mix, 'Tier 2+' for wanted_near).",
+			"Errors (unknown kind or key, a cycle) are reported in the log and give a flat 0 field; the game still runs."
+		],
+		"elevation": { "kind": "noise", "frequency": 0.045, "octaves": 4, "edge_falloff": { "start": 0.78, "depth": 0.7 } },
+		"hydration": { "kind": "noise", "frequency": 0.08, "octaves": 3 },
+		"fertility": { "kind": "noise", "frequency": 0.06, "octaves": 2 },
+		"minerals": { "kind": "noise", "frequency": 0.07, "octaves": 2 },
+		"oil_deposits": { "kind": "noise", "label": "Oil deposits", "frequency": 0.06, "octaves": 2 },
+
+		"forestation": { "kind": "mix", "inputs": [ { "field": "hydration", "weight": 0.6 }, { "field": "fertility", "weight": 0.4 } ] },
+		"jungle_land": { "kind": "mix", "label": "Jungle land", "inputs": [ { "field": "forestation", "weight": 0.5 }, { "field": "hydration", "weight": 0.5 } ] },
+		"grain_land": { "kind": "mix", "label": "Grain land", "inputs": [ { "field": "fertility", "weight": 0.5 }, { "field": "hydration", "weight": 0.4 }, { "field": "elevation", "weight": -0.2 } ], "noise": { "weight": 0.15, "frequency": 0.08, "octaves": 2 } },
+		"orchards": { "kind": "mix", "inputs": [ { "field": "fertility", "weight": 0.6 }, { "field": "elevation", "weight": 0.3 }, { "field": "hydration", "weight": 0.2, "invert": true } ], "noise": { "weight": 0.25, "frequency": 0.08, "octaves": 2 } },
+		"woodland": { "kind": "mix", "inputs": [ { "field": "forestation", "weight": 1.0 } ], "noise": { "weight": 0.15, "frequency": 0.08, "octaves": 2 } },
+		"workshops": { "kind": "mix", "inputs": [ { "field": "elevation", "weight": 0.4, "invert": true } ], "noise": { "weight": 0.5, "frequency": 0.06, "octaves": 2 } },
+		"iron_ore": { "kind": "mix", "label": "Iron ore", "inputs": [ { "field": "minerals", "weight": 1.0 } ], "noise": { "weight": 0.15, "frequency": 0.08, "octaves": 2 } },
+		"crystal_veins": { "kind": "mix", "label": "Crystal veins", "op": "multiply", "inputs": [ { "field": "minerals", "weight": 1.0 }, { "field": "elevation", "weight": 1.0 } ] },
+
+		"planks_demand": { "kind": "wanted_near", "label": "Wood wanted nearby", "inputs": [ { "good": "wood", "weight": 1.0 } ], "radius": 12, "falloff": "linear", "op": "max" },
+		"tools_demand": { "kind": "wanted_near", "label": "Iron + wood wanted nearby", "inputs": [ { "good": "iron", "weight": 0.7 }, { "good": "wood", "weight": 0.5 } ], "radius": 12, "falloff": "linear", "op": "sum" },
+		"chemicals_demand": { "kind": "wanted_near", "label": "Oil + crystals wanted nearby", "inputs": [ { "good": "oil", "weight": 0.8 }, { "good": "crystals", "weight": 0.5 } ], "radius": 12, "falloff": "linear", "op": "sum" },
+		"medicine_demand": { "kind": "wanted_near", "label": "Fruit + grain wanted nearby", "inputs": [ { "good": "fruit", "weight": 0.6 }, { "good": "grain", "weight": 0.6 } ], "radius": 12, "falloff": "linear", "op": "sum" },
+		"electronics_demand": { "kind": "wanted_near", "label": "Chemicals + crystals wanted nearby", "inputs": [ { "good": "chemicals", "weight": 0.8 }, { "good": "crystals", "weight": 0.5 } ], "radius": 14, "falloff": "linear", "op": "sum" },
+		"machinery_demand": { "kind": "wanted_near", "label": "Tools + iron wanted nearby", "inputs": [ { "good": "tools", "weight": 0.8 }, { "good": "iron", "weight": 0.5 } ], "radius": 14, "falloff": "linear", "op": "sum" },
+		"jewelry_demand": { "kind": "wanted_near", "label": "Crystals + goods wanted nearby", "inputs": [ { "good": "crystals", "weight": 0.7 }, { "good": "goods", "weight": 0.6 } ], "radius": 14, "falloff": "linear", "op": "sum" }
+	},
+
 	"terrain": {
 		"_notes": [
-			"elevation / hydration: the two noise fields terrain is made from (hydration was called moisture). The raw (not normalised) values are compared with the thresholds below.",
-			"edge_falloff_start / edge_falloff_depth: elevation drops by up to edge_falloff_depth towards the map edge, starting at edge_falloff_start (0 = map centre, 1 = edge), so the map is ringed by sea.",
-			"Cells below water_below are water, below sand_below sand. Land above mountain_elevation is mountain (higher = fewer mountains); else hydration above jungle_hydration is jungle (keep it above forest_hydration), above forest_hydration forest (lower = more forest, less grass), else grass.",
+			"The terrain reads its maps from 'fields' by key: elevation_field (water, sand; its RAW value, with the edge falloff), mountain_field (RAW value), hydration_field (river sources, 0..1 value), jungle_field and forest_field (0..1 values).",
+			"Cells whose raw elevation is below water_below are water, below sand_below sand. Land whose raw mountain_field is above mountain_elevation is mountain (higher = fewer mountains); else jungle_field above jungle_above is jungle, else forest_field above forest_above is forest (lower = more forest, less grass), else grass.",
 			"marsh_tint / jungle_tint: TileData.modulate colours on the grass_05 (marsh) and forest (jungle) tiles; multiplied onto the bright green art, so marsh_tint is a murky olive-brown."
 		],
-		"elevation": { "frequency": 0.045, "octaves": 4 },
-		"hydration": { "frequency": 0.08, "octaves": 3 },
-		"edge_falloff_start": 0.78,
-		"edge_falloff_depth": 0.7,
+		"elevation_field": "elevation",
+		"mountain_field": "elevation",
+		"hydration_field": "hydration",
+		"forest_field": "forestation",
+		"jungle_field": "jungle_land",
 		"water_below": -0.28,
 		"sand_below": -0.23,
 		"mountain_elevation": 0.38,
-		"jungle_hydration": 0.3,
-		"forest_hydration": 0.08,
+		"jungle_above": 0.69,
+		"forest_above": 0.55,
 		"marsh_tint": "#a89a6a",
 		"jungle_tint": "#2f9a3c"
 	},
 
 	"marsh": {
-		"_notes": "Marsh: buildable wet land (track does not clear it, trains crawl through it). A non-water, non-mountain, non-river cell becomes marsh when its raw elevation is at most max_elevation, a river is within river_distance hexes, and a roll beats 1 - chance.",
+		"_notes": "Marsh: buildable wet land (track does not clear it, trains crawl through it). A non-water, non-mountain, non-river cell becomes marsh when the RAW value of 'field' (a fields key, normally elevation) is at most max_elevation, a river is within river_distance hexes, and a roll beats 1 - chance.",
+		"field": "elevation",
 		"max_elevation": 0.06,
 		"river_distance": 2,
 		"chance": 0.6
@@ -33,17 +67,23 @@
 
 	"rivers": {
 		"_notes": [
-			"count: the most rivers a map gets. Sources are land cells (not mountain) with raw elevation above source_elevation AND normalised hydration (0..1) above source_hydration, at least min_spacing hexes from every river cell so far.",
-			"A river flows with momentum: it keeps a smoothed heading (heading_smoothing: how much each step turns the heading towards the step taken, 0..1). Each step it picks a neighbour within max_turn_deg of the heading, scoring the neighbour's elevation minus straightness x (how straight the step is, -1..1) plus a random 0..wiggle; lowest score wins.",
+			"count: the most rivers a map gets. Sources are land cells (not mountain) with raw elevation above source_elevation AND terrain.hydration_field's 0..1 value above source_hydration, at least min_spacing hexes from every river cell so far.",
+			"A river flows with momentum: it keeps a smoothed heading (heading_smoothing: how much each step turns the heading towards the step taken, 0..1). Each step it picks a neighbour within max_turn_deg of its previous step's direction, scoring the neighbour's elevation minus straightness x (how straight the step is, -1..1) plus a random 0..wiggle; lowest score wins.",
 			"no_fold_distance: a step may not land closer than this many hexes to any of the river's own earlier cells except the one it steps from (2 = never next to its own earlier cells), so it can't fold back.",
+			"Meander: the river aims for its flow direction (a slow average of its steps: each step turns it meander_flow_smoothing of the way, 0..1, lower = steadier) rotated by meander_amplitude_deg x meander_factor x sin(phase + 2 pi x step / wavelength), and each step's score also subtracts meander_strength x cos(angle between the step and that target) (higher = the river follows the S-bends more and the terrain less; 0 = no meander); each river rolls its wavelength (steps per full S-bend) from meander_wavelength [min, max] and a random phase. meander_factor 0 = no meander, 1 = full. Steps are still limited to max_turn_deg off the previous step (60 = one hex direction per step), and the no_fold rule still applies.",
 			"A river ends when it reaches water or another river. Rivers shorter than min_length cells, or that get stuck or run past max_length steps, are dropped."
 		],
-		"count": 14,
+		"count": 12,
 		"source_elevation": 0.17,
 		"source_hydration": 0.45,
 		"min_spacing": 6,
 		"heading_smoothing": 0.5,
 		"max_turn_deg": 60,
+		"meander_factor": 1.0,
+		"meander_strength": 0.3,
+		"meander_flow_smoothing": 0.03,
+		"meander_amplitude_deg": 85,
+		"meander_wavelength": [8, 14],
 		"straightness": 0.02,
 		"wiggle": 0.03,
 		"no_fold_distance": 2,
@@ -53,21 +93,36 @@
 
 	"products": {
 		"_notes": [
-			"Product gradient maps: one noise field per resource; a town's chance to make a good depends on the field at the town. Field value = clamp((n - threshold) / (1 - threshold), 0, 1) ^ value_power * strength, n = the noise normalised to 0..1 over the map (below threshold counts 0).",
-			"defaults apply to every resource; overrides (keyed by resource id) replace any of frequency, octaves, threshold, strength for that resource.",
-			"Without a threshold override, the base threshold comes from rarity: threshold = lerp(threshold_common, threshold_rare, 1 - rarity / max rarity), so rare goods get smaller patches than common goods.",
-			"min_overlap: every tile has at least min(min_overlap, goods in the tier) goods of each tier with a value > 0. All of a tier's thresholds are lowered together by the exact amount the worst tile needs plus overlap_margin (their differences are kept; 0 = off). So threshold_common / threshold_rare only set how much larger common goods' patches are than rare ones' (raising both together changes nothing while min_overlap > 0).",
+			"Product gradient maps: 'fields' maps EVERY resource id to a key of the top-level 'fields' (\"oil\": \"oil_deposits\"), or to {field, threshold, strength} to also set that good's cut-off and a multiplier (default 1). Change which map feeds which good here; a missing entry is reported and gives a flat 0 map. A town's chance to make a good depends on the good's product map at the town.",
+			"Static fields (noise / mix): product value = clamp((n - threshold) / (1 - threshold), 0, 1) ^ value_power * strength, n = the field's 0..1 value (below threshold counts 0).",
+			"Live fields (wanted_near, or a mix of one): product value = the field's value * strength, with no threshold and no min_overlap (0 where no matching town is in reach). Upgrade offers only give a town a tier 2/3 good whose product value at the town is above 0.",
+			"Without a threshold in the entry, the base threshold comes from rarity: threshold = lerp(threshold_common, threshold_rare, 1 - rarity / max rarity), so rare goods get smaller patches than common goods.",
+			"min_overlap: every tile has at least min(min_overlap, static goods in the tier) goods of each tier with a value > 0. All of a tier's thresholds are lowered together by the exact amount the worst tile needs plus overlap_margin (their differences are kept; 0 = off). So threshold_common / threshold_rare only set how much larger common goods' patches are than rare ones' (raising both together changes nothing while min_overlap > 0).",
 			"value_power: the field value is raised to this power after the cut-off (higher = the weak outskirts fade towards 0, the cores stay strong).",
 			"town_sample_radius: a town's value is the average over its tiles and every cell within this many hexes of its centre.",
 			"Pick weight = rarity x max(fallback_weight, town value). pick_trim: goods whose weight is below pick_trim x the best weight are dropped before rolling, so far-off goods can't win by luck. fallback_weight only matters when no candidate has a value > 0 (rare with min_overlap)."
 		],
-		"defaults": { "frequency": 0.06, "octaves": 2, "strength": 1.0 },
+		"fields": {
+			"grain": "grain_land",
+			"fruit": "orchards",
+			"wood": "woodland",
+			"goods": "workshops",
+			"iron": "iron_ore",
+			"oil": "oil_deposits",
+			"crystals": "crystal_veins",
+			"planks": "planks_demand",
+			"tools": "tools_demand",
+			"chemicals": "chemicals_demand",
+			"medicine": "medicine_demand",
+			"electronics": "electronics_demand",
+			"machinery": "machinery_demand",
+			"jewelry": "jewelry_demand"
+		},
 		"threshold_common": 0.55,
 		"threshold_rare": 0.82,
 		"min_overlap": 3,
 		"overlap_margin": 0.03,
 		"value_power": 2.0,
-		"overrides": {},
 		"town_sample_radius": 2,
 		"fallback_weight": 0.02,
 		"pick_trim": 0.2

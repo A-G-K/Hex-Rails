@@ -185,6 +185,8 @@ func station_at(i: int) -> Station:
 ##   branches - multi-tile stations: at the destination, the part of the path to each other tile
 ##              of the station after it leaves the trunk (starting at the split cell); at the
 ##              origin, the path from each other tile of the station up to where it joins the trunk.
+##              Only tiles whose path is at most station.branch_max_extra tiles longer than the
+##              trunk get a branch (a departure branch also when trains can arrive on that tile).
 ## Cached until the track, the waypoints or a stop's station tiles change. Don't modify it.
 func legs(network: TrackNetwork) -> Array:
 	_ensure_routes(network)
@@ -237,37 +239,65 @@ func _ensure_routes(network: TrackNetwork) -> void:
 	if n < 2:
 		covered_key = _path_cells.hash()
 		return
+	var extra := Config.integer("station.branch_max_extra")
+	var trunks: Array = []
+	for i in n:
+		trunks.append(network.find_path(waypoints[i], waypoints[(i + 1) % n]))
+	# Arrival branches first (leg i arrives at stop i+1): to every other tile of the destination
+	# station whose path is at most station.branch_max_extra tiles longer than the trunk, so trains
+	# never drive round a town to a far tile. `reach[j]`: the tiles of stop j a train can end up on
+	# (the waypoint, station tiles on the trunk, kept arrival branches).
+	var arrivals: Array = []
+	var reach: Array = []
+	reach.resize(n)
+	for j in n:
+		reach[j] = {}
 	for i in n:
 		var j := (i + 1) % n
 		var from := waypoints[i]
 		var to := waypoints[j]
-		var trunk: Array[Vector2i] = network.find_path(from, to)
-		var leg := {"trunk": trunk, "branches": [], "cells": {}}
+		var trunk: Array[Vector2i] = trunks[i]
+		var branches: Array = []
+		var st_to: Station = stops[j]["station"] if j < stops.size() else null
+		if not trunk.is_empty():
+			reach[j][to] = true
+			var on_trunk := {}
+			for c in trunk:
+				on_trunk[c] = true
+			if st_to != null and is_instance_valid(st_to):
+				for t in st_to.tiles:
+					if on_trunk.has(t):
+						reach[j][t] = true
+					if t == to or on_trunk.has(t) or not network.has(t):
+						continue
+					var p: Array[Vector2i] = network.find_path(from, t)
+					if p.is_empty() or p.size() - trunk.size() > extra:
+						continue
+					reach[j][t] = true
+					var k := 0
+					while k + 1 < p.size() and k + 1 < trunk.size() and p[k + 1] == trunk[k + 1]:
+						k += 1
+					branches.append(p.slice(k))
+		arrivals.append(branches)
+	for i in n:
+		var from := waypoints[i]
+		var to := waypoints[(i + 1) % n]
+		var trunk: Array[Vector2i] = trunks[i]
+		var leg := {"trunk": trunk, "branches": arrivals[i], "cells": {}}
 		if not trunk.is_empty():
 			var on_trunk := {}
 			for c in trunk:
 				on_trunk[c] = true
-			# Arrival branches: to every other tile of the destination station.
-			var st_to: Station = stops[j]["station"] if j < stops.size() else null
-			if st_to != null and is_instance_valid(st_to):
-				for t in st_to.tiles:
-					if t == to or on_trunk.has(t) or not network.has(t):
-						continue
-					var p: Array[Vector2i] = network.find_path(from, t)
-					if p.is_empty():
-						continue
-					var k := 0
-					while k + 1 < p.size() and k + 1 < trunk.size() and p[k + 1] == trunk[k + 1]:
-						k += 1
-					leg["branches"].append(p.slice(k))
-			# Departure branches: from every other tile of the origin station to the trunk.
+			# Departure branches: from the other tiles of the origin station to the trunk, if at most
+			# station.branch_max_extra tiles longer than the trunk, or if trains can arrive on that
+			# tile (reach), so a train standing there always has a way back onto the line.
 			var st_from: Station = stops[i]["station"] if i < stops.size() else null
 			if st_from != null and is_instance_valid(st_from):
 				for t in st_from.tiles:
 					if t == from or on_trunk.has(t) or not network.has(t):
 						continue
 					var p: Array[Vector2i] = network.find_path(t, to)
-					if p.is_empty():
+					if p.is_empty() or (p.size() - trunk.size() > extra and not reach[i].has(t)):
 						continue
 					var k := 0
 					while k < p.size() and not on_trunk.has(p[k]):
@@ -321,6 +351,22 @@ func picks_up_nothing() -> bool:
 		if not stop_resources(i, PICKUP).is_empty():
 			return false
 	return true
+
+
+## Goods some stop of this line picks up that no stop of the line drops off (the trains would
+## carry them round for ever), sorted by resource index. The Line panel warns about these.
+func undropped_pickups() -> Array[int]:
+	var dropped := {}
+	for i in stops.size():
+		for r in stop_resources(i, DROPOFF):
+			dropped[r] = true
+	var out: Array[int] = []
+	for i in stops.size():
+		for r in stop_resources(i, PICKUP):
+			if not dropped.has(r) and not out.has(r):
+				out.append(r)
+	out.sort()
+	return out
 
 
 ## Add or remove one resource on stop i's pick-up or drop-off list. Only station stops carry cargo.

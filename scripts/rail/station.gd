@@ -1,12 +1,14 @@
 class_name Station
 extends Node2D
-## A station on one to station.max_tiles connected hex tiles (Main.place_station extends a station
-## when built next to it). Near a town it trades with that town; anywhere it can also store goods
-## dropped off by trains (an interchange). One train per tile may stand in it at a time
-## (Traffic.holder tells which).
+## A station on one or more hex tiles (no cap). A town has at most ONE station: every station tile
+## serving that town (Main.station_town_at) belongs to it, and its tiles need not touch each other.
+## A townless "Depot" grows by adjacency and its tiles stay connected (Main.place_station /
+## Main.station_extend_target / Main.bulldoze). Near a town it trades with that town; anywhere it
+## can also store goods dropped off by trains (an interchange). One train per tile may stand in it
+## at a time (Traffic.holder tells which).
 
 var display_name: String
-var cell: Vector2i        # the first tile (tiles[0]); the name label hangs under the group
+var cell: Vector2i        # the first tile (tiles[0])
 ## Every tile of the station. Main.stations maps each of these cells to this Station.
 var tiles: Array[Vector2i] = []
 ## Bumped whenever any station's tiles change (setup, add_tile, remove_tile), so route caches
@@ -79,20 +81,20 @@ func has_tile(c: Vector2i) -> bool:
 	return tiles.has(c)
 
 
-## Whether tile c could join this station: not already part of it, next to one of its tiles, the
-## group still under station.max_tiles, every tile within station.max_tiles of c (so the group
-## stays connected: c touches a tile and the tiles touch each other).
-func can_extend_with(c: Vector2i) -> bool:
-	var most := Config.integer("station.max_tiles")
-	if tiles.has(c) or tiles.size() >= most or not _connected(tiles):
+## Whether tile c could join this station. `town_at_c` is the town a station on c would serve
+## (Main.station_town_at, null away from towns). A tile serving this station's town always joins it
+## (a town has one station; its tiles need not touch). A tile serving no town joins by touching one
+## of this station's tiles (a depot stays connected that way). A tile serving another town never
+## joins (that town gets its own station). No tile cap.
+func can_extend_with(c: Vector2i, town_at_c: Town = null) -> bool:
+	if tiles.has(c):
 		return false
-	var touches := false
+	if town_at_c != null:
+		return town_at_c == town
 	for t in tiles:
-		if Hex.distance(c, t) > most:
-			return false
 		if Hex.distance(c, t) == 1:
-			touches = true
-	return touches
+			return true
+	return false
 
 
 ## Add tile c (the caller checked can_extend_with and paid).
@@ -128,6 +130,7 @@ func nearest_tile(from: Vector2i) -> Vector2i:
 
 
 
+## Whether `cells` form one connected group (depots must stay connected; Main.bulldoze checks).
 static func _connected(cells: Array[Vector2i]) -> bool:
 	if cells.size() <= 1:
 		return true
@@ -143,6 +146,17 @@ static func _connected(cells: Array[Vector2i]) -> bool:
 	return seen.size() == cells.size()
 
 
+## Every tile of every station that serves a town (cell -> true): the concrete ground WorldMap draws
+## under town stations (WorldMap.set_paved). `stations` is Main.stations (cell -> Station).
+static func paved_cells(stations: Dictionary) -> Dictionary:
+	var out := {}
+	for c in stations:
+		var st: Station = stations[c]
+		if st != null and is_instance_valid(st) and st.town != null:
+			out[c] = true
+	return out
+
+
 func storage_total() -> int:
 	return Cargo.total(storage)
 
@@ -155,14 +169,10 @@ func storage_space(r: int) -> int:
 func refresh_label() -> void:
 	_label.text = display_name
 	_label.reset_size()
-	# The name hangs under the group: centred on its tiles, below the lowest one.
-	var mid := 0.0
-	var low := 0.0
-	for t in tiles:
-		var off := Hex.center(t) - position
-		mid += off.x
-		low = maxf(low, off.y)
-	mid /= maxf(tiles.size(), 1)
+	# One name per station, under its label tile (the tile nearest the town centre; a depot's first).
+	var off := Hex.center(label_tile()) - position
+	var mid := off.x
+	var low := off.y
 	_label.position = Vector2(mid - _label.size.x * 0.5, low + LABEL_Y)
 	# Stored goods: icon + count for the biggest piles.
 	for ch in _contents_row.get_children():
@@ -189,6 +199,20 @@ func refresh_label() -> void:
 		_contents_row.add_child(more)
 	_contents.reset_size()
 	_contents.position = Vector2(mid - _contents.size.x * 0.5, low + CONTENTS_Y)
+
+
+## The tile the name label hangs under: the one nearest the town's centre (ties: the earlier
+## tile), or tiles[0] for a depot.
+func label_tile() -> Vector2i:
+	if tiles.is_empty():
+		return cell
+	if town == null:
+		return tiles[0]
+	var best := tiles[0]
+	for t in tiles:
+		if Hex.distance(t, town.center) < Hex.distance(best, town.center):
+			best = t
+	return best
 
 
 ## Stored goods shown on the map (townless stations only; a town's are on its TownLabel), {res: units}.

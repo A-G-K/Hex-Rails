@@ -3,6 +3,30 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.8 (2026-12-20)
+
+- **Pick a town to upgrade:** towns no longer grow on their own. At the start of each year (from year 2; year 3 on
+  Challenging) you get 3 towns to choose from, each showing the tier 2 or 3 good it would start making and which town
+  will need it (clicking a card rings both towns). Accept one and it levels up, and that town starts wanting the good. Towns' wants and production now stay the same every year.
+- **Pick a contract:** instead of the game choosing must-have towns, you choose 1 of 3 contracts each year. Each card
+  shows the town, how many of its wants you must fill, and how far the nearest producer of each one is. Contracts add
+  up over the years.
+- **Hide / Show:** both choices dock at the bottom of the screen. Press Hide to look around the map, Show to bring
+  them back. Clicking a card moves the camera to that town and highlights it.
+- **One station per town:** a town's station has no tile limit and its tiles no longer need to touch. Any station
+  tile you build next to a town joins that town's station. Town station tiles sit on concrete, and opening a station
+  outlines all its tiles.
+- **Where goods come from:** raw goods follow terrain maps (fertile, wet land for grain, mineral ground for iron, oil has
+  its own map). Tier 2 and 3 goods can only appear near towns that want what they are made from (planks near towns that want
+  wood).
+- **Winding rivers:** rivers meander in S-bends and are drawn as smooth curves.
+- **Pickup warning:** after you close the cargo setup screen, a line that picks up a good but never drops it off
+  shows an amber warning in its panel and a "!" in the line list.
+- **Trains behind each other always queue:** a train following another the same way no longer slows both down by
+  passing through it, also when the one ahead is stopped at a station or turning off.
+- **Rare goods glow:** tier 2 goods have a faint blue glow, tier 3 goods a purple one, and their tooltips say how rare
+  they are.
+
 ## v0.2.7 (2026-12-18)
 
 - **Lines start with a train:** creating a line buys its first train straight away (you need the money for it).

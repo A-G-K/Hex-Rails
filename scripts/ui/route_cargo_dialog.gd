@@ -13,7 +13,8 @@ extends PanelContainer
 ## (MoreGoods_<kind>_<stop>) that expands the flow to every good ("Show less" folds it again).
 ## Clicking an icon toggles it (Main.toggle_stop_resource) and stays here. Stops are not edited
 ## here: use the line panel's Redraw and stop arrows. "Done ✓" (SetupDone) ends
-## setup. Opening it pauses the game (Main.open_line_setup); counts refresh live and include the
+## setup. No pickup warning here while you edit: the line panel and line list show it once this
+## screen is closed (LinePickupWarning, PickupWarning). Opening it pauses the game (Main.open_line_setup); counts refresh live and include the
 ## town's shared stock. The Hud centres it and hides the line panel while it is open.
 
 const STATION_WIDTH := 190.0
@@ -403,11 +404,11 @@ func refresh() -> bool:
 			var n := pickup_count(line, i, b.res)
 			var makes: bool = st.town != null and st.town.production.has(b.res)
 			b.set_badge("%d (makes)" % n if makes else str(n))
-			b.tooltip_text = UiKit.tip("%s: %d waiting here. Click to pick it up at this stop.%s" % [GameData.res_name(b.res), n,
-				(" This town makes %s." % Town.per_year_text(st.town.production[b.res])) if makes else ""])
+			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s: %d waiting here. Click to pick it up at this stop.%s" % [GameData.res_name(b.res), n,
+				(" This town makes %s." % Town.per_year_text(st.town.production[b.res])) if makes else ""]))
 		else:
 			var w := is_wanted(line, i, b.res)
 			b.set_badge("(wanted)" if w else "")
-			b.tooltip_text = UiKit.tip("%s%s. Click to drop it off at this stop." % [GameData.res_name(b.res),
-				(": the town wants it (%d left this year)" % st.town.wanted(b.res)) if w else ""])
+			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s%s. Click to drop it off at this stop." % [GameData.res_name(b.res),
+				(": the town wants it (%d left this year)" % st.town.wanted(b.res)) if w else ""]))
 	return true

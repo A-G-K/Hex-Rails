@@ -116,14 +116,20 @@ static func distance_bonus(origin: Vector2i, dest: Vector2i) -> float:
 	return 1.0 + Hex.distance(origin, dest) / Config.num("trade.distance_bonus_per_tiles")
 
 
+## A good's icon, tinted (on self_modulate, so callers may still set modulate, and the tier glow
+## child keeps its own colour), with its tier glow (TierGlow.apply: tier 2 blue, tier 3 purple) and a
+## tooltip naming it ("Planks\nTier 2 · rare"; shown where the caller lets the mouse through).
 static func make_icon(r: int, size: int = 22) -> TextureRect:
 	var tr := TextureRect.new()
 	tr.texture = load(Config.resources[r]["icon"])
-	tr.modulate = Config.resources[r]["tint"]
+	tr.self_modulate = Config.resources[r]["tint"]
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.custom_minimum_size = Vector2(size, size)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tier_note := TierGlow.tier_text(r)
+	tr.tooltip_text = UiKit.tip(res_name(r) + ("\n" + tier_note if tier_note != "" else ""))
+	TierGlow.apply(tr, r)
 	return tr
 
 

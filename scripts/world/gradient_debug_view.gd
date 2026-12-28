@@ -1,7 +1,9 @@
 class_name GradientDebugView
 extends Node2D
 ## Debug overlay: one GradientMaps field drawn as a translucent heatmap over every cell
-## (elevation dark brown → white, hydration faint → strong blue). A product field draws its patch
+## (elevation dark brown → white, hydration faint → strong blue, any other source, mix or
+## wanted_near field faint → strong green). A live field (GradientMaps.is_live) is refreshed from
+## the towns before it is drawn. A product field draws its patch
 ## (value > 0) in the resource tint, brightened with sqrt so weak edges still show, outlined in
 ## the tint, and every cell under the cut-off in faint grey that follows the noise, so the whole
 ## field is visible. ALL_KEY draws every product's patches together (overlaps blend).
@@ -26,9 +28,14 @@ func _init(map: WorldMap) -> void:
 	visible = false
 
 
-## Shows the field `key` (a GradientMaps key, or ALL_KEY); "" hides the overlay.
+## Shows the field `key` (a GradientMaps key, or ALL_KEY); "" hides the overlay. Showing a live
+## field (or ALL_KEY) refreshes the live fields from the towns, even when the key is unchanged.
 func show_map(key: String) -> void:
-	if key == _key:
+	var g: GradientMaps = _map.gradients if _map != null else null
+	var live := g != null and (key == ALL_KEY or g.is_live(key))
+	if live:
+		g.refresh_demand_fields(_map)
+	if key == _key and not live:
 		return
 	_key = key
 	visible = key != ""
@@ -72,6 +79,11 @@ func _draw() -> void:
 				_draw_patch(g, key, product_tint(key), ALL_ALPHA, ALL_ALPHA)
 		_:
 			if not g.is_product(_key):
+				for i in Hex.W * Hex.H:
+					var c := Hex.cell(i)
+					var v := g.value(_key, c)
+					draw_colored_polygon(Hex.corners(Hex.center(c)),
+						Color(0.15, 0.75, 0.25, lerpf(0.05, 0.8, v)))
 				return
 			var th := g.threshold(_key)
 			for i in Hex.W * Hex.H:

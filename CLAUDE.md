@@ -75,7 +75,7 @@ scenes/main.tscn     single Node2D -> scripts/main.gd; everything else is built 
 scripts/
   main.gd            composition root, game loop, ALL player actions
   core/              config, settings (user://settings.cfg), game_data, hex, sfx   (pure static helpers)
-  world/             world map, generation, gradient maps (+ debug heatmap), towns, town labels, quotas
+  world/             world map, generation, gradient fields (+ debug heatmap), towns, town labels, quotas (contracts), upgrades
   rail/              track network, tiles (each bobs under a train), train lines + overlay, stations, trains, cargo, logistics
   economy/           economy
   ui/                HUD, UiKit and every panel/dialog (files listed in IMPLEMENTATION.md's Scripts table)
@@ -103,7 +103,7 @@ easy to break:
 
 - **All player actions are methods on `main.gd`** (`place_track`, `place_station`, `bulldoze`, `create_line`,
   `delete_line`, `redraw_line`, `reorder_waypoint`, `set_line_color`, `focus_line`, `focus_cell`, `buy_line_train`, `sell_line_train`,
-  `toggle_stop_resource(line, i, kind, r)`, `open_line_setup`, `select_line`, `select_line_at`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns` (ends the new-town showcase), `show_debug_map`,
+  `toggle_stop_resource(line, i, kind, r)`, `open_line_setup`, `select_line`, `select_line_at`, selection, `toggle_finances`, `continue_after_year`, `close_new_towns` (ends the new-town showcase), `choose_upgrade(i)`, `choose_contract(i)`, `set_choices_hidden`, `focus_choice`, `show_debug_map`,
   `cycle_speed`, `restart`, `open_train_setup`, `confirm_sell_train`, `continue_endless`, `set_difficulty`,
   `close_resource_changes`, `toggle_settings`, `set_ui_size`, `set_volume`). Input, panels, the bot and the tests all call them. Never put game rules in UI or
   input code.
@@ -113,11 +113,11 @@ easy to break:
   `main.sim_delta(delta)` (0 while paused, ×2, ×4). The camera, input, UI and effects use real `delta`. Don't use
   `Engine.time_scale` (the tests' `U.run_until` sets it) or tree pause (the year dialog uses it).
 - **Year end** pauses the tree. Only `PROCESS_MODE_ALWAYS` nodes run then: `Sfx`, `ScreenBob` and every
-  `ModalDialog` (`YearDialog`, `WinDialog`, `QuotaFailedDialog`, confirms; the year-start banners are a showcase, not dialogs, and lock input via `Main.input_locked()`). Every open `ModalDialog` also sets game speed
+  `ModalDialog` (`YearDialog`, `WinDialog`, `QuotaFailedDialog`, confirms; the year-start banners are a showcase, not dialogs, and lock input via `Main.input_locked()`; so does the upgrade/contract `ChoicePanel` while shown, and `set_speed` refuses to unpause while a choice is pending). Every open `ModalDialog` also sets game speed
   to 0 (`Main.push_modal_pause`/`pop_modal_pause`, counted).
 - **Train lines (v0.2.5):** trains belong to a `TrainLine` and loop its waypoints; there are no signs, no Train
   tool and no stop picking. Trains are bought only from the Line panel (`buy_line_train`). `Main.stations` has one
-  entry per station TILE (stations span up to `station.max_tiles`); use `Main.station_list()` for unique stations.
+  entry per station TILE (a town's station has any number of tiles); use `Main.station_list()` for unique stations.
 - **Train path:** trains go from anchor to shared edge midpoint to the next anchor (`network.anchor(c)`,
   `TrackNetwork.edge_mid`), not centre to centre, because chord tiles are drawn straight between edge midpoints.
   Stations and the hover outline stay at `Hex.center`. Trains plan each leg once with `network.find_path` (fastest, same both ways) and re-plan
@@ -133,6 +133,8 @@ easy to break:
   - A cargo lot is `{res, n, origin}`, always handled through `Cargo.*`. `origin` drives the distance bonus.
   - A line stop is `{station (null = plain waypoint), pickup:{res:true}, dropoff:{res:true}}`, parallel to
     `line.waypoints`. Read it via `line.stop_resources(i, TrainLine.PICKUP|DROPOFF)`.
+  - Station tiles: a town has one station whose tiles need not touch (no cap, v0.2.8); join rules live in
+    `Main.station_extend_target`. Call `Main._refresh_paved()` after any station tile change (concrete ground).
   - Track mutations go through `TrackNetwork._touch()`, which invalidates the path cache.
   - Money moves only through `Economy.spend/refund/earn/pay_year_end`. `test_all` checks this every frame.
 
@@ -163,7 +165,7 @@ easy to break:
    `LineDelete`, `LineFocus`, `LineColor`, `LineStop<i>`, `LineStopUp<i>`, `LineStopDown<i>`, `LineTrainsToggle`,
    `LineConfigureCargo`, `LineStopRemove<i>`, `LineAddStop`, `LineStatsTable`, `LineExpenses`, `LineTrain<n>`, `LineWarning`, `LineWarnBuy`, `LineAddStopFirst`, `LineInsertStop<i>`, `StationLine<n>`, `ModeHintCancel`, `ModeHintDone`, `SetupDone`, `SetupRow<i>`,
    `MoreGoods_<kind>_<stop>`, `<pickup|dropoff>_<stop>_<res>`, `DialogButton`, `NewTownBanner`, `ConfirmYes`, `ConfirmNo`, `WinRestart`,
-   `WinContinue`, `TownChangeBanner`, `Difficulty_<preset>` (`casual`, `normal`, `challenging`), `QuotaTownBanner`, `QuotaRestart`, `SettingsButton`, `DebugMapsButton`, `DebugFps`, `DebugMapValue` (debug builds only),
+   `WinContinue`, `TownChangeBanner`, `Difficulty_<preset>` (`casual`, `normal`, `challenging`), `QuotaRestart`, `ChoiceCard<i>`, `ChoiceAccept<i>`, `ChoiceHide`, `ChoiceShow`, `LinePickupWarning`, `PickupWarning`, `SettingsButton`, `DebugMapsButton`, `DebugFps`, `DebugMapValue` (debug builds only),
    `SettingsUiScale`, `SettingsVolume`, `CloseSettings`, `Icons8Credit`, `ControlsHelp`, the toolbar buttons
    `Tool_<Name>` (from `Hud.tool_button_name`; they have no text), and the speed buttons `Speed0`, `Speed1`,
    `Speed2`, `Speed4` (from `SpeedBar.button_name`; `Speed0` is pause).

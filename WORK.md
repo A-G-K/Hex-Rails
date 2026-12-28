@@ -1798,3 +1798,33 @@ Asked: always use Opus at medium effort when implementing.
   tier 2 ≈0, tier 3 all 0 (only its single n = 0 tiles miss; town values average, so negligible). Build 113 ms.
 - `mapgen.json` products: new `min_overlap` 3, `overlap_margin` 0.03, `value_power` 2.0, `pick_trim` 0.2; notes rewritten.
 - Import check clean. No tests.
+
+## 2026-12-20: v0.2.8 (need-to-change-v0.2.8: upgrades, contracts, stations, gradient fields, rivers, warnings, tier glow)
+- **Why:** the user's v0.2.8 list. Implemented by 3 Paseo agents (world / rail / ui); the main agent applied the rail `main.gd` snippet and restored the `.import` files that a Godot 4.4 `--import` run had rewritten.
+- **World:** `gradient_maps.gd` rewritten to be config-driven (`mapgen.fields`: noise / mix / live `wanted_near`); terrain, marsh and products read fields by key; new `upgrades.gd` (`Upgrades`); `quotas.gd` `roll_year` → `roll_offers` / `accept_offer` / `nearest_producer_distance`; `town.gd` growth removed, demand constant; `world_map.gd` `set_paved` (concrete), `river_paths` + Catmull-Rom rivers; `world_gen.gd` meander; `gradient_debug_view.gd` draws every field.
+- **Rail:** `station.gd` (no cap, `can_extend_with(c, town)`, `paved_cells`, `label_tile`), `train_line.gd` (`branch_max_extra` branch filter, `undropped_pickups`), `train.gd` (off-route tiles skipped, badge halo).
+- **UI:** `main.gd` year-start choice flow (`choose_upgrade`, `choose_contract`, `set_choices_hidden`, `choice_pending`; quota showcase removed); new `ui/choice_panel.gd`, `ui/tier_glow.gd` + `.gdshader`; pickup warnings in `line_panel`, `route_cargo_dialog`, `line_list`; `hud.gd` choice panel and grouped debug Maps menu; `build_controller.gd` town highlight + station tile outlines; `game_data.make_icon` glow.
+- **Config:** `station.max_tiles` 3 → removed (`branch_max_extra` 6); `quota.towns_min/max` → `quota.choices` 3, `picks_per_year` 1; `town.want/make_growth_factor` 0.3 → removed; `upgrade.start_year` 2 (challenging 3), `upgrade.choices` 3; `ui.tier_glow_*`. mapgen: `jungle_hydration`/`forest_hydration` → `jungle_above` 0.69 / `forest_above` 0.55; `rivers.count` 14 → 12; meander strength 0.3, smoothing 0.03, amplitude 85°, wavelength [8, 14].
+- **Measured (12 maps, /tmp scripts):** terrain shares within ~1.5 pts of v0.2.7 (river 1.9 → 2.4%); river sinuosity 1.14 → 1.56. Choice strip fits 1280×720 at 100% and 150% UI.
+- **Tests:** none run or added. Stale: `test_game.gd:42` (`station.max_tiles`), `test_game.gd` ~254–279 and `test_edge.gd` ~156 (`deliveries_needed`); see IMPLEMENTATION.md test table.
+
+## 2026-12-20: v0.2.8 follow-up: same-way trains no longer pass; pickup warning after setup closes
+- Bug: trains going the same way could pair up to pass and slow each other. Causes: `_goes_our_way` called a stopped train ahead (heading NO_CELL) or one turning off our path "not our way", so mixed deadlocks let the follower pass; unmet head-on pass pairs survived (up to 3 × block_timeout) after both re-planned the same way; the station-tile branch called `deadlocked` without the same-way filter.
+- `train.gd`: new `_queues_behind(path, b)` (same-way unless b heads toward us) and `_queues_behind_tile(c, b)`; used for wait records, `_should_pass`, the station-tile and split-tile waits, and `allow_pass`. `_detour` / `_opposing` keep `_goes_our_way`.
+- `traffic.gd`: `allow_pass(a, b, same_way := false)` stores the flag; `update` drops unmet unflagged pairs when `_runs_same_way` (≥2 shared upcoming tiles, same order).
+- Request: show the pickup warning only after closing the configure screen. `route_cargo_dialog.gd`: `SetupPickupWarning` removed. `line_panel.gd` / `line_list.gd` hide the warning / "!" while `Main.setup_line == line` (`_shown_pickups`, part of `_layout_key`). CLAUDE.md rule 4: `SetupPickupWarning` removed.
+- Import check clean. No tests run; not playtested.
+
+## 2026-12-20: v0.2.8 follow-up: upgrade cards name the buyer town
+- Request: when choosing what a town will make, show which town will need it, like a contract (user chose: shown only, not binding).
+- `world_map.gd`: new `pick_buyer(r, producer)` (nearest town already wanting r; else far third with `town.growth_far_want_chance`, else nearest with a free want slot; null if none). `add_far_want` now unused (kept).
+- `upgrades.gd`: offers carry `buyer`; `apply` adds the buyer's permanent want before `grew`; `pending_want` only when there is no buyer (first tier 2 good included).
+- `choice_panel.gd`: "Needed by <flag> <Town> (N tiles)" row (CONTRACT_COLOR); rows can hold a town and a second caption (`label2`/`icons2`/`color2`); "Makes:" and "Wants:" share one row so the strip still fits 720p at 150% UI (cards 334×228; a very long buyer name may wrap).
+- `build_controller.gd`: `highlight_buyer` + `BUYER_GLOW` ring (`_draw_town_glow(town, tint)`); `main.gd` `focus_choice` sets it, cleared with the town highlight.
+- No config changes. Import check clean; no tests run; not seen on screen.
+
+## 2026-12-20: v0.2.8 follow-up: rivers no longer drawn onto ocean tiles
+- Bug: the new curved river drawing ran each curve through the centre of the water cell the river flows into and capped it there, painting a river tile into the sea (generation itself never marks water cells as river).
+- `world_map.gd`: new `river_curve(path)` and `_river_ends_in_water(path)`; a river ending in water ends at the shared edge midpoint with its last land cell, without round caps there; joins to another river unchanged.
+- Measured on 10 maps (/tmp script): curve points > 4 px inside water 424 → 0 (120 rivers, 116 ending in water).
+- No config changes. Import check clean; no tests run.

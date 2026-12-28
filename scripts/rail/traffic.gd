@@ -20,12 +20,15 @@ extends Node
 ## Passing: two trains in a pass pair (allow_pass) ignore each other's tiles and slow down to
 ## train.passing_speed_factor once the partner is on their next tiles (Train.conflict_distance).
 ## Trains pair up only when waiting can never resolve the block (Train._should_pass): on a deadlock
-## (head-on trains on single track meet one) - a follower queued behind a train going the same way
-## only on a deadlock made entirely of such follows - or after waiting train.block_timeout for a
-## blocker stuck for good (no route / idle). A pair is dropped as soon as the two trains
-## share no tile and their upcoming tiles (occupied tiles + Train.upcoming_tiles) no longer
-## overlap, once they have shared a tile and separated again, or after 3 × block_timeout without
-## meeting. The first time a pair actually shares a tile, both trains keep passing speed for at
+## (head-on trains on single track meet one) - a follower queued behind a train that isn't coming
+## toward it (Train._queues_behind) only on a deadlock made entirely of such follows - or after
+## waiting train.block_timeout for a blocker stuck for good (no route / idle). A pair is dropped as
+## soon as the two trains share no tile and their upcoming tiles (occupied tiles +
+## Train.upcoming_tiles) no longer overlap, once they have shared a tile and separated again, after
+## 3 × block_timeout without meeting, or - before they meet - once they run the same way along shared
+## track (_runs_same_way; e.g. one re-planned after a head-on pair formed), so the rear train queues
+## instead of driving through the one ahead. Pairs made for an all-same-way deadlock
+## (allow_pass(..., same_way = true)) are kept, since they exist to let a follower through. The first time a pair actually shares a tile, both trains keep passing speed for at
 ## least train.passing_min_seconds (begin_pass_slow, pass_slow).
 
 const NO_CELL := Vector2i(-1, -1)
@@ -85,6 +88,8 @@ func update(delta := 0.0) -> void:
 			begin_pass_slow(p["a"], p["b"])
 		elif p["met"] or not _shares(_ahead(p["a"], occ[p["a"]]), _ahead(p["b"], occ[p["b"]])):
 			_pairs.erase(k)  # separated again, or no longer on course to meet
+		elif not p.get("same_way", false) and _runs_same_way(p["a"], p["b"]):
+			_pairs.erase(k)  # now one behind the other going the same way: queue, don't pass
 		else:
 			p["age"] += delta
 			if p["age"] > 3.0 * Config.num("train.block_timeout"):
@@ -118,6 +123,24 @@ func _ahead(t: Train, occupied: Dictionary) -> Dictionary:
 	for c in t.upcoming_tiles():
 		out[c] = true
 	return out
+
+
+## Whether trains a and b run the same way over shared track: at least 2 tiles lie on both
+## trains' upcoming tiles (Train.upcoming_tiles: own tile, heading, plan ahead), reached in the same
+## order by both. Head-on trains reach the shared tiles in opposite orders.
+func _runs_same_way(a: Train, b: Train) -> bool:
+	var ua := a.upcoming_tiles()
+	var ub := b.upcoming_tiles()
+	var first := -1  # index in ub of the first shared tile (in a's order)
+	for c in ua:
+		var j := ub.find(c)
+		if j < 0:
+			continue
+		if first < 0:
+			first = j
+		elif j != first:
+			return j > first
+	return false
 
 
 func _shares(a: Dictionary, b: Dictionary) -> bool:
@@ -216,10 +239,12 @@ func passing(a: Train, b: Train) -> bool:
 	return _pairs.has(_key(a, b))
 
 
-func allow_pass(a: Train, b: Train) -> void:
+## `same_way`: the pass breaks an all-same-way deadlock (a follower passing the train ahead), so
+## update() must not drop it for running the same way.
+func allow_pass(a: Train, b: Train, same_way := false) -> void:
 	var k := _key(a, b)
 	if not _pairs.has(k):
-		_pairs[k] = {"a": a, "b": b, "met": false, "age": 0.0}
+		_pairs[k] = {"a": a, "b": b, "met": false, "age": 0.0, "same_way": same_way}
 	_waits.erase(a)
 	if _waits.get(b) == a:
 		_waits.erase(b)

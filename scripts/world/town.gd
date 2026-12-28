@@ -1,7 +1,8 @@
 class_name Town
 extends RefCounted
-## A town: produces some resources, demands others, and grows as it is supplied.
-## Growing unlocks tier 2 then tier 3 goods (see "town.growth" in config.json).
+## A town: produces some resources and demands others, the same amounts every year. It levels up
+## only through the year-start upgrade choice (Upgrades.apply), which unlocks a tier 2 then a
+## tier 3 product (see "town.growth" and "upgrade" in config.json).
 
 signal changed
 signal grew(step: Dictionary)
@@ -13,7 +14,7 @@ var center: Vector2i
 var tiles: Array[Vector2i] = []
 var level := 1
 var role: int = Role.CONSUMER  # CONSUMER wants more than it makes, PRODUCER makes more than it wants
-var delivered := 0     # units of demanded goods received, drives growth
+var delivered := 0     # units of demanded goods received, all game (a stat; no longer drives growth)
 var production := {}   # res -> whole units made per year (one batch)
 var stock := {}        # res -> int units waiting for pickup (the batch, refilled at year end)
 var demand := {}       # res -> int units still wanted this year
@@ -36,8 +37,13 @@ var flag := {}
 ## The map this town is on (set by WorldMap.add_town); used for the first-tier-2 rule.
 var map: WorldMap
 ## res -> units the town bought this year (Town.accept adds; reset by refill_demand). Decides
-## want_satisfied (must-have quotas) and how much each want grows at year end.
+## want_satisfied (must-have quotas).
 var bought := {}
+## res -> units the town bought all game (never reset; wanted_near fields with count "bought").
+var bought_all := {}
+## Units the town bought last year, all goods together (set by refill_demand before `bought` is
+## cleared). Weights the year-start upgrade offers (Upgrades.roll_offers).
+var last_year_bought_total := 0
 ## Must-have quota: how many of its wants must be satisfied this year (0 = none). Mirrors
 ## Main.quotas (set by Quotas) so the town label can show it.
 var quota_need := 0
@@ -47,7 +53,7 @@ var quota_need := 0
 ## sets the role (`new_role` < 0 rolls it with town.producer_chance) and rolls the tier 1
 ## products (weighted by the product gradient maps at the town, see pick_product). Wants come later, from roll_wants, once every town's products are known.
 func roll_makes(new_role := -1) -> void:
-	for d in [production, stock, demand, demand_year, demand_cap, permanent, bought]:
+	for d in [production, stock, demand, demand_year, demand_cap, permanent, bought, bought_all]:
 		d.clear()
 	if new_role < 0:
 		role = Role.PRODUCER if randf() < Config.num("town.producer_chance") else Role.CONSUMER
@@ -102,6 +108,16 @@ func role_key() -> String:
 
 func role_name() -> String:
 	return role_key().capitalize()
+
+
+## Adds r as a product with a fresh yearly batch (Upgrades.apply). False if the town already makes
+## it or has no room (can_add_make).
+func add_product(r: int) -> bool:
+	if production.has(r) or not can_add_make():
+		return false
+	_add_production(r)
+	changed.emit()
+	return true
 
 
 func _add_production(r: int) -> void:
@@ -177,31 +193,25 @@ static func per_year_text(n: int) -> String:
 
 
 ## Per-frame hook. Nothing accrues continuously any more: produced stock is a yearly batch
-## (refill_demand), demand is refilled once a year too, and growth waits for the year end.
+## (refill_demand) and demand is refilled once a year too.
 func tick(_delta: float) -> void:
 	pass
 
 
-## Year end (called by Main._finish_year, before check_growth): wants and makes grow with how
-## well they were served. Each product's batch becomes old × (1 + town.make_growth_factor × share
-## of last year's batch picked up), and each want's yearly amount old × (1 + town.want_growth_factor
-## × share of last year's amount bought), both rounded to town.amount_step (at least one step).
-## The stock is replaced by the new batch (leftover dropped), demand refilled, `bought` cleared.
-## The inventory (`storage`) is NOT touched and carries into the new year.
+## Year end (called by Main._finish_year): towns stay constant. Every product's stock is
+## replaced by the same yearly batch (leftover dropped) and every want refilled to the same
+## yearly amount. last_year_bought_total records what the town bought this year, then `bought`
+## is cleared. The inventory (`storage`) is NOT touched and carries into the new year.
 func refill_demand() -> void:
-	var make_f := Config.num("town.make_growth_factor")
-	var want_f := Config.num("town.want_growth_factor")
 	for r in production:
-		var old := int(production[r])
-		var picked := clampf(float(old - int(stock[r])) / maxf(1.0, old), 0.0, 1.0)
-		production[r] = _to_step(old * (1.0 + make_f * picked))
 		stock[r] = production[r]
 	for r in demand:
-		var cap := int(demand_cap[r])
-		var got := clampf(float(bought.get(r, 0)) / maxf(1.0, cap), 0.0, 1.0)
-		demand_year[r] = _to_step(int(demand_year[r]) * (1.0 + want_f * got))
 		demand_cap[r] = _quota(r)
 		demand[r] = demand_cap[r]
+	var total := 0
+	for r in bought:
+		total += int(bought[r])
+	last_year_bought_total = total
 	bought.clear()
 	changed.emit()
 
@@ -243,8 +253,8 @@ func take(r: int, amount: int) -> int:
 	return n
 
 
-## Deliver up to `amount` units; returns how many the town accepted. Only counts them: growth
-## happens at year end (check_growth).
+## Deliver up to `amount` units; returns how many the town accepted (counted in bought,
+## bought_all and delivered).
 func accept(r: int, amount: int) -> int:
 	if not demand.has(r) or amount <= 0:
 		return 0
@@ -252,6 +262,7 @@ func accept(r: int, amount: int) -> int:
 	demand[r] -= n
 	delivered += n
 	bought[r] = int(bought.get(r, 0)) + n
+	bought_all[r] = int(bought_all.get(r, 0)) + n
 	return n
 
 
@@ -259,69 +270,10 @@ func wanted(r: int) -> int:
 	return int(demand.get(r, 0))
 
 
-## The next growth step from config, or {} at max level.
+## The next level's step from config town.growth ({level, new_buildings, unlocks_tier}), or {}
+## at max level.
 func next_growth() -> Dictionary:
 	for step: Dictionary in Config.value("town.growth"):
 		if int(step["level"]) == level + 1:
 			return step
 	return {}
-
-
-## Year end (Main._finish_year, after refill_demand): level up for every growth step whose
-## deliveries_needed has been reached. Returns true if the town grew.
-func check_growth() -> bool:
-	var grew_any := false
-	var step := next_growth()
-	while not step.is_empty() and delivered >= int(step["deliveries_needed"]):
-		_grow(step)
-		grew_any = true
-		step = next_growth()
-	return grew_any
-
-
-## Levels up to `step`. The new good is a product (always for the map's first tier 2 product,
-## else with the step's produce_chance) or a want (only of a good some town already makes). If
-## that kind doesn't fit (can_add_make / can_add_want) or has nothing to pick, the other kind is
-## tried; if neither works the town levels up with no new good.
-func _grow(step: Dictionary) -> void:
-	level = int(step["level"])
-	var t := int(step["unlocks_tier"])
-	var first := t == 2 and map != null and can_add_make() and map.claim_first_tier2()
-	var own := production.keys() + demand.keys()
-	var make_first := first or randf() < float(step.get("produce_chance", 0.5))
-	if make_first:
-		if not _grow_make(t, own, first):
-			_grow_want(t, own)
-	elif not _grow_want(t, own):
-		_grow_make(t, own, false)
-	grew.emit(step)
-	changed.emit()
-
-
-## Growth's new product of tier t (see _grow). `first` = the map's first tier 2 product, which
-## the next new town must want. False when the town is full or nothing is left to pick.
-func _grow_make(t: int, own: Array, first: bool) -> bool:
-	if not can_add_make():
-		return false
-	var r := pick_product(t, own)
-	if r < 0:
-		return false
-	_add_production(r)
-	if first:
-		map.pending_want = r  # the next new town must want this new product
-	elif map != null and randf() < Config.num("town.growth_far_want_chance"):
-		map.add_far_want(r, self)  # else ensure_makes_wanted picks the nearest town
-	return true
-
-
-## Growth's new permanent want of tier t (see _grow): only a good some town already makes. False
-## when the town is full or nothing is left to pick.
-func _grow_want(t: int, own: Array) -> bool:
-	if not can_add_want():
-		return false
-	var pool: Array = map.wantable_goods(t) if map != null else []
-	var w := GameData.pick_weighted_from(pool, own)
-	if w < 0:
-		return false
-	_add_demand(w, true)
-	return true

@@ -9,8 +9,9 @@ extends CanvasLayer
 ## frame and cursor icon (ToolCursor).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
 ## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, WinDialog
-## and QuotaFailedDialog (all ModalDialog), plus show_confirm; the new-town and must-have quota
-## showcases show a NewTownBanner (TownChangeBanner for town changes, QuotaTownBanner for quotas);
+## and QuotaFailedDialog (all ModalDialog), plus show_confirm; the new-town and town-changes
+## showcases show a NewTownBanner (TownChangeBanner for town changes); the year-start town upgrade
+## and contract choices show a ChoicePanel (bottom-centre, above the toolbar);
 ## a line's Cargo button opens the setup screen (RouteCargoDialog).
 
 var main  # Main node
@@ -18,7 +19,11 @@ var main  # Main node
 var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
-var new_town_banner: NewTownBanner  # the new-town, town-changes or quota showcase's banner (Main drives it), or null
+var new_town_banner: NewTownBanner  # the new-town or town-changes showcase's banner (Main drives it), or null
+## The year-start choice (town upgrade or contract, Main drives it), or null; ChoiceBlocker under it
+## swallows HUD clicks while it is shown (not while hidden).
+var choice_panel: ChoicePanel
+var choice_blocker: Control
 ## Transparent full-screen Control under the showcase banner (node InputBlocker): while a showcase
 ## runs it swallows every click on the HUD, and a click skips to the next banner. Null otherwise.
 var input_blocker: Control
@@ -387,8 +392,9 @@ func _build_settings_button() -> void:
 		_build_debug_maps_button()
 
 
-## Debug builds only: "Maps ▾" (DebugMapsButton) right of SettingsButton. Its menu lists "Off" and
-## every gradient map (WorldMap.gradients); picking one calls Main.show_debug_map.
+## Debug builds only: "Maps ▾" (DebugMapsButton) right of SettingsButton. Its menu lists "Off",
+## "All products" and every gradient map (WorldMap.gradients) grouped under section headers
+## (GradientMaps.group); picking one calls Main.show_debug_map.
 func _build_debug_maps_button() -> void:
 	var b := MenuButton.new()
 	b.name = "DebugMapsButton"
@@ -412,9 +418,22 @@ func _build_debug_maps_button() -> void:
 		keys.append(GradientDebugView.ALL_KEY)
 		var g = main.world.get("gradients")
 		if g != null:
+			# Grouped by GradientMaps.group(key) ("Sources", "Mixes", "Tier 1", "Tier 2+"), each under
+			# a section header, groups in order of first appearance.
+			var groups: Array[String] = []
+			var by_group := {}
 			for k in g.keys():
-				popup.add_item(g.label(k), keys.size())
-				keys.append(k))
+				var grp := str(g.group(k)) if g.has_method("group") else ""
+				if not by_group.has(grp):
+					by_group[grp] = []
+					groups.append(grp)
+				by_group[grp].append(k)
+			for grp in groups:
+				if grp != "":
+					popup.add_separator(grp)
+				for k in by_group[grp]:
+					popup.add_item(g.label(k), keys.size())
+					keys.append(k))
 	popup.id_pressed.connect(func(id: int):
 		if id >= 0 and id < keys.size():
 			main.show_debug_map(keys[id]))
@@ -531,6 +550,7 @@ func _on_resized() -> void:
 	relayout_cargo_setup()
 	relayout_mode_hint()
 	_place_new_town_banner.call_deferred()
+	_place_choice_panel.call_deferred()
 	if _toast and _toast.modulate.a > 0.01:
 		toast(_toast.text)
 	if finance_panel:
@@ -696,7 +716,7 @@ func update_top() -> void:
 func _update_start_hint() -> void:
 	var show: bool = main.awaiting_year_start and main.speed == 0.0 and main.get_tree().paused == false \
 		and new_town_banner == null and dialog == null \
-		and quota_failed_dialog == null
+		and quota_failed_dialog == null and choice_panel == null
 	_start_hint.visible = show
 	if show:
 		_start_hint.reset_size()
@@ -967,12 +987,6 @@ func show_new_town_banner(town: Town, on_done: Callable) -> void:
 	_show_banner(NewTownBanner.new(town, on_done))
 
 
-## The quota showcase's banner (Main._show_next_quota_town): "MUST-HAVE QUOTA" for `town` with its
-## `need` (NewTownBanner.quota_banner, node QuotaTownBanner), in the same slot and place.
-func show_quota_town_banner(town: Town, need: int, on_done: Callable) -> void:
-	_show_banner(NewTownBanner.quota_banner(town, need, on_done))
-
-
 ## The town-changes showcase's banner (Main._show_next_town_change) for one entry of
 ## Main.resource_changes() (NewTownBanner.changes_banner, node TownChangeBanner), same slot and place.
 func show_town_change_banner(entry: Dictionary, on_done: Callable) -> void:
@@ -1032,6 +1046,68 @@ func close_new_town_banner() -> void:
 	if new_town_banner:
 		new_town_banner.queue_free()
 		new_town_banner = null
+
+
+# ---------------------------------------------------------------- year-start choices
+
+## Show the year-start choice `p` (Main._show_choice): docked bottom-centre above the toolbar, with
+## the ChoiceBlocker under it swallowing every other HUD click while it is open. Replaces any open one.
+func show_choice_panel(p: ChoicePanel) -> void:
+	close_choice_panel()
+	choice_blocker = Control.new()
+	choice_blocker.name = "ChoiceBlocker"
+	choice_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+	choice_blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	choice_blocker.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton:
+			choice_blocker.accept_event())
+	root.add_child(choice_blocker)
+	choice_panel = p
+	root.add_child(p)
+	p.resized.connect(_place_choice_panel)
+	_place_choice_panel.call_deferred()
+
+
+## Collapse the choice to its Show button (hidden = true: the map and HUD take input again) or open it.
+func set_choices_hidden(hidden: bool) -> void:
+	if choice_panel == null:
+		return
+	choice_panel.set_collapsed(hidden)
+	if choice_blocker:
+		choice_blocker.visible = not hidden
+	_place_choice_panel.call_deferred()
+
+
+func close_choice_panel() -> void:
+	if choice_blocker:
+		choice_blocker.queue_free()
+		choice_blocker = null
+	if choice_panel:
+		choice_panel.queue_free()
+		choice_panel = null
+
+
+## Bottom-centre, its bottom just above the toolbar (never above the year panel).
+func _place_choice_panel() -> void:
+	if choice_panel == null or not is_instance_valid(choice_panel):
+		return
+	var sz := choice_panel.get_combined_minimum_size()
+	if choice_panel.size != sz:
+		choice_panel.size = sz
+	var vp := UiKit.ui_size(root)
+	var bottom := _toolbar.get_global_rect().position.y - UiKit.gap(8)
+	var y := maxf(below_year(), bottom - sz.y)
+	var pos := Vector2(roundf((vp.x - sz.x) * 0.5), roundf(y))
+	if choice_panel.position != pos:
+		choice_panel.position = pos
+
+
+## The top of the open choice strip (Hud units), or the toolbar's top when no strip shows: Main
+## centres a focused town between the year panel and this.
+func choice_panel_top() -> float:
+	if choice_panel != null and is_instance_valid(choice_panel):
+		return choice_panel.get_global_rect().position.y
+	return _toolbar.get_global_rect().position.y
 
 
 ## The game-over dialog when quota towns weren't satisfied by year end; QuotaRestart calls main.restart.
