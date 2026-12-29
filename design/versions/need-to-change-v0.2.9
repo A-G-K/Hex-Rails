@@ -1,0 +1,35 @@
+
+v0.2.9
+
+Requirements:
+1. add an option for disabling train passthrough mechanic. trains by default no longer pass through each other, instead they collide and stop.
+  - after collide for 1 sec, they try to see if there is another alternative route if they had to turn around, if possible then they do so
+  - basically if there are 2 trains in a single train line track system, where player might have different train junctions, trains in a junction should always prefer waiting now, because otherwise they would be colliding more often when they could have just waited
+  - train should still always path under a train line, players will most likely be forced to adjust their own train line 
+2. revamp of town upgrades
+  - towns now have an level bar that get filled per goods filled that are in "wants", shown in the town ui
+  - when ugprade bar is filled, players can press level up button to level up the town to the next tier
+  - during town level up, players can choose between 3 upgrades from a pool of upgrades
+  - upgrade pool: 
+    - more factories => 50% more "produce"
+    - growth => 50% more "wants"
+    - taxation policies => 50% more money generated
+    - rationing => "wants" are fulfilled 2x more per delivered goods
+    - stock exchange => this town will passively generate $1000 per minute
+    - streamline production => this town produce a only one resource but produces 3x more of it (note: player gets given choices based on town resource available)
+    - luxury products => this town "wants" a new tier 2 good (note: another town is then chosen to fulfill this wants)
+  - town upgrades tweakable in config
+3. no longer choose which towns should "must" be filled, instead players are forced to deal with the problem. this will be a disabled setting
+4. Need to be more obvious how town train stations work, and show that they are indeed connected
+  - have a visible arrow indicator showing the directions whereby existing station can be extended. with big text saying "extend station", whenever station is selected.  
+  - may need to do the same thing for town tiles, because of how stations naturally work
+5. when year ends, instead of a bunch of numbers show, it should be much more simpler but create more impact
+  - focus on a few things: goods transported, profit made, leftover money (which is then animated with subtracted tax)
+  - have a dropdown that opens a more complex overview
+
+
+Thoughts for later:
+1. maybe we can add some basic tutorial text, at least something simple for now
+2. need a better way to fine-tune how town spawns and goods work?
+3. maybe towns can be reworked into several different sectors
+4. maybe try mechanic whereby there is a full production chain, as players transition out of early game
