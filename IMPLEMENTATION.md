@@ -269,8 +269,40 @@ with `spawn_towns` by default, so suites can find routes; pass 0 for the real 3-
 
 Test runs happen on a frozen copy: `tests/snapshot.sh` copies the project into
 `test-subagent/<date>_<time>_<hash>/project` (git-ignored, `.gdignore`d, last 5 runs kept), and the suites run
-there with `--path <run>/project`, writing logs, screenshots and a report to `<run>/results/`. See CLAUDE.md,
-"Testing in snapshots".
+there with `--path <run>/project`, writing logs, screenshots and a report to `<run>/results/`. See the `/test`
+skill (`.claude/skills/test/SKILL.md`); tests run only when the user starts it.
 
 Headless: `godot --headless --fixed-fps 60 --path . -s tests/<test>.gd`.
 Xvfb: `xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . --display-driver x11 --rendering-driver opengl3 -s tests/<test>.gd`.
+
+## Recipes (moved from CLAUDE.md, 2026-12-28)
+
+- **New tunable:** add a key to `config.json` (with `_notes` if unclear) and read it via `Config`. Optionally
+  add it to `test_game.gd::_config_checks`.
+- **New resource:** append it to `resources` (`id, name, tier, rarity, price, production_per_year, icon,
+  tint`), put the icon in `assets/icons/`, and run the import check. `test_game` checks that icons exist and
+  that tier prices rise.
+- **New player action:** a method on `main.gd` with this shape:
+  1. validate; on failure, `hud.toast` + `sfx.play("error")`
+  2. `try_spend(cost, where)`
+  3. mutate state
+  4. play the sound
+  5. call `_after_route_change()` if routes changed
+
+  Then wire it from input or a panel. Tests (optional, only when the user runs `/test`): call it directly
+  headlessly, plus an input test.
+- **New build tool:** update all of these:
+  - the `BuildController.Tool` enum (same order as `Hud.TOOL_NAMES`)
+  - the key in `_unhandled_input` (keys call `toggle_tool`; number = enum value, since `Tool.SELECT` = 0 is the
+    no-tool state with no button)
+  - `_on_press`, `_hover_valid` and the overlay text in `_draw`
+  - `Hud.TOOL_NAMES` and `tool_hint`, and the icon in `ToolIcon` (texture loaded in `_init`, drawn in `_draw`)
+  - a `BuildGhost.Kind` and its case in `update_for` / `_draw_shape` (the hologram preview)
+  - the action in `main.gd`
+  - optionally, a `test_input` step
+- **New info panel:** a `VBoxContainer` in `ui/` built with `UiKit`, with `refresh() -> bool`, shown via
+  `hud.show_info(...)`. Check its top-right placement in screenshots.
+- **Cargo rules** live entirely in `Logistics.handle_stop` (drop off → stash unwanted → pick up; unsold
+  drop-offs go into station storage up to the cap; STOP stops run it on arrival and wait, PASS stops run it
+  instantly while passing). They're pinned by `test_rail` (`_drop_semantics_checks`, `_interchange_checks`) and
+  `test_edge`.

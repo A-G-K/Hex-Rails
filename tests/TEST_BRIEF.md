@@ -1,6 +1,6 @@
 # Test subagent brief
 
-Used by CLAUDE.md, "Agents and snapshots".
+Used by the `/test` skill (`.claude/skills/test/SKILL.md`).
 
 Give this to the test subagent word for word, with the run path and the suites to run.
 
@@ -9,7 +9,8 @@ Give this to the test subagent word for word, with the run path and the suites t
 >
 > 1. **Stay in your run folder.** Work only in `test-subagent/<run>/`. Never read from or write to the working
 >    copy, since it may be changing under you. Use `--path <run>/project` for every Godot command. Read
->    `<run>/project/CLAUDE.md` (Rules, Verify) and `<run>/project/IMPLEMENTATION.md` first.
+>    `<run>/project/CLAUDE.md` (Rules), `<run>/project/.claude/skills/test/references/reference.md` and
+>    `<run>/project/IMPLEMENTATION.md` first.
 > 2. **Run and record.** Run the import check, then each suite you were given. Save each full output to
 >    `results/<suite>.log` and screenshots to `results/shots/` (`SHOT=<run>/results/shots`). A suite passes only
 >    if it prints no `FAIL:` lines and no script errors. `resources still in use at exit` doesn't count.

@@ -1085,7 +1085,7 @@ Asked: a button in Paseo that runs the game.
 - No test-suite buttons, because tests must run in snapshots, not the working copy. No Windows .exe button (it can't run on Linux).
 - `CLAUDE.md` Layout lists `paseo.json`. Tests: none.
 
-## 2026-12-13: v0.2.2 (22 points from need-to-change)
+## 2026-12-13 [v0.2.2]: implementation (22 points from need-to-change)
 Asked: implement the v0.2.2 list (branch `v0.2.2`, tag `v0.2.2` at its start, 0f9de31). Done by 4 Sonnet 5.5 (high) agents: wave 0 core/main, then rail, world and UI agents in parallel. User decisions: marsh and jungle are tinted existing tiles (no downloads); stations only adjacent to a town; a waiting train enters after 20 s; flags in panels/labels only; new-town thresholds grow ×1.5.
 - **Pause (1, 10, 19):** starts paused with a "Press Space to start" toast (first resume is 1×); bulldoze refunds the full base cost while paused (train sales keep `refund_rate`); the cargo setup / stop picking pauses and restores the old speed only if still paused.
 - **Speed (2, 3):** braking into corners by turn angle along the planned path; terrain speed caps (sand 0.6, marsh 0.45, river 0.7, water 0.7).
@@ -1148,7 +1148,7 @@ Asked: triple goods per year, both production and demand (no plan).
 - `data/config.json` `production_per_year` ×3: grain 40–96 → 120–288, fruit 32–80 → 96–240, wood 24–64 → 72–192, goods 16–48 → 48–144, iron 12–36 → 36–108, oil 8–28 → 24–84, crystals 4–16 → 12–48, planks 16–40 → 48–120, tools 12–32 → 36–96, chemicals 12–32 → 36–96, medicine 12–28 → 36–84, electronics 8–20 → 24–60, machinery 4–16 → 12–48, jewelry 4–12 → 12–36.
 - Demand follows automatically (`demand_year` is rolled from the same range × 0.6–1.1). Nothing else changed: growth thresholds, new-town thresholds, inventory cap 30, tax and upkeep are as before, so the game is likely easier and towns grow and appear faster. Not playtested. Import check clean.
 
-## 2026-12-14: v0.2.2 commit on feature/v0.2.2
+## 2026-12-14 [v0.2.2]: commit on feature/v0.2.2
 Asked: make a v0.2.2 feature branch and commit everything with full documentation.
 - New `CHANGELOG.md` (player-facing v0.2.2 summary); `CLAUDE.md` Docs lists it.
 - Branch `feature/v0.2.2` created from the working state; all v0.2.2 work committed there. Tag `v0.2.2` left at 0f9de31.
@@ -1158,7 +1158,7 @@ Asked: CLAUDE.md shouldn't force a subagent when making a plan.
 - `CLAUDE.md` step 1: the main agent drafts the plan itself. A background planning fork is optional, for big plans or to keep talking meanwhile. The process intro and the "Paseo agents" section no longer say planning runs in forks.
 - Tests: none (docs only).
 
-## 2026-12-14: v0.2.3 (13-point list in need-to-change-v0.2.3)
+## 2026-12-14 [v0.2.3]: implementation (13-point list in need-to-change-v0.2.3)
 
 Done by three Paseo agents (profile "Regular Dev Agent": claude / claude-sonnet-5-5, thinking medium, mode
 acceptEdits; labels layer:world, layer:rail, layer:ui). The main agent reviewed the diffs and wrote the docs. No tests were
@@ -1222,7 +1222,7 @@ route_cargo_dialog, station_panel, cargo_list, pick_banner}.gd`, `scripts/input/
 - `CargoList` is now unused.
 - The new dialogs' widths (480/560 px) are hand-set, not via `UiKit.gap`.
 
-## 2026-12-14: v0.2.3 follow-up (5 points + last-year profit)
+## 2026-12-14 [v0.2.3] follow-up (5 points + last-year profit)
 
 Same three Paseo agents and profile as the v0.2.3 section, reused with follow-up prompts. No tests were run.
 
@@ -1395,7 +1395,7 @@ The whole train snapped round as one rigid line on sharp curves.
   existed; it is set in `_move` and also used by `_needs_turnaround`.
 - **Result:** on curves the carriages follow the locomotive's recorded path again.
 
-## 2026-12-15: v0.2.4 (items 1-12 of need-to-change-v0.2.4)
+## 2026-12-15 [v0.2.4]: implementation (items 1-12 of need-to-change-v0.2.4)
 
 No test suites were run; only the import check (`godot --headless --path . --quit`, clean). A small throwaway script
 checked difficulty switching, a townless station, the paused year start and the resource-changes dialog.
@@ -1558,7 +1558,7 @@ Asked: project instructions for implementing a `need-to-change-vX.Y.Z` file.
 - `CLAUDE.md`: new subsection after process step 4: read the file without editing it, plan and decide one fork vs how many Paseo agents (by layer, with shared-file owners), then the normal process from step 2.
 - Tests: none (docs only).
 
-## 2026-12-16: v0.2.5 (need-to-change-v0.2.5): train lines, multi-tile stations, refunds, win year 7
+## 2026-12-16 [v0.2.5]: implementation (need-to-change-v0.2.5): train lines, multi-tile stations, refunds, win year 7
 
 Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, tests), then UI/input (tools, panels).
 - **Train lines replace placing trains:** new `rail/train_line.gd` (TrainLine), `rail/line_overlay.gd`, `ui/line_panel.gd`,
@@ -1574,7 +1574,7 @@ Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, test
 - **Setup screen:** per line; the reverted "+N more" hidden goods (orphan commit a27c5f06) re-applied (`MoreGoods_<kind>_<stop>`).
 - Checked: import check clean; agents' throwaway headless line-flow scripts passed. Suites not run; no screenshots yet.
 
-## 2026-12-16: v0.2.5 follow-up: redraw, line panel rework, arrows, cargo relevance
+## 2026-12-16 [v0.2.5] follow-up: redraw, line panel rework, arrows, cargo relevance
 
 16-point list from the user; two parallel Paseo agents (rail: main.gd/rail; UI: ui/input).
 - Edit mode removed → `LineRedraw` + `Main.redraw_line`; `_loop_cells`; ModeHint `ModeHintDone`; stop 1 click finishes.
@@ -1585,7 +1585,7 @@ Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, test
 - Known: no screenshot (no xvfb); Trains card re-collapses on panel rebuild; long station names may widen the panel.
 - Checked: import check clean, 120-frame smoke clean. No tests run.
 
-## 2026-12-17: v0.2.5 follow-up 2: both-way arrows, station stubs, stop add/remove, per-good stats, refunds
+## 2026-12-17 [v0.2.5] follow-up 2: both-way arrows, station stubs, stop add/remove, per-good stats, refunds
 
 11-point list; two parallel Paseo agents (rail, UI).
 - Overlay: both-direction arrows, `ui.line_arrow_size` 1.6 (new), outlined; stubs to every tile of multi-tile stations; `hidden_line`.
@@ -1595,7 +1595,7 @@ Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, test
 - LineList rows padded (MarginContainer). Setup notes imported/exported count all lines at that station, shown with "(wanted)".
 - Checked: import check clean, 120-frame smoke clean. No screenshots (no xvfb), no tests run.
 
-## 2026-12-17: v0.2.5 fixes: no idle unload/load wait, loop-back leg drawn, smaller arrows
+## 2026-12-17 [v0.2.5]: fixes: no idle unload/load wait, loop-back leg drawn, smaller arrows
 
 - `rail/train.gd`: `_units_aboard()`; the unload wait (`train.unload_seconds`) is 0 when nothing was dropped off, the load
   wait (`train.load_seconds`) 0 when nothing was picked up (Logistics still runs both).
@@ -1603,7 +1603,7 @@ Two Paseo agents (Regular Dev Agent profile): rail (model, main.gd, config, test
   arrow gets one at its middle (two if two-way), skipped when an earlier leg already arrowed that track both ways.
 - `config.json`: `ui.line_arrow_size` 1.6 → 1.4. Checked: import check and 120-frame smoke clean. No tests run.
 
-## 2026-12-17: v0.2.5 fixes: staggered two-way arrows, town-level imports, per-carriage loading, Buy/Sell in Trains card
+## 2026-12-17 [v0.2.5]: fixes: staggered two-way arrows, town-level imports, per-carriage loading, Buy/Sell in Trains card
 
 - `rail/line_overlay.gd`: two-way arrow pairs 8 px further apart, each shifted 3 px along its travel direction.
 - `ui/route_cargo_dialog.gd`: bug: imported/exported only counted other lines at the SAME station, so a line feeding another
@@ -1686,7 +1686,7 @@ Asked: always use Opus at medium effort when implementing.
 - `CLAUDE.md` process step 2 and "Paseo agents": implementation forks and Paseo agents run on Opus at medium effort (Paseo: `claude/opus` with the medium `thinkingOptionId`).
 - Tests: none (docs only).
 
-## 2026-12-17: v0.2.6 (need-to-change-v0.2.6, point 8 removed)
+## 2026-12-17 [v0.2.6]: implementation (need-to-change-v0.2.6, point 8 removed)
 - Three Paseo agents (Opus, medium) in parallel; briefs and reports in `agent-logs/2026-12-17_v0.2.6_*` (new git-ignored, .gdignore'd folder, noted in CLAUDE.md). No test suites run; import check clean.
 - World: new `world/quotas.gd` (must-have quotas: N of a town's wants satisfied = bought ≥ want_fill_share of the yearly amount; lose at year end, checked before tax); growth only at year end (`Town.check_growth` in `_finish_year`, `year_fraction_left` removed); wants/makes grow by satisfied share instead of re-roll; far-away want for growth products (`WorldMap.add_far_want`); `resource_changes()` max 3 towns × 2 lines with `level`; town label "Must have" line; growth toast removed.
 - Rail: new `rail/traffic.gd` (one train per tile incl. drawn carriages, junction groups with reservations, detour / slow pass-through / wait + deadlock or timeout); `find_path(a, b, avoid)`, `is_junction`; `Station.occupants` removed; even drop-off split in Logistics.
@@ -1694,7 +1694,7 @@ Asked: always use Opus at medium effort when implementing.
 - Config: train.carriages 4 → 3, train.max_cargo_types 4 → 3, train.station_wait_timeout removed; new quota.* (start_year 3, towns 1–2, additive true, wants [1,2], want_fill_share 0.5, warn_seconds 60), town.want_growth_factor 0.3, make_growth_factor 0.3, growth_far_want_chance 0.5, train.detour_factor 2.0, block_timeout 15, input.drag_sample_step 0.1, drag_switch_margin 0.45, drag_lock_tolerance 1.2. difficulty.json: easy → casual; per-preset quota/growth overrides (casual quotas from year 4, 1 town, share 0.4; challenging 1–3 towns, share 0.6).
 - Known: test_all likely fails at year 3 (ignores quotas); queued trains pass a waiting one after 15 s; detours may use opposing parallel track.
 
-## 2026-12-18: v0.2.7 (need-to-change-v0.2.7)
+## 2026-12-18 [v0.2.7]: implementation (need-to-change-v0.2.7)
 - Three Paseo agents (Opus, medium) in parallel; brief in `agent-logs/2026-12-18_v0.2.7_agents.md`. No test suites run; import check clean. Decisions: start-with-train is config `line.start_with_train` (warning kept, last train sellable); 64 is a hard cap for towns and depots; add-stop hint on every line; terrain keys moved to mapgen.json.
 - World: new `data/mapgen.json` (Config `mapgen.*`), `world/gradient_maps.gd` (elevation, hydration, one field per resource; product picks weighted by field × rarity via `Town.pick_product`), `world/gradient_debug_view.gd`; rivers with smoothed heading, ≤60° turns, no folding; `Quotas.feasible` + `roll_year(towns, map)` keep new quotas satisfiable per good/landmass and buying pace; `Logistics.consume_amount` (per good per batch) and hard `storage_room` cap.
 - Rail: `TrainLine.legs` (trunk + multi-tile station branches), `leg_of`; `find_path(..., allowed)`; trains plan/detour only on their line (`Train._find`), wait at the split cell when the station is full; `Traffic.begin_pass_slow/pass_slow`; `LineOverlay` rewritten as side-by-side ribbons + `nearest_line_point`.
@@ -1702,14 +1702,14 @@ Asked: always use Opus at medium effort when implementing.
 - Config: train.passing_speed_factor 0.2 → 0.08, passing_distance 80 → 120, trade.inventory_cap_per_resource 30 → 64; new line.start_with_train true, train.passing_min_seconds 1.5, town.consume_min 4 / consume_max_share 0.5 / consume_want_low 32 / consume_want_high 128, ui.line_ribbon_width 6.0, ui.add_stop_hint_delay 0.5 / fade 0.3 / snap 0.6; removed town.consume_batch, input.brush_*; map.{mountain_elevation, forest_moisture, jungle_moisture, marsh_*, jungle_tint, river_count} → mapgen.json (moisture renamed hydration). Picked values: rivers max_turn_deg 60, length 8–90, products threshold 0.3 (common) – 0.65 (rare).
 - Known: test_edge (brush, new-towns dialog), test_input (new-towns dialog) and test_all (new_towns_dialog) reference removed code; installed Godot 4.4 rewrites asset .import files on --import (reverted, not committed).
 
-## 2026-12-18: v0.2.7 follow-up (arrows, hold-to-add-stop, lane gap, quota showcase, sparse maps, FPS)
+## 2026-12-18 [v0.2.7] follow-up (arrows, hold-to-add-stop, lane gap, quota showcase, sparse maps, FPS)
 - One fork; brief `agent-logs/2026-12-18_v0.2.7_followup_plan.md`. Import check clean, no tests run.
 - Overlay: v0.2.6 arrow look restored per lane (selected width 9 / others 3.5 at 0.4 alpha), `ui.line_arrow_size` 1.4 → 1.6; new `ui.line_ribbon_gap` 4 (lane step = width + gap); `nearest_line_point(pos, max_dist, only)`.
 - Input: "+ Add stop" only on the selected line, press-and-hold ring over new `ui.add_stop_hold_seconds` 0.6; early release = plain click (select/cycle), moving off cancels.
 - UI: quota showcase (`QuotaTownBanner` via `NewTownBanner.quota_banner`, `Hud.show_quota_town_banner`, `Main.quota_showcasing`, `close_quota_dialog` ends it); deleted `ui/quota_dialog.gd` (+ .uid), `QuotaOK` gone; `quota_row`/`TITLE_COLOR` moved to `QuotaFailedDialog`. Debug-only `DebugFps` label.
 - mapgen.json products: threshold_common 0.3 → 0.55, threshold_rare 0.65 → 0.82, fallback_weight 0.05 → 0.02 (rarest goods now mostly picked via the floor).
 
-## 2026-12-18: v0.2.7 lag fix + met quota label
+## 2026-12-18 [v0.2.7]: lag fix + met quota label
 - Same fork. Import check clean, no tests run; not measured yet (user verifies with `DebugFps`).
 - Why: per-frame string keys and dictionary hashes in the new line routing and overlay (`TrainLine._route_key` built on every route lookup, `find_path` hashing the line's whole cell set, `LineOverlay` stringifying every line each frame, add-stop hint searching every frame).
 - TrainLine: routes rebuilt only when (network.version, `_route_stamp`, `Station.tiles_stamp`) change; `_path_key`/`_route_key` removed, `invalidate_routes()` (used by `Main.redraw_line`); `covered_key` hashed once per rebuild. `find_path(..., allowed_key)` uses it (`Train._find`).
@@ -1717,20 +1717,20 @@ Asked: always use Opus at medium effort when implementing.
 - Add-stop hint queries `nearest_line_point` only when the mouse world position or selected line changes, else every 0.1 s.
 - TownLabel: met quota line green (`QUOTA_MET_COLOR`) "(k/N met ✓)", red again below.
 
-## 2026-12-18: v0.2.7 arrows, bridge refund, hold places stop, icons8 icons
+## 2026-12-18 [v0.2.7]: arrows, bridge refund, hold places stop, icons8 icons
 - Same fork. Import check clean, no tests run.
 - Arrows: new `ui.line_arrow_offset` 8 (was hard-coded +4 px sideways for two-way pairs) and `ui.line_arrow_gap` 10 (was 3 px stagger); `ui.line_arrow_every_tiles` 3 → 5.
 - Bug (pre-existing): bulldozing track refunded only `costs.track`, not the bridge/ocean/marsh extra. New `Main.track_refund(c)` (refund of `world.track_cost(c)` as the tile is now; clearing not refunded), `_refund_amount(cost, allow_full)` under `_refund_of`; `bulldoze` and `bulldoze_text` use it.
 - Hold on the "+" now places the stop at once (`main.add_waypoint(line, leg + 1, cell)`), no add-stop mode; hint shows `icons8_left_click.png` (const preload) on a white backing with "Hold to add stop".
 - Assets: user-added icons8 files in `assets/icons/icons8/` (icons8_add_100, icons8_add_square_100, icons8_idea_32, icons8_left_click, icons8_right_click .png), imported; licence `assets/licenses/icons8.txt` (attribution required); credit `Icons8Credit` LinkButton "Icons by Icons8" in SettingsDialog.
 
-## 2026-12-18: v0.2.7 off-line train tint, town-changes showcase
+## 2026-12-18 [v0.2.7]: off-line train tint, town-changes showcase
 - Same fork. Import check clean, no tests run.
 - Rail: `Train.is_off_line()` (cell not in `line.covered_cells`, e.g. after a redraw/reorder); loco and carriages tinted new `ui.train_off_line_tint` "#ff9a9a" (set only on change, badge untinted); status "Rejoining line" while moving off-line.
 - UI: `ResourceChangesDialog` (`resource_changes_dialog.gd` + .uid) removed, `ResourceChangesOK` gone; year start shows new towns → `TownChangeBanner` per `resource_changes()` entry (`NewTownBanner.changes_banner`: gold "TOWN LEVELLED UP — LEVEL N" or light-blue "TOWN CHANGED", icon + coloured lines; `Hud.show_town_change_banner`) → quota towns. `Main.close_resource_changes()` ends the changes showcase and starts the quota one.
 - Known: `tests/test_all.gd:56` reads `hud.resource_changes_dialog` (removed).
 
-## 2026-12-19: v0.2.7 100% quotas, tick-tock, input lock, "+ Add stop", town goods caps
+## 2026-12-19 [v0.2.7]: 100% quotas, tick-tock, input lock, "+ Add stop", town goods caps
 - Same fork; brief `agent-logs/2026-12-19_v0.2.7_followup2_plan.md`. Import check clean, no tests run.
 - Quotas: `quota.want_fill_share` 0.5 → 1.0 (difficulty presets casual 0.4 / normal 0.5 / challenging 0.6 → all 1.0).
 - Sound: new `assets/sounds/tick_001.ogg`, `tick_002.ogg` (Kenney Interface Sounds 1.0, CC0, copied unmodified from the user's zip; licence already in `interface-sounds.txt`); Sfx "tick"/"tock"; `Main._update_quota_tick` alternates them every `quota.tick_seconds` 1.0 of game time while `quota_warning_active()`; `quota.tick_volume_db` -4.
@@ -1738,14 +1738,14 @@ Asked: always use Opus at medium effort when implementing.
 - Line panel "+" rows always read "+ Add stop" (size 15 → 17 on hover, was 18 → 22).
 - Towns: `town.max_makes` 3, `max_wants` 3, `max_goods` 5; `Town.can_add_make/can_add_want` in rolls, `_grow` (`_grow_make`/`_grow_want`, falls back to the other kind or no good), first-tier-2 claim, `add_demand` (now returns bool), `add_far_want`, `ensure_makes_wanted`. Tests that set `town.demand` directly bypass the caps.
 
-## 2026-12-19: v0.2.7 passing fixes (trains on separate track no longer slow each other)
+## 2026-12-19 [v0.2.7]: passing fixes (trains on separate track no longer slow each other)
 - Same fork. Import check clean, no tests run; needs a playtest (single track, double track, junction).
 - Causes found: `_should_pass` paired trains whenever no line route avoided b's current tiles (true when b just sat on a shared junction/station tile); pass pairs that never overlapped lived up to 3 × block_timeout and slowed both via a straight-line slow zone + 4-tile lookahead; `passing_min_seconds` began when "near". Also (not fixed, user's call): a line's legs run on the same track both ways, so a parallel track isn't on the line.
 - b: `Train._head_on(path, b)` (b's `upcoming_tiles()` cover ≥2 of our path tiles in the opposite order) required to pass, besides deadlock / block_timeout; a single shared tile = wait.
 - c: `conflict_distance` only counts a pass partner sharing our tile / next / the one after, distance along our path; `Traffic.update` marks a pair met and starts `begin_pass_slow` on actual tile overlap, drops pairs whose upcoming tiles stop overlapping (`_ahead`).
 - Risks: a train working a station on our single track is waited for (deadlock or 15 s timeout) instead of passed at once; short braking window may let a train meet a stopped partner slightly above passing speed.
 
-## 2026-12-19: passing slowdown covers carriages (v0.2.7)
+## 2026-12-19 [v0.2.7]: passing slowdown covers carriages
 - Bug: passing trains sped up as soon as the locomotives passed, while the carriages still slid through each other.
 - Cause: `Train.conflict_distance` checked only our locomotive's tiles (cell, next cell, plan[2]), and the
   "a train behind us never slows us" rule dropped the partner once its locomotive was behind ours.
@@ -1754,7 +1754,7 @@ Asked: always use Opus at medium effort when implementing.
   lifetime and `train.passing_min_seconds` unchanged. No config changes.
 - Files: `scripts/rail/train.gd`. Import check clean. No tests run.
 
-## 2026-12-19: gradient debug map readout and visibility (v0.2.7, debug builds only)
+## 2026-12-19 [v0.2.7]: gradient debug map readout and visibility (debug builds only)
 - Request: show the hovered tile's value next to the mouse; the heatmap only showed a few spots (products are
   sparse by design: cells under the cut-off are 0, and low values were drawn almost clear).
 - `gradient_maps.gd`: products keep their 0..1 noise before the cut-off as `raw()`; new `threshold(key)`, `is_product(key)`. Values/picking unchanged.
@@ -1764,7 +1764,7 @@ Asked: always use Opus at medium effort when implementing.
   "Coal 0.00 (noise 0.48, needs 0.61)", "Elevation 0.41", all: "Coal 0.62 · Grain 0.10").
 - CLAUDE.md control names: + `DebugMapValue`. Import check clean. No tests run.
 
-## 2026-12-19: trains queue instead of passing; arrow stem (v0.2.7)
+## 2026-12-19 [v0.2.7]: trains queue instead of passing; arrow stem
 - Bug: queued followers gave up after `train.block_timeout` (15 s) and passed through a same-way leader, slowing both.
 - `train.gd` `_should_pass(path, b)` (param `search` removed): pass only on a deadlock, or past a blocker stuck for good
   (`NO_ROUTE`/`IDLE`) after `block_timeout`. Followers break only all-same-way cycles. Removed the early head-on
@@ -1774,7 +1774,7 @@ Asked: always use Opus at medium effort when implementing.
   `ui.line_arrow_stem_length` 0.6 (× head; 0 = no stem). `block_timeout` note rewritten (value unchanged).
 - Import check clean. No tests run.
 
-## 2026-12-19: wait before a stretch the line drives both ways (v0.2.7)
+## 2026-12-19 [v0.2.7]: wait before a stretch the line drives both ways
 - Request: trains on a line that runs both ways over the same track should look ahead and wait for an oncoming train.
 - `train_line.gd`: `_two_way` (Vector4i directed steps whose reverse is also driven, built in `_ensure_routes`), `is_two_way(a, b, network)`.
 - `train.gd`: `_two_way_blocker(path)` / `_opposing(path, b)` run in `_pick_next` before `try_enter` (before, so a waiting
@@ -1782,7 +1782,7 @@ Asked: always use Opus at medium effort when implementing.
   Far-end trains count only when entering toward us; stuck trains (NO_ROUTE/IDLE) never count.
 - `config.json`: new `train.wait_for_two_way` true, `train.two_way_lookahead` 40 (+ note). Import check clean. No tests.
 
-## 2026-12-20: shared-track wait happens before the junction, not on it (v0.2.7)
+## 2026-12-20 [v0.2.7]: shared-track wait happens before the junction, not on it
 - Bug: trains waited for an oncoming train on the junction where their line's two directions merge, blocking other trains.
 - `train.gd` `_two_way_blocker(path)`: returns null on a junction tile (`traffic.cluster_id(cell) >= 0`) or once inside
   the stretch; from a plain tile it scans through the junction cluster ahead (path[1..m]) for the first two-way step
@@ -1790,7 +1790,7 @@ Asked: always use Opus at medium effort when implementing.
   `try_enter`, so no junction is reserved. Rare edge: an oncoming train appearing after we cross the cluster may stop us
   on the first tile past it. Import check clean. No tests.
 
-## 2026-12-20: guaranteed product-map overlap + trimmed product roll (v0.2.7)
+## 2026-12-20 [v0.2.7]: guaranteed product-map overlap + trimmed product roll
 - Request: guarantee at least 3 product maps overlap everywhere; trim far-off candidates in the weighted roll.
 - `gradient_maps.gd`: per tier, `_lower_tier` lowers all thresholds by the exact shift the worst tile needs for
   k = min(min_overlap, tier size) goods > 0 (+ margin); value = ((n−th)/(1−th))^value_power × strength;
@@ -1799,7 +1799,7 @@ Asked: always use Opus at medium effort when implementing.
 - `mapgen.json` products: new `min_overlap` 3, `overlap_margin` 0.03, `value_power` 2.0, `pick_trim` 0.2; notes rewritten.
 - Import check clean. No tests.
 
-## 2026-12-20: v0.2.8 (need-to-change-v0.2.8: upgrades, contracts, stations, gradient fields, rivers, warnings, tier glow)
+## 2026-12-20 [v0.2.8]: implementation (need-to-change-v0.2.8: upgrades, contracts, stations, gradient fields, rivers, warnings, tier glow)
 - **Why:** the user's v0.2.8 list. Implemented by 3 Paseo agents (world / rail / ui); the main agent applied the rail `main.gd` snippet and restored the `.import` files that a Godot 4.4 `--import` run had rewritten.
 - **World:** `gradient_maps.gd` rewritten to be config-driven (`mapgen.fields`: noise / mix / live `wanted_near`); terrain, marsh and products read fields by key; new `upgrades.gd` (`Upgrades`); `quotas.gd` `roll_year` → `roll_offers` / `accept_offer` / `nearest_producer_distance`; `town.gd` growth removed, demand constant; `world_map.gd` `set_paved` (concrete), `river_paths` + Catmull-Rom rivers; `world_gen.gd` meander; `gradient_debug_view.gd` draws every field.
 - **Rail:** `station.gd` (no cap, `can_extend_with(c, town)`, `paved_cells`, `label_tile`), `train_line.gd` (`branch_max_extra` branch filter, `undropped_pickups`), `train.gd` (off-route tiles skipped, badge halo).
@@ -1808,14 +1808,14 @@ Asked: always use Opus at medium effort when implementing.
 - **Measured (12 maps, /tmp scripts):** terrain shares within ~1.5 pts of v0.2.7 (river 1.9 → 2.4%); river sinuosity 1.14 → 1.56. Choice strip fits 1280×720 at 100% and 150% UI.
 - **Tests:** none run or added. Stale: `test_game.gd:42` (`station.max_tiles`), `test_game.gd` ~254–279 and `test_edge.gd` ~156 (`deliveries_needed`); see IMPLEMENTATION.md test table.
 
-## 2026-12-20: v0.2.8 follow-up: same-way trains no longer pass; pickup warning after setup closes
+## 2026-12-20 [v0.2.8] follow-up: same-way trains no longer pass; pickup warning after setup closes
 - Bug: trains going the same way could pair up to pass and slow each other. Causes: `_goes_our_way` called a stopped train ahead (heading NO_CELL) or one turning off our path "not our way", so mixed deadlocks let the follower pass; unmet head-on pass pairs survived (up to 3 × block_timeout) after both re-planned the same way; the station-tile branch called `deadlocked` without the same-way filter.
 - `train.gd`: new `_queues_behind(path, b)` (same-way unless b heads toward us) and `_queues_behind_tile(c, b)`; used for wait records, `_should_pass`, the station-tile and split-tile waits, and `allow_pass`. `_detour` / `_opposing` keep `_goes_our_way`.
 - `traffic.gd`: `allow_pass(a, b, same_way := false)` stores the flag; `update` drops unmet unflagged pairs when `_runs_same_way` (≥2 shared upcoming tiles, same order).
 - Request: show the pickup warning only after closing the configure screen. `route_cargo_dialog.gd`: `SetupPickupWarning` removed. `line_panel.gd` / `line_list.gd` hide the warning / "!" while `Main.setup_line == line` (`_shown_pickups`, part of `_layout_key`). CLAUDE.md rule 4: `SetupPickupWarning` removed.
 - Import check clean. No tests run; not playtested.
 
-## 2026-12-20: v0.2.8 follow-up: upgrade cards name the buyer town
+## 2026-12-20 [v0.2.8] follow-up: upgrade cards name the buyer town
 - Request: when choosing what a town will make, show which town will need it, like a contract (user chose: shown only, not binding).
 - `world_map.gd`: new `pick_buyer(r, producer)` (nearest town already wanting r; else far third with `town.growth_far_want_chance`, else nearest with a free want slot; null if none). `add_far_want` now unused (kept).
 - `upgrades.gd`: offers carry `buyer`; `apply` adds the buyer's permanent want before `grew`; `pending_want` only when there is no buyer (first tier 2 good included).
@@ -1823,8 +1823,33 @@ Asked: always use Opus at medium effort when implementing.
 - `build_controller.gd`: `highlight_buyer` + `BUYER_GLOW` ring (`_draw_town_glow(town, tint)`); `main.gd` `focus_choice` sets it, cleared with the town highlight.
 - No config changes. Import check clean; no tests run; not seen on screen.
 
-## 2026-12-20: v0.2.8 follow-up: rivers no longer drawn onto ocean tiles
+## 2026-12-20 [v0.2.8] follow-up: rivers no longer drawn onto ocean tiles
 - Bug: the new curved river drawing ran each curve through the centre of the water cell the river flows into and capped it there, painting a river tile into the sea (generation itself never marks water cells as river).
 - `world_map.gd`: new `river_curve(path)` and `_river_ends_in_water(path)`; a river ending in water ends at the shared edge midpoint with its last land cell, without round caps there; joins to another river unchanged.
 - Measured on 10 maps (/tmp script): curve points > 4 px inside water 424 → 0 (120 rivers, 116 ending in water).
 - No config changes. Import check clean; no tests run.
+
+## 2026-12-28: /implement-game-version skill and tools/version.sh (workflow)
+- New `.claude/skills/implement-game-version/SKILL.md`: user-invoked `/implement-game-version vX.Y.Z`, run in one agent inside a Paseo worktree the user creates (the conversation is the state; no state file). Phases with stops: setup → plan (in the coordinating agent, no planning fork; only the IMPLEMENTATION.md sections touched) → approval → implement (fork or Paseo agents in this worktree) → playtest build → feedback rounds (each planned and approved) → finish (CHANGELOG, build, commit, push `feature/vX.Y.Z`). Never merges into dev or offers to.
+- New `tools/version.sh`: `info`; `init` (refuses in the main checkout/dev; branch → feature/<ver>, asset import, restores `.import` churn + project.godot, creates the cache folder); `build` (build.sh + `.import` restore); `stage` (explicit path list); `commit` (explicit paths, push -u origin feature/<ver> only).
+- Plans, follow-up plans and agent briefs: main checkout's `design/cache/<ver>/` (`<date>_plan.md`, `_followup<N>_plan.md`, `_agents.md`), git-ignored.
+- CLAUDE.md: Layout (tools/version.sh, .claude/skills/, design/versions/, design/cache/), the /implement-game-version paragraph, and WORK.md entries are now for significant changes only (agent's call), no longer every change.
+- Checked: bash -n; `info`; init/build/commit refuse on dev in the main checkout. init/build/commit not yet run for real.
+- CLAUDE.md Docs: the WORK.md line now says never read it whole (grep -n to search, cat >> to append); the stale "~23k tokens" in step 1 became "very large".
+- Requirements files: `need-to-change-vX.Y.Z` or `needs-to-change-vX.Y.Z`. New `tools/version.sh requirements <ver>` prints only the Requirements section (stops at the "Thoughts for later" heading); new `latest` picks the newest version without a feature branch (`/implement-game-version` with no argument proposes it). Skill, CLAUDE.md ("Implementing a need-to-change file") and agent briefs: never read "Thoughts for later" (user's private notes); read requirements only through the command; briefs never carry the file path.
+
+## 2026-12-28: slimmer CLAUDE.md; new /test skill (workflow)
+- CLAUDE.md 28 KB → 15.7 KB (~10.5k → ~6k tokens per session). Moved out: testing (Verify, writing tests, snapshots) → new user-invoked `.claude/skills/test/SKILL.md`; Paseo agent setup and the version process → `/implement-game-version` skill (CLAUDE.md keeps the "Version files" guard incl. the "Thoughts for later" rule); Recipes → IMPLEMENTATION.md "Recipes"; build details → BUILDING.md.
+- Replaced lists: rule 4's control names → "grep test_input/test_edge before renaming a control's name"; the player-action list → "all player actions are public methods on main.gd". Repeats removed; Agents table without suites.
+- `/test`: always first a read-only check of whether the suites are stale (changes since tests/ last changed, stale names, missing coverage, IMPLEMENTATION.md's "(vX.Y.Z note)" rows), then the user picks update first / run as is / cancel; then snapshot + Paseo test agent as before. Tests stay optional: only when the user runs `/test`; default checks are the import check, build smoke check and the user's playtest.
+- Also: tests/TEST_BRIEF.md and IMPLEMENTATION.md's test section point to `/test`; `/implement-game-version` says "unless the user runs /test".
+- Renamed the skill /version → /implement-game-version (`.claude/skills/implement-game-version/`); tools/version.sh keeps its name.
+- skill-creator review applied: `$ARGUMENTS` only where it may be empty (the rest uses `<ver>`); each rule says why; `allowed-tools` pre-approves `tools/version.sh`, `tests/snapshot.sh`, `git log` and the import check; `/test` reference material (commands, suite table, writing tests) → `.claude/skills/test/references/reference.md` (TEST_BRIEF.md points there).
+- Moved `tools/version.sh` → `.claude/skills/implement-game-version/scripts/version.sh` (finds the repo root itself via `git rev-parse --show-toplevel`, so it runs from any folder); the skill gained a "Helper script" section (how to run it, each command, when, its last-line output, failure handling); CLAUDE.md guard, Layout and BUILDING.md updated. Checked from the new path: info (also from /tmp), requirements (no Thoughts lines), latest, init refuses on dev.
+- skill-creator round 2 on /implement-game-version: output templates (plan, playtest checklist, commit message); commit only after an explicit yes to "Commit these files to feature/<ver> and push?" (new rule; `allowed-tools` now pre-approves every version.sh command except `commit`, which prompts); full script path once (`version.sh` elsewhere); Thoughts rule stated once; order Rules → Helper → phases 0–6 (Paths folded into Setup); Paseo setup → `references/paseo-agents.md` (CLAUDE.md "Agents" points there).
+- Consistency review fixes: `requirements` prints no path (briefs cannot leak it); versions without "v" accepted; no-argument wording no longer depends on `$ARGUMENTS` substitution; `version.sh` defined up front (run as its own command); skill wins over CLAUDE.md where more specific; STOP = wait points only; notes on `.import` noise in diffs, the expected `-dirty` final build, forks inheriting model/effort, shared `.godot` cache.
+
+## 2026-12-29: WORK.md version tags (workflow)
+- Version work in WORK.md is now headed `## <date> [vX.Y.Z]: <title>` (`[vX.Y.Z] follow-up <N>: ...`, `[vX.Y.Z] finished: build ..., branch ...`), so `grep -n '\[v0.2.8\]' WORK.md` finds everything a version did.
+- Retagged the 28 existing headings that named a version (v0.2.2–v0.2.8; e.g. `## 2026-12-19: passing slowdown covers carriages (v0.2.7)` → `## 2026-12-19 [v0.2.7]: passing slowdown covers carriages`); untagged older entries left as they were.
+- `/implement-game-version`: plan phase searches tagged headings; implementation, follow-up and closing (`finished`, written before the commit) entries are tagged. CLAUDE.md Docs and step 3 describe the tag.

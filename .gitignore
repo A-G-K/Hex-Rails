@@ -12,3 +12,6 @@ builds2/
 
 # Subagent plans and prompts (kept locally for reference)
 agent-logs/
+
+# Per-version plans and agent briefs written by the /implement-game-version skill (.claude/skills/implement-game-version/SKILL.md)
+design/cache/
