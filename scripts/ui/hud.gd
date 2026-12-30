@@ -10,8 +10,9 @@ extends CanvasLayer
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
 ## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, WinDialog
 ## and QuotaFailedDialog (all ModalDialog), plus show_confirm; the new-town and town-changes
-## showcases show a NewTownBanner (TownChangeBanner for town changes); the year-start town upgrade
-## and contract choices show a ChoicePanel (bottom-centre, above the toolbar);
+## showcases show a NewTownBanner (TownChangeBanner for town changes, ContractBanner for auto-assigned
+## contracts); a town's level-up and the year-start contract choice (quota.choose true) show a
+## ChoicePanel (bottom-centre, above the toolbar);
 ## a line's Cargo button opens the setup screen (RouteCargoDialog).
 
 var main  # Main node
@@ -19,8 +20,8 @@ var main  # Main node
 var root: Control
 var finance_panel: FinancePanel
 var dialog: YearDialog
-var new_town_banner: NewTownBanner  # the new-town or town-changes showcase's banner (Main drives it), or null
-## The year-start choice (town upgrade or contract, Main drives it), or null; ChoiceBlocker under it
+var new_town_banner: NewTownBanner  # the new-town, town-changes or contract showcase's banner (Main drives it), or null
+## The open choice (town level-up or contract, Main drives it), or null; ChoiceBlocker under it
 ## swallows HUD clicks while it is shown (not while hidden).
 var choice_panel: ChoicePanel
 var choice_blocker: Control
@@ -991,6 +992,12 @@ func show_new_town_banner(town: Town, on_done: Callable) -> void:
 ## Main.resource_changes() (NewTownBanner.changes_banner, node TownChangeBanner), same slot and place.
 func show_town_change_banner(entry: Dictionary, on_done: Callable) -> void:
 	_show_banner(NewTownBanner.changes_banner(entry, on_done))
+
+
+## The contract showcase's banner (Main._show_next_contract, quota.choose false) for one auto-assigned
+## contract {town, need} (NewTownBanner.contract_banner, node ContractBanner), same slot and place.
+func show_contract_banner(entry: Dictionary, on_done: Callable) -> void:
+	_show_banner(NewTownBanner.contract_banner(entry, on_done))
 
 
 func _show_banner(b: NewTownBanner) -> void:

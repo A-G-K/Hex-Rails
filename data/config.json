@@ -78,13 +78,30 @@
 		"branch_max_extra": 6
 	},
 
-	"upgrade": {
+	"town_level": {
 		"_notes": [
-			"Town upgrades: from year start_year, each year start offers 'choices' towns to upgrade (below max level, with room for a product, and with at least one next-tier product whose gradient field is above 0 at the town; see mapgen.json 'fields' kind wanted_near). Towns are drawn weighted by the units they bought last year + 1. The player picks one: the town levels up (town.growth step), builds houses and gains that tier 2 (level 2) or tier 3 (level 3) product.",
-			"Fewer cards when fewer towns qualify; none that year when no town does. data/difficulty.json may override start_year."
+			"v0.2.9 town levels: every unit a town buys from its wants fills its level bar (efficient transport counts each unit as its fill multiplier). The bar from level L to L+1 needs round(goods_base * goods_growth^(L-1)) units (100, 160, 256, ...); extra units carry over. max_level: no bar past it. When the bar is full the town panel shows LEVEL UP!, and the player picks one of town_upgrades.choices upgrades."
 		],
-		"start_year": 2,
-		"choices": 3
+		"goods_base": 100,
+		"goods_growth": 1.6,
+		"max_level": 6
+	},
+
+	"town_upgrades": {
+		"_notes": [
+			"v0.2.9 level-up pool. Each entry: enabled, weight (draw weight among the eligible ones; 'choices' different upgrades are offered), repeatable (may be picked again at a later level), value (meaning per entry). Effects of repeat picks add up (two factories picks = production x2.0).",
+			"factories: production x(1 + value) (yearly batch; this year's remaining stock grows by the same share). growth: wants x(1 + value) (yearly amount and this year's remaining want). taxation: sales in this town earn x(1 + value). efficient_transport (was rationing): each unit bought fills 'value' units of want (and of the level bar); still paid per unit. stock_exchange: earns 'value' $ every 'seconds' of game time while the year clock runs. streamline: the town keeps one of its products (the player picks which) at x'value' and drops the others; only offered when the town makes at least min_makes goods. luxury: the town itself starts making a new good of 'tier' ('tier_after' when it already makes or wants a 'tier' good), drawn by the good's product field at the town; nearby towns then want it (town.makes_wanted_min). Only offered when the town has room for a product and isn't streamlined.",
+			"min_level: an upgrade is only offered when the town's current level is at least this (luxury 2: never on the first level-up, 1 -> 2).",
+			"Amounts are rounded to town.amount_step."
+		],
+		"choices": 3,
+		"factories": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.5 },
+		"growth": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.5 },
+		"taxation": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.5 },
+		"efficient_transport": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 2 },
+		"stock_exchange": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 1000, "seconds": 60 },
+		"streamline": { "enabled": true, "weight": 1.0, "repeatable": false, "min_level": 1, "value": 3, "min_makes": 2 },
+		"luxury": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 2, "tier": 2, "tier_after": 3 }
 	},
 
 	"tax": {
@@ -111,6 +128,7 @@
 			"detour_factor: a train blocked by another train takes a detour around it when the detour is at most this many times the normal route's length. block_timeout: seconds a train waits for a blocker that can never move by itself (no route / no line) before passing through it slowly (passing_distance / passing_speed_factor). Trains never pass a train that can still move, except to break a deadlock (e.g. two trains meeting head-on on single track; a follower only when the whole cycle is followers packed around a loop).",
 			"passing_min_seconds: once two trains start passing through each other, both stay at passing speed for at least this many seconds of game time, even if they clear sooner.",
 			"wait_for_two_way: a train about to enter a stretch its own line drives both ways (the same tiles in both directions) waits at the entry while a train coming the other way is on that stretch, looking up to two_way_lookahead tiles ahead. false = the old behaviour (enter and pass through slowly).",
+			"passthrough (v0.2.9): false = trains never pass through each other. All track is blocks (each station tile, each junction cluster, each plain run between them; runs every line drives one way only are split tile by tile). A train reserves every block up to its next safe stop (at most block_lookahead tiles) or waits where it is. Trains only following each other never give up. A deadlock is predicted ahead of time (a train coming toward us that needs the block we would stop in, a wait cycle that closes, or a blocker stuck for good) and forces both on while they are still moving, so neither stops first; a cycle that forms some other way is forced once all of it has waited collision_retry_seconds: they drive into each other and stop nose to nose (collision_contact_distance), a metal clank plays, both stand still collision_pause_seconds, then both back off the way they came to the nearest junction or station and carry on by the block rules. block_timeout: how long a blocker must itself have had no route / no line before it counts as stuck for good. true = the v0.2.8 behaviour (passing_*, wait_for_two_way apply only then).",
 			"OBSOLETE (kept until the code that reads it is updated): capacity."
 		],
 		"max_speed": 260,
@@ -133,7 +151,13 @@
 		"detour_factor": 2.0,
 		"block_timeout": 15,
 		"wait_for_two_way": true,
-		"two_way_lookahead": 40
+		"two_way_lookahead": 40,
+		"passthrough": false,
+		"block_lookahead": 60,
+		"collision_pause_seconds": 5.0,
+		"collision_retry_seconds": 1.0,
+		"_notes_v029_followup1": "collision_contact_distance: world px between two colliding locomotives' centres when they stop nose to nose on one shared tile (about one locomotive length, so the sprites just touch). collision_pause_seconds: game seconds both collided trains stand still before backing off. block_lookahead is the longest block reservation chain in tiles.",
+		"collision_contact_distance": 68
 	},
 
 	"quota": {
@@ -143,9 +167,11 @@
 			"tick_seconds / tick_volume_db: while the red quota warning shows, a clock ticks (sfx 'tick' and 'tock' alternately) every tick_seconds of game time (faster at 2x/4x, silent while paused), at tick_volume_db.",
 			"additive: true keeps last year's contracts and adds the new pick; false replaces the list every year. Contracts never grow.",
 			"warn_seconds: a red banner lists the towns still short of their quota in the last this many seconds of the year.",
+			"choose (v0.2.9): false = contracts are assigned automatically each year start (picks_per_year of the rolled offers, at random) and shown in a banner per town; true = the player picks them in the CHOOSE A CONTRACT panel.",
 			"Every key here can be overridden per difficulty in data/difficulty.json."
 		],
 		"start_year": 3,
+		"choose": false,
 		"choices": 3,
 		"picks_per_year": 1,
 		"additive": true,
@@ -181,9 +207,10 @@
 			"amount_step: yearly production and demand quotas, and the stock batch, are whole multiples of this many units (quotas at least one step).",
 			"new_producer_no_wants_chance: chance that a producer town spawned after the start wants nothing.",
 			"Towns stay constant: at year end every want and product refills to the same yearly amount (no growth). New wants and products get a fresh roll. The inventory carries over.",
-			"growth: the levels a town can reach. Towns level up only through the year-start upgrade choice (config 'upgrade'): a step sets the level, builds new_buildings houses and gives the town a product of unlocks_tier.",
+			"growth: houses built per level (v0.2.9: levels come from the level bar, see town_level / town_upgrades).",
 			"growth_far_want_chance: when an upgrade gives a town a new product, the chance that a town in the farthest third (from the producer) that neither makes nor wants it gets a permanent want for it; otherwise ensure_makes_wanted picks the nearest town.",
 			"ensure_makes_wanted: when true, every resource some town makes is wanted by at least one other town (WorldMap.ensure_makes_wanted adds a permanent want to a town that neither makes nor wants it; run after generation, after each new town and after growth).",
+			"makes_wanted_min: per tier (\"1\", \"2\", \"3\"), how many other towns must want each good some town makes; ensure_makes_wanted adds permanent wants until it holds (only while ensure_makes_wanted is true). Tier 2 goods: 2 wanting towns.",
 			"wants_only_existing: when true, a town only ever wants goods some town makes (generation rolls every town's products first, then its wants from the goods that exist; growth wants and new towns follow the same rule). When false, wants are rolled from all tier 1 goods as before.",
 			"max_makes / max_wants / max_goods: caps on a town's goods: at most max_makes products, max_wants wants and max_goods of both together. Rolls, upgrades (only offered to towns with room for a product), ensure_makes_wanted, far wants and the next-new-town want all respect them.",
 			"OBSOLETE (kept until the code that reads them is updated): demand_change_seconds, demand_changes."
@@ -201,6 +228,7 @@
 		"consume_want_high": 128,
 		"new_producer_no_wants_chance": 0.35,
 		"ensure_makes_wanted": true,
+		"makes_wanted_min": { "1": 1, "2": 2, "3": 1 },
 		"wants_only_existing": true,
 		"growth_far_want_chance": 0.5,
 		"max_makes": 3,
@@ -211,8 +239,11 @@
 		"initial_products": [1, 3],
 		"initial_demands": [2, 3],
 		"growth": [
-			{ "level": 2, "new_buildings": 2, "unlocks_tier": 2 },
-			{ "level": 3, "new_buildings": 3, "unlocks_tier": 3 }
+			{ "level": 2, "new_buildings": 2 },
+			{ "level": 3, "new_buildings": 2 },
+			{ "level": 4, "new_buildings": 3 },
+			{ "level": 5, "new_buildings": 3 },
+			{ "level": 6, "new_buildings": 3 }
 		]
 	},
 
@@ -248,6 +279,22 @@
 		"tier_glow_size": 6,
 		"tier_glow_strength": 0.7,
 		"tier_glow_pulse_seconds": 2.4,
+		"_notes_v029": "extend_arrow_size: world px length of the 'extend station' arrows shown while a station (or a town without one) is selected; extend_arrow_pulse_seconds: one pulse (real time). year_row_delay / year_row_slide_seconds: the year report's rows slide in one by one, this far apart, each sliding this long; year_money_count_seconds: the money countdown (tax + upkeep taken off). level_up_pulse_seconds: the LEVEL UP! button / map tag pulse.",
+		"extend_arrow_size": 40,
+		"extend_arrow_pulse_seconds": 1.2,
+		"year_row_delay": 0.35,
+		"year_row_slide_seconds": 0.3,
+		"year_money_count_seconds": 1.5,
+		"level_up_pulse_seconds": 1.0,
+		"_notes_level_up_tag": "level_up_tag_font_size: font size of the map's '▲ LEVEL UP' pill over a town whose level bar is full (through UiKit.size). level_up_tag_brightness: peak brightness multiplier of its pulse; level_up_tag_pulse_scale: how much it grows at the peak (0.12 = +12%). The pulse period is level_up_pulse_seconds. level_up_glow_color / _width (world px at zoom 1) / _strength (opacity 0..1) / _pulse_seconds / _size_pulse (extra width at the peak, 0.5 = +50%): the pulsing gold ring drawn round the outer edge of a ready town's tiles.",
+		"level_up_tag_font_size": 20,
+		"level_up_tag_brightness": 1.6,
+		"level_up_tag_pulse_scale": 0.12,
+		"level_up_glow_color": "#ffd23f",
+		"level_up_glow_width": 4.0,
+		"level_up_glow_strength": 0.9,
+		"level_up_glow_pulse_seconds": 1.0,
+		"level_up_glow_size_pulse": 0.5,
 		"scale": 0.75,
 		"size_min": 0.7,
 		"size_max": 1.5,
@@ -256,7 +303,9 @@
 
 	"audio": {
 		"_notes": "default_volume: master volume 0..1 until the player changes it in Settings.",
-		"default_volume": 1.0
+		"default_volume": 1.0,
+		"clank_volume_db": -2,
+		"levelup_volume_db": -4
 	},
 
 	"input": {

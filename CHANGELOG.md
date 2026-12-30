@@ -3,6 +3,30 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.9 (2026-12-31)
+
+- **Trains never pass through each other:** track is split into sections, and a train books the track ahead up to
+  the next place it can safely stop, or waits. Trains wait before a junction instead of pulling in behind a train
+  standing in a station, and trains going the same way queue smoothly on one-way track.
+- **Collisions:** when trains truly can't get past each other (for example head-on on single track), the game sees it
+  coming and lets them drive into each other out on the track: a metal clank, a 5 s pause, then both back off and
+  carry on. Trains don't stop and wait first. Editing a line, even right after a collision, takes effect at once, and
+  redrawing a line keeps each train heading where it was going.
+- **Double track is your job:** a line that runs both ways over double track uses one track for both directions, so
+  busy lines can jam. Draw such a line as a loop (out on one track, back on the other with a routing point) and it
+  flows.
+- **Town levels instead of yearly upgrades:** goods a town wants fill its level bar. When it's full the town shows a
+  pulsing gold "LEVEL UP" tag and glow ring, a ding plays, and its station panel offers a LEVEL UP! button: pick 1 of
+  3 upgrades (more production, more wants, higher sale prices, efficient transport, stock exchange income,
+  streamline, or from level 2 luxury products: the town starts making a rarer good). "Later" keeps the offer.
+- **Busier towns:** every tier 2 good a town makes is wanted by at least two other towns.
+- **Contracts pick themselves:** each year's contracts are assigned automatically and shown one by one at the start
+  of the year.
+- **Extend stations with arrows:** with a station or town selected, pulsing arrows show where a station tile can be
+  added; click one to build it.
+- **Animated year report:** goods, profit and balance slide in, the balance counts down by the tax and upkeep, and
+  a Details button shows the full table.
+
 ## v0.2.8 (2026-12-20)
 
 - **Pick a town to upgrade:** towns no longer grow on their own. At the start of each year (from year 2; year 3 on

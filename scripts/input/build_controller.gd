@@ -22,6 +22,14 @@ extends Node2D
 ## hovers a tile that would join a station (Main.station_extend_target), every tile of that station
 ## is outlined, even tiles that don't touch. highlight_town (the year-start choice card clicked, set
 ## by Main) glows like a hovered town, also while input is locked.
+## Extension arrows (v0.2.9): while a station's or town's panel is open (no tool or the Station tool),
+## a pulsing yellow arrow sits on every tile the station can be extended to (extend_targets:
+## Main.station_extend_target is that station, track allowed), pointing away from the nearest station
+## or town tile, with big "EXTEND STATION" text; for a town without a station the same arrows (where
+## Main.station_town_at is the town) read "BUILD STATION". Dashed connectors run from the station's
+## label tile to each of its other tiles (also on the Station tool's hover), so tiles that don't touch
+## read as one station. With no tool, hovering an arrow shows its cost and clicking it builds there
+## (Main.place_station).
 ## Add-stop hint: with no tool, resting the mouse on the SELECTED line (LineOverlay.nearest_line_point)
 ## for ui.add_stop_hint_delay s fades in a "+" in the line's colour; holding the button on it for
 ## ui.add_stop_hold_seconds (a ring fills) places a stop there in that leg (Main.add_waypoint);
@@ -64,6 +72,9 @@ const BUYER_GLOW := Color(1.0, 0.45, 0.3)
 const STATION_OUTLINE := Color(1.0, 0.9, 0.35)
 
 var _redraw_paused := false
+## extend_targets cache: {cell: the station/town tile its arrow points away from}, and its key.
+var _ext_targets := {}
+var _ext_key := ""
 var _drag_last := NO_CELL
 var _drag_mouse := Vector2.ZERO  # world position the track drag walked up to
 var _drag_dir := -1               # direction of the track drag's last step (-1: none yet)
@@ -328,8 +339,9 @@ func _walks() -> bool:
 
 
 func _process(delta: float) -> void:
-	if highlight_town != null or highlight_buyer != null or not _panel_station_tiles().is_empty():
-		queue_redraw()  # the town glow pulses; the station's tiles may change
+	if highlight_town != null or highlight_buyer != null or not _panel_station_tiles().is_empty() \
+			or not extend_targets().is_empty():
+		queue_redraw()  # the town glow and the extension arrows pulse; the station's tiles may change
 	if main.input_locked():
 		_lock_input()
 		return
@@ -449,6 +461,9 @@ func _on_press(c: Vector2i) -> void:
 		return
 	match tool:
 		Tool.SELECT:
+			if extend_targets().has(c):
+				_build_from_arrow(c)
+				return
 			if _hint_pressed(c):
 				return  # selects on release if the hold doesn't finish (_on_release)
 			main.select_at(get_global_mouse_position(), c)
@@ -791,6 +806,161 @@ func _panel_station_tiles() -> Array:
 	return out
 
 
+## The station whose extension arrows show: the open StationPanel's station, or its town's station.
+## Null when no such panel shows (or the town has none yet: see _panel_town_without_station).
+func _panel_station() -> Station:
+	if main.hud == null:
+		return null
+	var p = main.hud.info_content
+	if not (p is StationPanel):
+		return null
+	var st = p.station
+	if st != null and is_instance_valid(st):
+		return st
+	if p.town == null:
+		return null
+	for s in main.station_list():
+		if s.town == p.town:
+			return s
+	return null
+
+
+## The open StationPanel's town when it has no station yet (its arrows read BUILD STATION), else null.
+func _panel_town_without_station() -> Town:
+	if main.hud == null:
+		return null
+	var p = main.hud.info_content
+	if not (p is StationPanel) or p.town == null or (p.station != null and is_instance_valid(p.station)):
+		return null
+	return p.town if _panel_station() == null else null
+
+
+## Every tile the selected station could be extended to (or, for a selected town without a station,
+## built on), {cell: the neighbouring station or town tile its arrow points away from}. Empty when no
+## StationPanel shows, with a tool other than Station, or while input is locked. Cached until the
+## selection, the stations, the track or any town's tiles / level change (a level-up builds houses).
+func extend_targets() -> Dictionary:
+	if main.hud == null or main.input_locked() or (tool != Tool.SELECT and tool != Tool.STATION) \
+			or main.setup_line != null:
+		return {}
+	var st := _panel_station()
+	var town: Town = st.town if st != null else _panel_town_without_station()
+	if st == null and town == null:
+		return {}
+	# Town state too: a level-up adds houses (town tiles), which moves the ring of free tiles and what
+	# station_town_at / can_hold_track answer, for this town and any town near the station.
+	var town_tiles := 0
+	var town_levels := 0
+	for t in main.world.towns:
+		town_tiles += t.tiles.size()
+		town_levels += t.level
+	var key := "%d|%d|%d|%d|%d|%d|%d|%d" % [st.get_instance_id() if st else 0, town.get_instance_id() if town else 0,
+		main.stations.size(), main.network.tile_count(), Station.tiles_stamp, main.world.towns.size(), town_tiles, town_levels]
+	if key == _ext_key:
+		return _ext_targets
+	_ext_key = key
+	_ext_targets = {}
+	var cand := {}
+	if town != null:
+		for tc in town.tiles:
+			for n in Hex.neighbors(tc):
+				cand[n] = true
+	if st != null:
+		for tc in st.tiles:
+			for n in Hex.neighbors(tc):
+				cand[n] = true
+	for c in cand:
+		if not Hex.in_bounds(c) or main.stations.has(c) or main.world.town_at.has(c):
+			continue
+		if not (main.network.has(c) or main.world.can_hold_track(c)):
+			continue
+		if st != null:
+			if main.station_extend_target(c) != st:
+				continue
+		elif main.station_town_at(c) != town:
+			continue
+		_ext_targets[c] = _arrow_origin(c, st, town)
+	return _ext_targets
+
+
+## The tile c's arrow points away from: a neighbouring tile of the station, else of the town, else
+## the nearest station tile.
+func _arrow_origin(c: Vector2i, st: Station, town: Town) -> Vector2i:
+	for n in Hex.neighbors(c):
+		if st != null and st.tiles.has(n):
+			return n
+	for n in Hex.neighbors(c):
+		if town != null and main.world.town_at.get(n) == town:
+			return n
+	if st != null:
+		return st.nearest_tile(c)
+	return town.center if town != null else c
+
+
+## A click on an extension arrow: build the station tile there (Main.place_station: same checks and
+## cost as the Station tool). A town that had no station shows its new station's panel.
+func _build_from_arrow(c: Vector2i) -> void:
+	var had_station := _panel_station() != null
+	var st = main.place_station(c)
+	if st != null and not had_station:
+		main.select_station_or_town(st.town, st)
+	queue_redraw()
+
+
+## Dashed connectors from the station's label tile to each of its other tiles.
+func _draw_connectors(st: Station, col: Color) -> void:
+	if st == null or not is_instance_valid(st) or st.tiles.size() < 2:
+		return
+	var from := Hex.center(st.label_tile())
+	for tc in st.tiles:
+		if tc != st.label_tile():
+			draw_dashed_line(from, Hex.center(tc), col, 4.0, 14.0)
+			draw_circle(Hex.center(tc), 6.0, col)
+	draw_circle(from, 8.0, col)
+
+
+## The pulsing extension arrows, the connectors and the big EXTEND / BUILD STATION text.
+func _draw_extend() -> void:
+	var targets := extend_targets()
+	var st := _panel_station()
+	var period := maxf(0.1, Config.num("ui.extend_arrow_pulse_seconds"))
+	var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 / period * TAU)
+	if st != null and (tool == Tool.SELECT or tool == Tool.STATION):
+		_draw_connectors(st, Color(STATION_OUTLINE, lerpf(0.55, 0.9, k)))
+	if targets.is_empty():
+		return
+	var size := Config.num("ui.extend_arrow_size")
+	var col := STATION_OUTLINE.lightened(lerpf(0.0, 0.35, k))  # solid; the pulse moves and brightens it
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for c in targets:
+		var p := Hex.center(c)
+		lo = lo.min(p)
+		hi = hi.max(p)
+		var d := (p - Hex.center(targets[c])).normalized()
+		if d == Vector2.ZERO:
+			d = Vector2.UP
+		var tip := p + d * (size * 0.55 + k * size * 0.2)
+		var side := d.orthogonal() * size * 0.45
+		var back := tip - d * size * 0.6
+		draw_polyline(_closed(Hex.corners(p, 0.8)), Color(STATION_OUTLINE, 0.35), 2.0)
+		draw_line(p - d * size * 0.55 + d * k * size * 0.2, back, Color(0, 0, 0, 0.7), 9.0)
+		draw_colored_polygon(PackedVector2Array([tip + d * 2.5, back + side * 1.2 - d * 1.5, back - side * 1.2 - d * 1.5]), Color(0, 0, 0, 0.7))
+		draw_line(p - d * size * 0.55 + d * k * size * 0.2, back, col, 6.0)
+		draw_colored_polygon(PackedVector2Array([tip, back + side, back - side]), col)
+	# Big text under the arrows (the town label sits above the town), scaled like the town labels.
+	var text := "EXTEND STATION" if st != null else "BUILD STATION"
+	var font := ThemeDB.fallback_font
+	var fs := UiKit.size(26)
+	var zs := clampf(0.8 / main.camera.zoom.x, 1.0, 4.0) if main.camera else 1.0
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var at := Vector2((lo.x + hi.x) * 0.5, hi.y + Hex.ROW_H * 0.9)
+	draw_set_transform(at, 0.0, Vector2.ONE * zs)
+	draw_string_outline(font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 8, Color.BLACK)
+	draw_string(font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, STATION_OUTLINE)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
 ## Outline each tile of a station (they need not touch).
 func _draw_station_tiles(tiles: Array, col: Color, width := 4.0, k := 0.86) -> void:
 	for tc in tiles:
@@ -810,11 +980,24 @@ func _draw() -> void:
 	if not panel_tiles.is_empty():
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.004)
 		_draw_station_tiles(panel_tiles, Color(STATION_OUTLINE, lerpf(0.65, 1.0, pulse)))
+	_draw_extend()
 	_draw_add_stop_hint()
 	if not Hex.in_bounds(hover):
 		return
 	var center := Hex.center(hover)
 	if tool == Tool.SELECT:
+		var targets := extend_targets()
+		if targets.has(hover):
+			# An extension arrow: its cost; a click builds the station tile here.
+			var ok: bool = main.economy.money >= main.station_cost(hover)
+			var hc := Color(0.3, 1.0, 0.4) if ok else Color(1.0, 0.3, 0.3)
+			draw_colored_polygon(Hex.corners(center, 0.94), Color(hc, 0.22))
+			draw_polyline(_closed(Hex.corners(center, 0.94)), hc, 3.0)
+			var t := ("Extend station " if _panel_station() != null else "Build station ") + station_cost_text(hover)
+			var p := center + Vector2(-60, -52)
+			draw_string_outline(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), 6, Color.BLACK)
+			draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), Color.WHITE)
+			return
 		draw_polyline(_closed(Hex.corners(center, 0.96)), Color(1, 1, 1, 0.5), 2.0)
 		return
 	var valid := _hover_valid()
@@ -846,8 +1029,11 @@ func _draw() -> void:
 						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.9)), Color(0.4, 0.9, 1.0), 3.0)
 				if ext:
 					text = "Extending " + text
-					# Every tile of the station it joins (a town station's tiles need not touch).
+					# Every tile of the station it joins (a town station's tiles need not touch),
+					# with connectors to the new tile.
 					_draw_station_tiles(ext.tiles, STATION_OUTLINE)
+					_draw_connectors(ext, Color(STATION_OUTLINE, 0.8))
+					draw_dashed_line(Hex.center(ext.label_tile()), center, Color(0.3, 1.0, 0.4, 0.9), 4.0, 14.0)
 		Tool.LINE:
 			if valid:
 				if redraw_target == null:

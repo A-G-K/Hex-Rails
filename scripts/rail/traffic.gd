@@ -30,6 +30,17 @@ extends Node
 ## instead of driving through the one ahead. Pairs made for an all-same-way deadlock
 ## (allow_pass(..., same_way = true)) are kept, since they exist to let a follower through. The first time a pair actually shares a tile, both trains keep passing speed for at
 ## least train.passing_min_seconds (begin_pass_slow, pass_slow).
+##
+## Blocks (v0.2.9, only while train.passthrough is false; passing is then never allowed): all
+## track is split into blocks: each station tile, each junction cluster, and each run of plain track
+## between them (a run every line drives one way only is split tile by tile, kind "oneway"; any
+## other run stays one block). A block is occupied while a train has a tile in it (locomotive or
+## carriage) or has reserved it (block_holder). Before moving into the next block a train reserves
+## the chain of blocks ahead up to its next safe stop (Train._block_chain); if any is taken it
+## reserves nothing and waits where it is (never on a junction). A reservation lasts while the train
+## has a tile in the block or still heads for its entry tile. Two trains each waiting for the other
+## with no way out are forced on (force_pair): they ignore each other's tiles and blocks until their
+## locomotives meet, then collide (Train._collide; note_collision plays the clank once per pair).
 
 const NO_CELL := Vector2i(-1, -1)
 
@@ -45,6 +56,12 @@ var _slow := {}         # Train -> game seconds it must still keep passing speed
 var _cluster := {}      # junction cell -> cluster id
 var _clusters: Array = []   # cluster id -> Array[Vector2i]
 var _cluster_version := -1
+var _block := {}        # track cell -> block id
+var _blocks: Array = [] # block id -> {tiles: Array[Vector2i], kind: String} (see block_kind)
+var _block_key := ""    # network version + station tiles + lines the blocks were built for
+var _bres := {}         # block id -> {Train: {entry: Vector2i}}: reservations
+var _forced := {}       # "id_id" -> {a: Train, b: Train, age: float}: forced pairs (force_pair)
+var _crashes := {}      # "id_id" -> {a: Train, b: Train}: collision pairs (clank once)
 
 
 func _process(real_delta: float) -> void:
@@ -101,6 +118,33 @@ func update(delta := 0.0) -> void:
 		_slow[t] -= delta
 		if _slow[t] <= 0.0 or not occ.has(t):
 			_slow.erase(t)
+	if not _bres.is_empty():
+		_ensure_blocks()
+		for id in _bres.keys():
+			var by: Dictionary = _bres[id]
+			for t in by.keys():
+				if not is_instance_valid(t) or not occ.has(t) \
+						or not (_has_tile_in_block(occ[t], id) or t.heads_for(by[t]["entry"])):
+					by.erase(t)
+			if by.is_empty():
+				_bres.erase(id)
+	for k in _forced.keys():
+		var f: Dictionary = _forced[k]
+		var fa = f["a"]
+		var fb = f["b"]
+		if not occ.has(fa) or not occ.has(fb):
+			_forced.erase(k)
+			continue
+		f["age"] += delta
+		# Dropped once the two no longer touch or head into each other (e.g. one got away).
+		if f["age"] > 1.0 and not _shares(occ[fa], occ[fb]) \
+				and not fa.heads_for_any(occ[fb]) and not fb.heads_for_any(occ[fa]):
+			_forced.erase(k)
+	for k in _crashes.keys():
+		var p: Dictionary = _crashes[k]
+		if not (is_instance_valid(p["a"]) and is_instance_valid(p["b"]) \
+				and (p["a"].collided_with() == p["b"] or p["b"].collided_with() == p["a"])):
+			_crashes.erase(k)
 
 
 ## The tiles train t occupies now: its locomotive's tile, the tile it is entering, and the tiles
@@ -168,10 +212,10 @@ func claim(t: Train, c: Vector2i) -> void:
 ## The train that keeps t out of tile c (holds or reserved it, and isn't passing t), or null.
 func blocker(t: Train, c: Vector2i) -> Train:
 	var h := holder(c)
-	if h != null and h != t and not passing(t, h):
+	if h != null and h != t and not passing(t, h) and not forced(t, h):
 		return h
 	var r = _res.get(c)
-	if is_instance_valid(r) and r != t and not passing(t, r):
+	if is_instance_valid(r) and r != t and not passing(t, r) and not forced(t, r):
 		return r
 	return null
 
@@ -276,6 +320,12 @@ func set_waiting(t: Train, on: Train, same_way := false) -> void:
 		_same_way.erase(t)
 
 
+## The train t waits for (set_waiting), or null.
+func waiting_on(t: Train) -> Train:
+	var w = _waits.get(t)
+	return w if is_instance_valid(w) else null
+
+
 func clear_waiting(t: Train) -> void:
 	_waits.erase(t)
 	_same_way.erase(t)
@@ -310,6 +360,29 @@ func release(t: Train) -> void:
 	_same_way.erase(t)
 	_slow.erase(t)
 	_occ.erase(t)
+	for id in _bres.keys():
+		_bres[id].erase(t)
+		if _bres[id].is_empty():
+			_bres.erase(id)
+	end_force(t)
+
+
+## Train t's route changed (Train.line_changed): drop what it reserved ahead along the old route
+## (junction cluster tiles and blocks it has no tile in), its wait and any forced pair, keeping only
+## what it physically stands on.
+func release_ahead(t: Train) -> void:
+	var here := tiles_of(t)
+	for c in _res.keys():
+		if _res[c] == t and not here.has(c):
+			_res.erase(c)
+	for id in _bres.keys():
+		if _bres[id].has(t) and not _has_tile_in_block(here, id):
+			_bres[id].erase(t)
+			if _bres[id].is_empty():
+				_bres.erase(id)
+	clear_waiting(t)
+	_slow.erase(t)
+	end_force(t)
 
 
 ## Tile c was bulldozed: nobody holds or reserves it any more.
@@ -355,3 +428,257 @@ func _ensure_clusters() -> void:
 					_cluster[n] = id
 					todo.append(n)
 		_clusters.append(tiles)
+
+
+# ---------------------------------------------------------------- blocks (passthrough off)
+
+## The block of track tile c (-1: no track). See the header.
+func block_id(c: Vector2i) -> int:
+	_ensure_blocks()
+	return _block.get(c, -1)
+
+
+## The tiles of block id.
+func block_tiles(id: int) -> Array:
+	_ensure_blocks()
+	return _blocks[id]["tiles"] if id >= 0 and id < _blocks.size() else []
+
+
+## The kind of block id: "junction" (a junction cluster), "station" (one station tile), "plain"
+## (a whole run of plain track some line drives both ways, or no line uses) or "oneway" (one tile
+## of a plain run every line drives one way only); "" if there is no such block.
+func block_kind(id: int) -> String:
+	_ensure_blocks()
+	return _blocks[id]["kind"] if id >= 0 and id < _blocks.size() else ""
+
+
+## The train other than t (and not t's forced partner) that occupies block id (its locomotive or a
+## carriage is on a tile of it) or has reserved it, or null when the block is free for t.
+func block_holder(t: Train, id: int) -> Train:
+	_ensure_blocks()
+	if id < 0:
+		return null
+	var by: Dictionary = _bres.get(id, {})
+	for u in by:
+		if u != t and is_instance_valid(u) and not forced(t, u):
+			return u
+	for u in _occ:
+		if u != t and is_instance_valid(u) and not forced(t, u) and _has_tile_in_block(_occ[u], id):
+			return u
+	return null
+
+
+## Train t reserves block id, entering it at tile `entry` (kept while t is in the block or still
+## heads for `entry`, see update()).
+func reserve(t: Train, id: int, entry: Vector2i) -> void:
+	if id < 0:
+		return
+	if not _bres.has(id):
+		_bres[id] = {}
+	_bres[id][t] = {"entry": entry}
+
+
+## Whether train t stands in block id (a tile of it under t) or has reserved it.
+func owns_block(t: Train, id: int) -> bool:
+	if id < 0:
+		return false
+	_ensure_blocks()
+	if _bres.has(id) and _bres[id].has(t):
+		return true
+	return _occ.has(t) and _has_tile_in_block(_occ[t], id)
+
+
+func _has_tile_in_block(tiles: Dictionary, id: int) -> bool:
+	for c in tiles:
+		if _block.get(c, -1) == id:
+			return true
+	return false
+
+
+# ---------------------------------------------------------------- forced pairs and collisions
+
+## Trains a and b are deadlocked with no way out: both drive on, ignoring each other's tiles and
+## blocks (only each other's), until their locomotives meet (Train._move) and they collide.
+func force_pair(a: Train, b: Train) -> bool:
+	var k := _key(a, b)
+	if not _forced.has(k):
+		_forced[k] = {"a": a, "b": b, "age": 0.0}
+	_waits.erase(a)
+	if _waits.get(b) == a:
+		_waits.erase(b)
+	return true
+
+
+func forced(a: Train, b: Train) -> bool:
+	return not _forced.is_empty() and _forced.has(_key(a, b))
+
+
+## The train t is forced on with (force_pair), or null.
+func forced_partner(t: Train) -> Train:
+	for k in _forced:
+		var p: Dictionary = _forced[k]
+		if p["a"] == t and is_instance_valid(p["b"]):
+			return p["b"]
+		if p["b"] == t and is_instance_valid(p["a"]):
+			return p["a"]
+	return null
+
+
+## Drop t's forced pair (it collided, arrived or is gone).
+func end_force(t: Train) -> void:
+	for k in _forced.keys():
+		if _forced[k]["a"] == t or _forced[k]["b"] == t:
+			_forced.erase(k)
+
+
+## Trains a and b just collided: true the first time for the pair (play the clank once); the pair
+## is forgotten when neither is collided with the other any more (update).
+func note_collision(a: Train, b: Train) -> bool:
+	var k := _key(a, b)
+	if _crashes.has(k):
+		return false
+	_crashes[k] = {"a": a, "b": b}
+	return true
+
+
+# ---------------------------------------------------------------- building the blocks
+
+var _block_frame := -1
+var _block_version := -1
+
+## Rebuild the blocks when the track, the station tiles or the lines changed (station tiles and
+## lines are compared once per frame), and carry the reservations over to the new block ids.
+func _ensure_blocks() -> void:
+	var net: TrackNetwork = main.network
+	var frame := Engine.get_process_frames()
+	if frame == _block_frame and net.version == _block_version:
+		return
+	_block_frame = frame
+	_block_version = net.version
+	var stations: Dictionary = main.stations
+	var lkey := []
+	for l in main.lines:
+		lkey.append([l.covered_key, l.waypoints.hash()])
+	var key := "%d|%d|%d|%d" % [net.version, stations.size(), stations.keys().hash(), lkey.hash()]
+	if key == _block_key:
+		return
+	_block_key = key
+	_block = {}
+	_blocks = []
+	# Directed steps the lines drive (to tell one-way runs from two-way ones).
+	var steps := {}
+	for l in main.lines:
+		for leg in l.legs(net):
+			var runs: Array = [leg["trunk"]]
+			runs.append_array(leg["branches"])
+			for r: Array in runs:
+				for k in r.size() - 1:
+					var a: Vector2i = r[k]
+					var b: Vector2i = r[k + 1]
+					steps[Vector4i(a.x, a.y, b.x, b.y)] = true
+	for c: Vector2i in net.masks:
+		if stations.has(c):
+			_block[c] = _blocks.size()
+			_blocks.append({"tiles": [c] as Array[Vector2i], "kind": "station"})
+	for c: Vector2i in net.masks:
+		if _block.has(c) or not net.is_junction(c):
+			continue
+		var id := _blocks.size()
+		var tiles: Array[Vector2i] = []
+		var todo: Array[Vector2i] = [c]
+		_block[c] = id
+		while not todo.is_empty():
+			var x: Vector2i = todo.pop_back()
+			tiles.append(x)
+			for d in net.connected_dirs(x):
+				var n := Hex.neighbor(x, d)
+				if not _block.has(n) and net.is_junction(n) and not stations.has(n):
+					_block[n] = id
+					todo.append(n)
+		_blocks.append({"tiles": tiles, "kind": "junction"})
+	for c: Vector2i in net.masks:
+		if _block.has(c) or not _is_plain(c):
+			continue
+		var id := _blocks.size()
+		_block[c] = id
+		var nbrs: Array[Vector2i] = []
+		for d in net.connected_dirs(c):
+			var n := Hex.neighbor(c, d)
+			if net.masks.has(n):
+				nbrs.append(n)
+		var left: Array = _walk(c, nbrs[0], id) if nbrs.size() > 0 else [[], NO_CELL]
+		var right: Array = _walk(c, nbrs[1], id) if nbrs.size() > 1 else [[], NO_CELL]
+		var tiles: Array[Vector2i] = []
+		var l: Array = left[0]
+		for i in range(l.size() - 1, -1, -1):
+			tiles.append(l[i])
+		tiles.append(c)
+		tiles.append_array(right[0])
+		# One-way: every step along the run (and onto its end tiles) is driven, in one direction only.
+		var run: Array[Vector2i] = []
+		if left[1] != NO_CELL:
+			run.append(left[1])
+		run.append_array(tiles)
+		if right[1] != NO_CELL:
+			run.append(right[1])
+		var one_way := run.size() >= 2
+		for k in run.size() - 1:
+			var a := run[k]
+			var b := run[k + 1]
+			var fwd := steps.has(Vector4i(a.x, a.y, b.x, b.y))
+			var back := steps.has(Vector4i(b.x, b.y, a.x, a.y))
+			if fwd == back:
+				one_way = false
+				break
+		if not one_way:
+			_blocks.append({"tiles": tiles, "kind": "plain"})
+			continue
+		# Split tile by tile, so a queue of trains on one-way track can run close together.
+		for k in tiles.size():
+			_block[tiles[k]] = id + k
+			_blocks.append({"tiles": [tiles[k]] as Array[Vector2i], "kind": "oneway"})
+	var old := _bres
+	_bres = {}
+	for oid in old:
+		for t in old[oid]:
+			var r: Dictionary = old[oid][t]
+			var nid: int = _block.get(r["entry"], -1)
+			if nid < 0:
+				continue
+			if not _bres.has(nid):
+				_bres[nid] = {}
+			_bres[nid][t] = r
+
+
+## Plain track: a track tile that is neither a junction nor a station tile.
+func _is_plain(c: Vector2i) -> bool:
+	var net: TrackNetwork = main.network
+	return net.masks.has(c) and not net.is_junction(c) and not main.stations.has(c)
+
+
+## Walk plain tiles from `start` (block id's tile) through `first` until a non-plain tile.
+## Returns [tiles walked (Array[Vector2i], from start outward), the tile it stopped at (a junction
+## or station tile; NO_CELL for a dead end or a closed ring)].
+func _walk(start: Vector2i, first: Vector2i, id: int) -> Array:
+	var net: TrackNetwork = main.network
+	var chain: Array[Vector2i] = []
+	var prev := start
+	var cur := first
+	while true:
+		if cur == start or _block.has(cur):
+			return [chain, NO_CELL]
+		if not _is_plain(cur):
+			return [chain, cur]
+		_block[cur] = id
+		chain.append(cur)
+		var nxt := NO_CELL
+		for d in net.connected_dirs(cur):
+			var n := Hex.neighbor(cur, d)
+			if n != prev and net.masks.has(n):
+				nxt = n
+				break
+		if nxt == NO_CELL:
+			return [chain, NO_CELL]
+		prev = cur
+		cur = nxt
+	return [chain, NO_CELL]

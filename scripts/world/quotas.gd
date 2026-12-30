@@ -2,7 +2,7 @@ class_name Quotas
 extends RefCounted
 ## Contracts (must-have quotas): from year quota.start_year, each year start offers
 ## quota.choices contracts (roll_offers); the player accepts quota.picks_per_year of them
-## (accept_offer). A contract town must have a number of its wants satisfied (Town.want_satisfied)
+## (accept_offer), or with quota.choose false they are accepted at random (auto_pick). A contract town must have a number of its wants satisfied (Town.want_satisfied)
 ## before the year ends, or the game is lost (Main._end_year). Contracts never grow;
 ## quota.additive keeps last year's contracts and adds the new ones.
 
@@ -87,6 +87,26 @@ func accept_offer(offer: Dictionary) -> void:
 	list = list.filter(func(e: Dictionary) -> bool: return e["town"] != offer["town"])
 	list.append({"town": offer["town"], "need": int(offer["need"])})
 	_set_active(list)
+
+
+## Automatic contracts (config quota.choose false): rolls the year's offers (roll_offers with
+## quota.choices) and accepts `n` of them at random (accept_offer). Returns the accepted offers
+## ({town, need}), [] if none.
+func auto_pick(towns: Array, map: WorldMap, n: int) -> Array[Dictionary]:
+	var picked: Array[Dictionary] = []
+	if n <= 0:
+		return picked
+	var offers := roll_offers(towns, map, maxi(Config.integer("quota.choices"), n))
+	offers.shuffle()
+	for o: Dictionary in offers:
+		if picked.size() >= n:
+			break
+		# Each offer was checked against last year's contracts; a second pick must also fit the first.
+		if not picked.is_empty() and map != null and not feasible(active + [o], map):
+			continue
+		accept_offer(o)
+		picked.append(o)
+	return picked
 
 
 ## Hexes from `town`'s centre to the centre of the nearest OTHER town that makes r; -1 if none.

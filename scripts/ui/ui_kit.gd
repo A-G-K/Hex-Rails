@@ -21,6 +21,10 @@ const DROPOFF_COLOR := Color(1.0, 0.62, 0.25)
 const ADD_COLOR := Color(0.18, 0.6, 0.32)
 const CARGO_COLOR := Color(0.85, 0.6, 0.12)
 const CANCEL_COLOR := Color(0.75, 0.25, 0.22)
+## The town panel's LEVEL UP! button: bright yellow with dark text (v0.2.9), and the gold level bar.
+const LEVEL_UP_COLOR := Color(1.0, 0.86, 0.1)
+const LEVEL_UP_TEXT := Color(0.16, 0.11, 0.0)
+const LEVEL_BAR_COLOR := Color(1.0, 0.78, 0.25)
 const BIG_BUTTON_H := 52.0
 ## Colours of a route's stops A, B, C... (map outlines, train list, setup screen).
 const STOP_COLORS := [Color(0.3, 0.7, 1.0), Color(1.0, 0.6, 0.2), Color(0.5, 0.9, 0.5), Color(0.9, 0.6, 0.95)]

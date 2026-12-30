@@ -6,15 +6,15 @@ extends VBoxContainer
 ## applied when its popup closes, so the panel is never rebuilt under an open popup); "Line k of n
 ## here" when several lines share the clicked tile; the amber LinePickupWarning ("Grain is picked up
 ## but never dropped off", one row per good of TrainLine.undropped_pickups; hidden while the line's
-## cargo setup screen is open, so it shows once that is closed); the STOPS component (own darker background):
+## cargo setup screen is open, so it shows once that is closed); the ROUTING POINTS component (own darker background):
 ## rows "1 · <flag> Oakford" or "2 · Waypoint", each a clickable button LineStop<i> (pans to the
-## stop) with up / down buttons LineStopUp<i> / LineStopDown<i> (Main.reorder_waypoint); the TRAINS
+## point) with up / down buttons LineStopUp<i> / LineStopDown<i> (Main.reorder_waypoint); the TRAINS
 ## component (own background, collapsed by default, header toggle LineTrainsToggle "Trains (n) ▸/▾"
 ## showing each train's state and cargo) with Buy train (LineBuyTrain) and Sell train
-## (LineSellTrain, asks first) right under it, always visible even when the list is collapsed; "This year" and "Last year" units and profit;
+## (LineSellTrain, sells the newest train at once) right under it, always visible even when the list is collapsed; "This year" and "Last year" units and profit;
 ## Redraw (LineRedraw: BuildController redraw mode) and Delete line (LineDelete, asks first); and at
 ## the very bottom one full-width Configure Cargo button (LineConfigureCargo: Main.open_line_setup).
-## refresh() runs every 0.25 s from Hud.refresh_info: the stop rows and the train rows are only
+## refresh() runs every 0.25 s from Hud.refresh_info: the point rows and the train rows are only
 ## rebuilt when what they show changes, so a click is never lost to a rebuild.
 
 const WIDTH := 360.0
@@ -109,19 +109,19 @@ func _init(m, l: TrainLine) -> void:
 	# Amber warning: goods some stop picks up that no stop drops off (TrainLine.undropped_pickups).
 	_pickup_warn = UiKit.pickup_warning_box("LinePickupWarning")
 	add_child(_pickup_warn)
-	# Stops component.
+	# Routing points component.
 	var stops_card := _card()
 	var stops_vb: VBoxContainer = stops_card.get_child(0)
-	stops_vb.add_child(UiKit.section("Stops"))
+	stops_vb.add_child(UiKit.section("Routing points"))
 	_stops_box = VBoxContainer.new()
 	_stops_box.name = "LineStops"
-	_stops_box.add_theme_constant_override("separation", UiKit.gap(-8))  # "+ Add stop" rows sit tight between stops
+	_stops_box.add_theme_constant_override("separation", UiKit.gap(-8))  # "+ Add point" rows sit tight between points
 	stops_vb.add_theme_constant_override("separation", UiKit.gap(-8))
 	stops_vb.add_child(_stops_box)
-	var add_first := _plus_button(0, "LineAddStopFirst", "Add a stop at the start.")
+	var add_first := _plus_button(0, "LineAddStopFirst", "Add a point at the start.")
 	stops_vb.add_child(add_first)
-	stops_vb.move_child(add_first, 1)  # right under the "Stops" heading
-	stops_vb.add_child(_plus_button(-1, "LineAddStop", "Add a stop at the end."))
+	stops_vb.move_child(add_first, 1)  # right under the "Routing points" heading
+	stops_vb.add_child(_plus_button(-1, "LineAddStop", "Add a point at the end."))
 	add_child(stops_card)
 	# Trains component (collapsed by default) with Buy / Sell right under it.
 	var trains_card := _card()
@@ -151,10 +151,10 @@ func _init(m, l: TrainLine) -> void:
 	_buy.tooltip_text = UiKit.tip("Buy a train for this line. It starts at the line's first station.")
 	_buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buy_row.add_child(_buy)
-	_sell = UiKit.button("", func(): _ask_sell())
+	_sell = UiKit.button("", func(): _sell_now.call_deferred())
 	_sell.name = "LineSellTrain"
 	_sell.text = "Sell train"
-	_sell.tooltip_text = UiKit.tip("Sell the line's newest train (asks first).")
+	_sell.tooltip_text = UiKit.tip("Sell the line's newest train for %s." % GameData.format_money(main.train_refund()))
 	_sell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buy_row.add_child(_sell)
 	buy_row.move_child(_sell, 0)  # Sell on the left, Buy on the right
@@ -175,7 +175,7 @@ func _init(m, l: TrainLine) -> void:
 	bottom.add_theme_constant_override("separation", UiKit.gap(8))
 	var redraw := UiKit.button("Redraw line", func(): main.controller.begin_redraw(line))
 	redraw.name = "LineRedraw"
-	redraw.tooltip_text = UiKit.tip("Click new stops on the map to replace this line's stops. Its colour, trains and cargo settings are kept where they still fit.")
+	redraw.tooltip_text = UiKit.tip("Click new points on the map to replace this line's points. Its colour, trains and cargo settings are kept where they still fit.")
 	bottom.add_child(redraw)
 	var del := UiKit.button("Delete line", func(): _ask_delete())
 	del.name = "LineDelete"
@@ -205,7 +205,7 @@ func _card() -> PanelContainer:
 	return pc
 
 
-## Background of a selectable row (stop or train): clear, or a lighter fill with a soft light-blue
+## Background of a selectable row (point or train): clear, or a lighter fill with a soft light-blue
 ## border while the mouse is over it, so it reads as clickable. Same margins either way.
 static func _select_style(hover: bool) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -378,17 +378,17 @@ func _refresh_stops() -> void:
 	_relayout()
 
 
-## A faded "+ Add stop" between stop i-1 and stop i: grows and brightens under the mouse (real time).
+## A faded "+ Add point" between point i-1 and point i: grows and brightens under the mouse (real time).
 func _insert_button(i: int) -> Button:
-	return _plus_button(i, "LineInsertStop%d" % i, "Add a stop between stops %d and %d." % [i, i + 1])
+	return _plus_button(i, "LineInsertStop%d" % i, "Add a point between points %d and %d." % [i, i + 1])
 
 
-## The faded "+ Add stop" button (start, between stops, end): no padding, a full-row hit area
+## The faded "+ Add point" button (start, between points, end): no padding, a full-row hit area
 ## 20 px tall, text size 15 growing to 17 on hover. `i` is the insert index (-1 = append).
 func _plus_button(i: int, node_name: String, tip: String) -> Button:
 	var b := Button.new()
 	b.name = node_name
-	b.text = "+ Add stop"
+	b.text = "+ Add point"
 	b.flat = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -409,14 +409,14 @@ func _plus_button(i: int, node_name: String, tip: String) -> Button:
 		var tw := b.create_tween()
 		tw.set_ignore_time_scale(true)
 		tw.tween_method(set_look, 1.0 - to, to, 0.12)
-	# Always "+ Add stop": hover brightens it and grows it a little; the row height stays the same.
+	# Always "+ Add point": hover brightens it and grows it a little; the row height stays the same.
 	b.mouse_entered.connect(func(): fade.call(1.0))
 	b.mouse_exited.connect(func(): fade.call(0.0))
 	b.pressed.connect(func(): main.controller.begin_add_stop(line, i))  # -1 appends
 	return b
 
 
-## "1 · <flag> Oakford" (a clickable button that pans to the stop) with ▲ / ▼ to reorder.
+## "1 · <flag> Oakford" (a clickable button that pans to the point) with ▲ / ▼ to reorder.
 func _stop_row(i: int) -> HBoxContainer:
 	var hb := HBoxContainer.new()
 	hb.name = "LineStopRow%d" % i
@@ -439,7 +439,7 @@ func _stop_row(i: int) -> HBoxContainer:
 	b.focus_mode = Control.FOCUS_NONE
 	b.flat = true
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.tooltip_text = UiKit.tip("Move the camera to this stop.")
+	b.tooltip_text = UiKit.tip("Move the camera to this point.")
 	_selectable(b)
 	b.custom_minimum_size = inner.get_combined_minimum_size() + Vector2(UiKit.gap(8), UiKit.gap(4))
 	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, UiKit.gap(4))
@@ -450,24 +450,24 @@ func _stop_row(i: int) -> HBoxContainer:
 	var up := UiKit.button("▲", func(): _move(i, -1))
 	up.name = "LineStopUp%d" % i
 	up.disabled = line.size() < 2
-	up.tooltip_text = UiKit.tip("Move this stop earlier in the loop.")
+	up.tooltip_text = UiKit.tip("Move this point earlier in the loop.")
 	up.add_theme_font_size_override("font_size", UiKit.size(12))
 	hb.add_child(up)
 	var down := UiKit.button("▼", func(): _move(i, 1))
 	down.name = "LineStopDown%d" % i
 	down.disabled = line.size() < 2
-	down.tooltip_text = UiKit.tip("Move this stop later in the loop.")
+	down.tooltip_text = UiKit.tip("Move this point later in the loop.")
 	down.add_theme_font_size_override("font_size", UiKit.size(12))
 	hb.add_child(down)
 	var rm := UiKit.button("✕", func(): _remove(i))
 	rm.name = "LineStopRemove%d" % i
-	rm.tooltip_text = UiKit.tip("Remove this stop (a line needs at least 2).")
+	rm.tooltip_text = UiKit.tip("Remove this point (a line needs at least 2).")
 	rm.add_theme_font_size_override("font_size", UiKit.size(12))
 	hb.add_child(rm)
 	return hb
 
 
-## Remove stop i, then rebuild the rows next frame (the clicked button lives in the rows).
+## Remove point i, then rebuild the rows next frame (the clicked button lives in the rows).
 func _remove(i: int) -> void:
 	main.remove_waypoint(line, i)
 	_stops_key = ""
@@ -544,12 +544,9 @@ func _train_row(t: Train) -> Control:
 	return pc
 
 
-func _ask_sell() -> void:
-	if line.trains.is_empty():
-		return
-	var l := line
-	main.hud.show_confirm("Sell the newest train of %s for %s?" % [l.title(), GameData.format_money(main.train_refund())],
-		func(): main.sell_line_train(l), "Sell")
+## Sell train: sells the line's newest train at once (no confirm; deferred, as the panel rebuilds).
+func _sell_now() -> void:
+	main.sell_line_train(line)
 
 
 func _ask_delete() -> void:

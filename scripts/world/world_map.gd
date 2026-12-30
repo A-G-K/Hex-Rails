@@ -3,8 +3,9 @@ extends Node2D
 ## The map the railway is built on: terrain tiles, elevation, rivers and towns.
 ## Generation lives in WorldGen; this node stores the result and answers map queries.
 ## Children, bottom to top: the terrain TileMapLayer, the rivers (smooth curves through each
-## river's cells) and the paved ground under town stations (set_paved). The track network is a
-## later sibling, so it draws above all of them.
+## river's cells), the paved ground under town stations (set_paved) and the pulsing gold glow ring
+## round every town whose level bar is full (Town.can_level_up; config ui.level_up_glow_*). The
+## track network is a later sibling, so it draws above all of them.
 
 const T := GameData.Terrain
 
@@ -60,6 +61,9 @@ var is_tile_free: Callable = func(_c: Vector2i) -> bool: return true
 
 var _river_draw: Node2D
 var _paved_draw: Node2D
+var _glow_draw: Node2D
+var _glow_t := 0.0
+var _glow_on := false  # whether the last glow frame drew anything
 
 
 func setup() -> void:
@@ -76,6 +80,9 @@ func setup() -> void:
 	_paved_draw = Node2D.new()
 	_paved_draw.draw.connect(_draw_paved)
 	add_child(_paved_draw)
+	_glow_draw = Node2D.new()
+	_glow_draw.draw.connect(_draw_level_glow)
+	add_child(_glow_draw)
 
 
 func _build_tileset() -> TileSet:
@@ -262,8 +269,8 @@ func add_far_want(r: int, producer: Town) -> bool:
 	return (cands.pick_random() as Town).add_demand(r, true)
 
 
-## The town that will need product r once `producer` starts making it (shown on the upgrade card,
-## Upgrades.roll_offers): the nearest other town (by Hex.distance of centres) that already wants r;
+## The town that will need product r once `producer` starts making it (was used by the pre-v0.2.9
+## yearly upgrade card; kept as a helper): the nearest other town (by Hex.distance of centres) that already wants r;
 ## else, among other towns that neither make nor want r and have room for a want (Town.can_add_want),
 ## with chance town.growth_far_want_chance a random one in the farthest third (like add_far_want),
 ## otherwise the nearest, preferring towns with a free want slot (like ensure_makes_wanted).
@@ -295,52 +302,123 @@ func pick_buyer(r: int, producer: Town) -> Town:
 	return cands[0]
 
 
-## Resources some town makes that no other town wants.
+## How many towns that don't make r must want it while some town makes r: config
+## town.makes_wanted_min for r's tier (keyed "1", "2", "3"; 1 when the tier is missing).
+static func makes_wanted_min(r: int) -> int:
+	var mins: Dictionary = Config.value("town.makes_wanted_min")
+	return maxi(1, int(mins.get(str(GameData.tier(r)), 1)))
+
+
+## How many towns want r without making it.
+func wanted_by_count(r: int) -> int:
+	var n := 0
+	for t in towns:
+		if t.demand.has(r) and not t.production.has(r):
+			n += 1
+	return n
+
+
+## Resources some town makes that fewer than makes_wanted_min(r) other towns want.
 func unmet_makes() -> Array[int]:
 	var out: Array[int] = []
 	for t in towns:
 		for r: int in t.production:
-			if r not in out and not towns.any(func(o: Town) -> bool: return o != t and o.demand.has(r)):
+			if r not in out and wanted_by_count(r) < makes_wanted_min(r):
 				out.append(r)
 	return out
 
 
-## Makes sure every resource a town makes is wanted by at least one other town (config
-## town.ensure_makes_wanted). For each unmet resource, a town that neither makes nor wants it
-## and has room for a want (Town.can_add_want) gets a permanent want: first a town in `prefer` (e.g. a new town), then one with a free want
-## slot, then the nearest to a producer. Returns how many wants were added.
-## Towns are never removed; if removal is ever added, call this after it.
+## Makes sure every resource a town makes is wanted by at least makes_wanted_min(r) other towns
+## (config town.makes_wanted_min per tier; town.ensure_makes_wanted switches it on). For each
+## short resource, towns that neither make nor want it and have room for a want
+## (Town.can_add_want) get a permanent want, one at a time until the minimum is met: first a town
+## in `prefer` (e.g. a new town), then one with a free want slot, then the nearest to a producer.
+## Returns how many wants were added. Towns are never removed; if removal is ever added, call
+## this after it.
 func ensure_makes_wanted(prefer: Array = []) -> int:
 	if not Config.value("town.ensure_makes_wanted"):
 		return 0
 	var added := 0
 	for r in unmet_makes():
-		var producers: Array[Town] = []
-		var cands: Array[Town] = []
-		for t in towns:
-			if t.production.has(r):
-				producers.append(t)
-			elif not t.demand.has(r) and t.can_add_want():
-				cands.append(t)
-		if cands.is_empty():
-			push_warning("No town can take a want for resource %d" % r)
-			continue
-		var pool: Array = cands.filter(func(t: Town) -> bool: return t in prefer)
-		if pool.is_empty():
-			pool = cands.filter(func(t: Town) -> bool: return t.want_slots_free() > 0)
-		if pool.is_empty():
-			pool = cands
-		var best: Town = null
-		var best_d := 1 << 30
-		for t in pool:
-			for p in producers:
-				var d := Hex.distance(t.center, p.center)
-				if d < best_d:
-					best_d = d
-					best = t
-		if best.add_demand(r, true):
+		var missing := makes_wanted_min(r) - wanted_by_count(r)
+		while missing > 0:
+			if not _add_one_want(r, prefer):
+				break
 			added += 1
+			missing -= 1
 	return added
+
+
+## Gives one more town a permanent want for r (see ensure_makes_wanted). False when no town can.
+func _add_one_want(r: int, prefer: Array) -> bool:
+	var producers: Array[Town] = []
+	var cands: Array[Town] = []
+	for t in towns:
+		if t.production.has(r):
+			producers.append(t)
+		elif not t.demand.has(r) and t.can_add_want():
+			cands.append(t)
+	if cands.is_empty():
+		push_warning("No town can take a want for resource %d" % r)
+		return false
+	var pool: Array = cands.filter(func(t: Town) -> bool: return t in prefer)
+	if pool.is_empty():
+		pool = cands.filter(func(t: Town) -> bool: return t.want_slots_free() > 0)
+	if pool.is_empty():
+		pool = cands
+	var best: Town = null
+	var best_d := 1 << 30
+	for t in pool:
+		for p in producers:
+			var d := Hex.distance(t.center, p.center)
+			if d < best_d:
+				best_d = d
+				best = t
+	if best == null:
+		best = pool[0]
+	return best.add_demand(r, true)
+
+
+# ---------------------------------------------------------------- level-up glow
+
+## Pulses the glow ring (real time) while any town's level bar is full; one last redraw clears it.
+func _process(delta: float) -> void:
+	if _glow_draw == null:
+		return
+	var any := towns.any(func(t: Town) -> bool: return t.can_level_up())
+	if any:
+		_glow_t += delta
+	if any or _glow_on:
+		_glow_draw.queue_redraw()
+
+
+## A pulsing gold ring along the outer edges of every ready town's tiles (sides that don't face
+## another tile of the same town): a wide soft band under a narrow bright line. Colour, width,
+## strength and pulse period from config ui.level_up_glow_*.
+func _draw_level_glow() -> void:
+	_glow_on = false
+	var col := Color(str(Config.value("ui.level_up_glow_color")))
+	var width := Config.num("ui.level_up_glow_width")
+	var strength := clampf(Config.num("ui.level_up_glow_strength"), 0.0, 1.0)
+	var period := maxf(0.1, Config.num("ui.level_up_glow_pulse_seconds"))
+	var k := 0.5 + 0.5 * sin(_glow_t / period * TAU)
+	var w := width * (1.0 + Config.num("ui.level_up_glow_size_pulse") * k)
+	for t in towns:
+		if not t.can_level_up():
+			continue
+		_glow_on = true
+		for c in t.tiles:
+			var pts := Hex.corners(Hex.center(c))
+			for d in 6:
+				if town_at.get(Hex.neighbor(c, d)) == t:
+					continue
+				# Side facing direction d runs between corners (7 - d) % 6 and the next (as _draw_paved).
+				var a := (7 - d) % 6
+				var p0 := pts[a]
+				var p1 := pts[(a + 1) % 6]
+				_glow_draw.draw_line(p0, p1, Color(col, strength * lerpf(0.25, 0.45, k)), w * 2.2)
+				_glow_draw.draw_line(p0, p1, Color(col, strength * lerpf(0.7, 1.0, k)), w)
+				_glow_draw.draw_circle(p0, w * 0.5, Color(col, strength * lerpf(0.7, 1.0, k)))
 
 
 # ---------------------------------------------------------------- paved ground

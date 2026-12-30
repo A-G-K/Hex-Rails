@@ -116,6 +116,13 @@ easy to break:
   `TrackNetwork.edge_mid`), not centre to centre, because chord tiles are drawn straight between edge midpoints.
   Stations and the hover outline stay at `Hex.center`. Trains plan each leg once with `network.find_path` (fastest,
   same both ways) and re-plan only when the track, line or stop changes.
+- **Train collisions (v0.2.9):** with `train.passthrough` false (default, config only) trains never overlap.
+  `Traffic` splits all track into blocks (station tiles, junction clusters, plain runs; one-way runs per tile); a
+  train reserves every block up to its next safe stop or waits. A deadlock with no way out is a forced pair that
+  drives on and collides (`State.COLLIDED`), pauses, then both back off. Deadlocks (a closing wait cycle, a predicted head-on, a blocker stuck for good;
+  an open queue never is one; nor is a head-on either train has a way round, `_way_round`) are forced ahead of time by `Train._force_ahead`/`_doomed`, so trains don't stop first. Line edits
+  call `Train.line_changed()` for every train of the line (`Main._line_changed`). Any change to tiles, stations, lines or
+  train states must keep `Traffic._ensure_blocks` and the reservations in step.
 - **Train pictures:** set a train sprite's art with `Train.set_art` and turn it with `Train.face`; never set
   `texture` or `flip_h` directly. `TrainViews` bakes the `.glb` files in `assets/trains/models/` into 24 frames at
   start-up. Headless tests see the 2D fallback, so 3D frames are only checked in `test_input`. A new train or

@@ -1,11 +1,14 @@
 class_name Town
 extends RefCounted
-## A town: produces some resources and demands others, the same amounts every year. It levels up
-## only through the year-start upgrade choice (Upgrades.apply), which unlocks a tier 2 then a
-## tier 3 product (see "town.growth" and "upgrade" in config.json).
+## A town: produces some resources and demands others, the same amounts every year. Every unit it
+## buys from its wants fills its level bar (level_progress, config town_level); a full bar lets the
+## player level it up and pick one of a few upgrades (Upgrades.roll_level_offers / apply_level,
+## config town_upgrades), whose effects live here as multipliers.
 
 signal changed
 signal grew(step: Dictionary)
+## The level bar just became full (can_level_up turned true in accept). Main plays the "levelup" ding.
+signal level_ready
 
 enum Role { CONSUMER, PRODUCER }
 
@@ -42,18 +45,27 @@ var bought := {}
 ## res -> units the town bought all game (never reset; wanted_near fields with count "bought").
 var bought_all := {}
 ## Units the town bought last year, all goods together (set by refill_demand before `bought` is
-## cleared). Weights the year-start upgrade offers (Upgrades.roll_offers).
+## cleared). A stat.
 var last_year_bought_total := 0
 ## Must-have quota: how many of its wants must be satisfied this year (0 = none). Mirrors
 ## Main.quotas (set by Quotas) so the town label can show it.
 var quota_need := 0
+## Level bar: units of want filled toward the next level (carry over past a full bar). See
+## level_needed / can_level_up.
+var level_progress := 0
+## Upgrade ids picked at level-ups, in pick order (config town_upgrades; streamline at most once).
+var upgrades_taken: Array[String] = []
+## The upgrade offers rolled for the pending level (Upgrades.roll_level_offers), kept until a pick.
+var level_offers: Array = []
+## res -> rolled yearly batch before multipliers (production = this × production_multiplier()).
+var base_production := {}
 
 
 ## Pass 1 of the town's economy: clears production, stock and demand (so it can be re-rolled),
 ## sets the role (`new_role` < 0 rolls it with town.producer_chance) and rolls the tier 1
 ## products (weighted by the product gradient maps at the town, see pick_product). Wants come later, from roll_wants, once every town's products are known.
 func roll_makes(new_role := -1) -> void:
-	for d in [production, stock, demand, demand_year, demand_cap, permanent, bought, bought_all]:
+	for d in [production, stock, demand, demand_year, demand_cap, permanent, bought, bought_all, base_production]:
 		d.clear()
 	if new_role < 0:
 		role = Role.PRODUCER if randf() < Config.num("town.producer_chance") else Role.CONSUMER
@@ -110,8 +122,8 @@ func role_name() -> String:
 	return role_key().capitalize()
 
 
-## Adds r as a product with a fresh yearly batch (Upgrades.apply). False if the town already makes
-## it or has no room (can_add_make).
+## Adds r as a product with a fresh yearly batch (a luxury upgrade elsewhere makes this town its
+## producer). False if the town already makes it or has no room (can_add_make).
 func add_product(r: int) -> bool:
 	if production.has(r) or not can_add_make():
 		return false
@@ -121,7 +133,8 @@ func add_product(r: int) -> bool:
 
 
 func _add_production(r: int) -> void:
-	production[r] = _roll_production(r)
+	base_production[r] = _roll_production(r)
+	production[r] = _to_step(int(base_production[r]) * production_multiplier())
 	stock[r] = production[r]
 
 
@@ -182,9 +195,9 @@ func want_slots_free() -> int:
 	return maxi(0, int(counts["demands"]) - (demand.size() - permanent.size()))
 
 
-## Whole units of r the town wants per year.
+## Whole units of r the town wants per year (the rolled amount × want_multiplier()).
 func _quota(r: int) -> int:
-	return _to_step(int(demand_year[r]))
+	return _to_step(int(demand_year[r]) * want_multiplier())
 
 
 ## "12/yr": a whole yearly count as text (never a float).
@@ -253,16 +266,27 @@ func take(r: int, amount: int) -> int:
 	return n
 
 
-## Deliver up to `amount` units; returns how many the town accepted (counted in bought,
-## bought_all and delivered).
+## Deliver up to `amount` units; returns how many PHYSICAL units the town accepted (counted in
+## delivered). Each unit fills fill_multiplier() units of want (efficient transport; clamped to what is still
+## wanted), and the filled amount is added to bought, bought_all and the level bar. Emits `changed`
+## and `level_ready` once when the bar becomes full (can_level_up turns true).
 func accept(r: int, amount: int) -> int:
-	if not demand.has(r) or amount <= 0:
+	if not demand.has(r) or amount <= 0 or int(demand[r]) <= 0:
 		return 0
-	var n := mini(amount, int(demand[r]))
-	demand[r] -= n
+	var fm := fill_multiplier()
+	var want := int(demand[r])
+	var n := mini(amount, ceili(float(want) / fm))
+	var fill := mini(n * fm, want)
+	var was_ready := can_level_up()
+	demand[r] = want - fill
 	delivered += n
-	bought[r] = int(bought.get(r, 0)) + n
-	bought_all[r] = int(bought_all.get(r, 0)) + n
+	bought[r] = int(bought.get(r, 0)) + fill
+	bought_all[r] = int(bought_all.get(r, 0)) + fill
+	if level_needed() > 0:
+		level_progress += fill
+	if not was_ready and can_level_up():
+		changed.emit()
+		level_ready.emit()
 	return n
 
 
@@ -270,10 +294,92 @@ func wanted(r: int) -> int:
 	return int(demand.get(r, 0))
 
 
-## The next level's step from config town.growth ({level, new_buildings, unlocks_tier}), or {}
-## at max level.
+## The next level's step from config town.growth ({level, new_buildings}), or {} past the last step.
 func next_growth() -> Dictionary:
 	for step: Dictionary in Config.value("town.growth"):
 		if int(step["level"]) == level + 1:
 			return step
 	return {}
+
+
+# ---------------------------------------------------------------- level bar and upgrades
+
+## Units the level bar from `level` to level + 1 needs: round(town_level.goods_base ×
+## town_level.goods_growth^(level − 1)); 0 at town_level.max_level (no further levels).
+func level_needed() -> int:
+	if level >= Config.integer("town_level.max_level"):
+		return 0
+	return maxi(1, roundi(Config.num("town_level.goods_base") * pow(Config.num("town_level.goods_growth"), level - 1)))
+
+
+## True when the level bar is full and the player can level the town up.
+func can_level_up() -> bool:
+	var need := level_needed()
+	return need > 0 and level_progress >= need
+
+
+## How many times upgrade `id` was picked.
+func upgrade_count(id: String) -> int:
+	return upgrades_taken.count(id)
+
+
+## Sales in this town earn this much times the price: 1 + taxation picks × town_upgrades.taxation.value.
+func income_multiplier() -> float:
+	return 1.0 + upgrade_count("taxation") * Config.num("town_upgrades.taxation.value")
+
+
+## Units of want one delivered unit fills: 1 + efficient transport picks ×
+## (town_upgrades.efficient_transport.value − 1).
+func fill_multiplier() -> int:
+	return maxi(1, 1 + upgrade_count("efficient_transport") * (Config.integer("town_upgrades.efficient_transport.value") - 1))
+
+
+## How many stock exchanges the town has (Main earns town_upgrades.stock_exchange.value each per period).
+func stock_exchange_count() -> int:
+	return upgrade_count("stock_exchange")
+
+
+## Production factor: (1 + factories picks × value) × streamline value once streamlined.
+func production_multiplier() -> float:
+	var m := 1.0 + upgrade_count("factories") * Config.num("town_upgrades.factories.value")
+	if upgrade_count("streamline") > 0:
+		m *= Config.num("town_upgrades.streamline.value")
+	return m
+
+
+## Want factor: 1 + growth picks × town_upgrades.growth.value.
+func want_multiplier() -> float:
+	return 1.0 + upgrade_count("growth") * Config.num("town_upgrades.growth.value")
+
+
+## Re-applies production_multiplier() to every product (after an upgrade): the yearly batch is
+## recomputed from base_production and this year's remaining stock grows by the same amount.
+func rescale_production() -> void:
+	for r in production.keys():
+		var old := int(production[r])
+		production[r] = _to_step(int(base_production.get(r, old)) * production_multiplier())
+		stock[r] = maxi(0, int(stock.get(r, 0)) + int(production[r]) - old)
+	changed.emit()
+
+
+## Re-applies want_multiplier() to every want (after an upgrade): the yearly amount is recomputed
+## and this year's remaining want grows by the same amount.
+func rescale_wants() -> void:
+	for r in demand.keys():
+		var old := int(demand_cap.get(r, 0))
+		demand_cap[r] = _quota(r)
+		demand[r] = maxi(0, int(demand[r]) + int(demand_cap[r]) - old)
+	changed.emit()
+
+
+## Streamline: drops every product except `keep` (its stock too). Call rescale_production after
+## recording the upgrade so `keep` gets the streamline factor. False if the town doesn't make `keep`.
+func keep_only_product(keep: int) -> bool:
+	if not production.has(keep):
+		return false
+	for r in production.keys():
+		if r != keep:
+			production.erase(r)
+			stock.erase(r)
+			base_production.erase(r)
+	return true

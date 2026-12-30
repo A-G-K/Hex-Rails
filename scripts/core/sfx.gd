@@ -10,9 +10,13 @@ const SOUNDS := {
 	"pickup": {"file": "click_002", "pitch": 1.4, "volume_db": -4.0},
 	"coin": {"file": "confirmation_001", "volume_db": -8.0, "pitch": 1.3},
 	"tick": "tick_001", "tock": "tick_002",  # the quota warning's clock (Main._update_quota_tick)
+	"clank": "impactMetal_heavy_000", "clank2": "impactMetal_heavy_001",  # train collisions (Kenney Impact Sounds)
+	"levelup": {"file": "bong_001", "pitch": 1.6},  # a town's level bar just filled (Town.level_ready)
 }
 ## Sounds whose volume_db comes from a config key instead of SOUNDS.
-const CONFIG_VOLUME := {"tick": "quota.tick_volume_db", "tock": "quota.tick_volume_db"}
+const CONFIG_VOLUME := {"tick": "quota.tick_volume_db", "tock": "quota.tick_volume_db",
+	"clank": "audio.clank_volume_db", "clank2": "audio.clank_volume_db",
+	"levelup": "audio.levelup_volume_db"}
 
 var _players := {}
 

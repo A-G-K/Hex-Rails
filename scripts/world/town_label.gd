@@ -4,7 +4,9 @@ extends PanelContainer
 ## resource it makes or wants with a live number (units waiting / units wanted) next to the
 ## icon, plus a "Has" row with the goods in its shared inventory, and a "Must have" line (red; green with ✓ once met)
 ## while the town has a must-have quota (Quotas; tooltip explains it). Towns that
-## appeared at the last year end carry a gold "NEW" tag next to the name (set_new).
+## appeared at the last year end carry a gold "NEW" tag next to the name (set_new). While the town's
+## level bar is full (Town.can_level_up) a big solid-gold "▲ LEVEL UP" pill (LevelUpTag, dark text) sits
+## on top, pulsing in brightness and size (config ui.level_up_tag_*; WorldMap also rings the town).
 
 const MAX_SHOWN := 5   # kinds of stored goods shown in the "Has" row
 const ICON_GAP := 2    # extra px between one good (icon + number) and the next
@@ -27,6 +29,9 @@ var _has_row_node: HBoxContainer
 var _quota_label: Label   # red "Must have" line, only while the town has a must-have quota
 var _box: VBoxContainer
 var _scale := 1.0
+var _level_tag: Label   # the "▲ LEVEL UP" tag while a level-up is ready, else null
+var _level_tag_shown := false
+var _pulse_t := 0.0
 
 
 func _init(t: Town) -> void:
@@ -51,6 +56,28 @@ func rebuild() -> void:
 		ch.queue_free()
 	_numbers.clear()
 	_has_numbers.clear()
+	_level_tag = null
+	_level_tag_shown = town.can_level_up()
+	if _level_tag_shown:
+		_level_tag = Label.new()
+		_level_tag.name = "LevelUpTag"
+		_level_tag.text = "▲ LEVEL UP"
+		_level_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_level_tag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_level_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_level_tag.add_theme_font_size_override("font_size", UiKit.size(Config.integer("ui.level_up_tag_font_size")))
+		_level_tag.add_theme_color_override("font_color", UiKit.LEVEL_UP_TEXT)
+		var tsb := StyleBoxFlat.new()
+		tsb.bg_color = UiKit.LEVEL_UP_COLOR
+		tsb.set_corner_radius_all(999)  # a pill
+		tsb.content_margin_left = UiKit.gap(8)
+		tsb.content_margin_right = UiKit.gap(8)
+		tsb.content_margin_top = UiKit.gap(1)
+		tsb.content_margin_bottom = UiKit.gap(1)
+		tsb.shadow_color = Color(UiKit.LEVEL_UP_COLOR, 0.55)
+		tsb.shadow_size = UiKit.gap(4)
+		_level_tag.add_theme_stylebox_override("normal", tsb)
+		_box.add_child(_level_tag)
 	var head := HBoxContainer.new()
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -186,6 +213,9 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 
 ## Update the numbers only (cheap; called a few times per second).
 func refresh() -> void:
+	if town.can_level_up() != _level_tag_shown:
+		rebuild()  # Town.changed normally does this; a safety net
+		return
 	if (_stored_keys() != _has_keys or _hidden_kinds() != _has_hidden) and _has_row_node != null:
 		# A different set of goods is stored: rebuild just the third row (once per change).
 		var idx := _has_row_node.get_index()
@@ -223,6 +253,24 @@ func refresh() -> void:
 			_quota_label.tooltip_text = UiKit.tip(("Must-have quota: satisfy %d of this town's %d wants before the year ends, or you lose. "
 				+ "A want counts once the town has bought %d%% of its yearly amount.") % [
 				need, town.demand.size(), roundi(Config.num("quota.want_fill_share") * 100.0)])
+
+
+## The LEVEL UP tag pulses (real time, ui.level_up_pulse_seconds per pulse): brightness up to
+## ui.level_up_tag_brightness and size up to 1 + ui.level_up_tag_pulse_scale, round its centre.
+func _process(delta: float) -> void:
+	if _level_tag == null:
+		return
+	_pulse_t += delta
+	var period := maxf(0.1, Config.num("ui.level_up_pulse_seconds"))
+	var k := 0.5 + 0.5 * sin(_pulse_t / period * TAU)
+	var b := Config.num("ui.level_up_tag_brightness")
+	_level_tag.modulate = Color(1, 1, 1).lerp(Color(b, b, b * 0.85), k)
+	_level_tag.pivot_offset = _level_tag.size * 0.5
+	_level_tag.scale = Vector2.ONE * (1.0 + Config.num("ui.level_up_tag_pulse_scale") * k)
+
+
+func has_level_up_tag() -> bool:
+	return _level_tag != null
 
 
 func set_new(v: bool) -> void:

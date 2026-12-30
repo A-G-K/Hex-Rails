@@ -5,8 +5,9 @@ extends PanelContainer
 ## small Makes (green) / Wants (orange) icon rows. `opts` turns it into another town banner:
 ## {name, title, color, body (a line under the name), change_lines ([{res, color, text}]: one icon +
 ## coloured text row each, instead of the Makes / Wants rows)}.
-## `changes_banner(entry, cb)` builds the year-start town-changes one (TownChangeBanner). (Contracts
-## are chosen in a ChoicePanel since v0.2.8; there is no quota banner.) It fades in, stays SHOW_SECONDS (real time, also
+## `changes_banner(entry, cb)` builds the year-start town-changes one (TownChangeBanner), and
+## `contract_banner(entry, cb)` the red-orange one for a contract assigned automatically
+## (ContractBanner, quota.choose false). It fades in, stays SHOW_SECONDS (real time, also
 ## while the game is paused) and fades out, then calls `on_done` (Main shows the next town). A click
 ## on it skips to the next at once.
 
@@ -18,6 +19,8 @@ const TITLE_COLOR := Color(1.0, 0.82, 0.3)
 ## The town-changes banner: gold for a level-up, light blue for other changes.
 const LEVEL_COLOR := Color(1.0, 0.85, 0.25)
 const CHANGED_COLOR := Color(0.55, 0.8, 1.0)
+## The contract banner's accent (ChoicePanel.CONTRACT_COLOR).
+const CONTRACT_COLOR := Color(1.0, 0.45, 0.3)
 
 var town: Town
 var _on_done: Callable
@@ -64,6 +67,8 @@ func _init(t: Town, on_done: Callable, opts := {}) -> void:
 	if opts.has("change_lines"):
 		for line: Dictionary in opts["change_lines"]:
 			_change_row(col, line)
+	elif opts.get("wants_only", false):
+		_goods_row(col, "Wants", t.demand_cap.keys(), UiKit.DROPOFF_COLOR)
 	else:
 		_goods_row(col, "Makes", t.production.keys(), UiKit.PICKUP_COLOR)
 		_goods_row(col, "Wants", t.demand.keys(), UiKit.DROPOFF_COLOR)
@@ -88,6 +93,19 @@ static func changes_banner(entry: Dictionary, on_done: Callable) -> NewTownBanne
 		"title": "TOWN LEVELLED UP — LEVEL %d" % level if level > 0 else "TOWN CHANGED",
 		"color": LEVEL_COLOR if level > 0 else CHANGED_COLOR,
 		"change_lines": entry.get("lines", [])})
+
+
+## The contract showcase banner for an auto-assigned contract {town, need} (Quotas.auto_pick), node
+## ContractBanner: "MUST-HAVE CONTRACT" in red-orange, the town, "Satisfy N of its M wants this year",
+## then its Wants icons.
+static func contract_banner(entry: Dictionary, on_done: Callable) -> NewTownBanner:
+	var t: Town = entry["town"]
+	var need := int(entry.get("need", 1))
+	var m := t.demand_cap.size()
+	var b := NewTownBanner.new(t, on_done, {"name": "ContractBanner", "title": "MUST-HAVE CONTRACT",
+		"color": CONTRACT_COLOR, "body": "Satisfy %d of its %d want%s this year, or the game is lost." % [need, m, "" if m == 1 else "s"],
+		"wants_only": true})
+	return b
 
 
 ## One change line: the good's icon and its text ("Makes Planks 60/yr") in the line's colour.

@@ -9,8 +9,10 @@ extends Node2D
 ## (world.traffic); see _pick_next for detours and when a blocked train passes through another.
 
 ## UNLOADING then LOADING at a station stop. WAITING: holding on a tile because the next tile is
-## held or reserved by another train (see Traffic).
-enum State { IDLE, MOVING, UNLOADING, LOADING, NO_ROUTE, WAITING }
+## held or reserved by another train (see Traffic). COLLIDED (train.passthrough false only): stopped
+## nose to nose with another train in a wait cycle; after train.collision_pause_seconds it backs off
+## the way it came (_start_back_off).
+enum State { IDLE, MOVING, UNLOADING, LOADING, NO_ROUTE, WAITING, COLLIDED }
 const PICKUP := TrainLine.PICKUP
 const DROPOFF := TrainLine.DROPOFF
 const NO_CELL := Vector2i(-1, -1)
@@ -74,6 +76,13 @@ var _conflict_with: Train              # the train conflict_distance found neare
 var _blocked_for := 0.0                # game seconds spent WAITING for the current block
 var _detour_cd := 0.0                  # game seconds until the next detour search while waiting
 var _shared_wait := false              # waiting at the entry of a two-way stretch (_two_way_blocker)
+var _block_wait := false               # waiting for a block ahead (passthrough off, _block_chain)
+var _back_from: Train                  # backing off after a collision with this train (_start_back_off)
+var _back_path: Array[Vector2i] = []   # the tiles we back over, ending at the tile we stop on
+var _history: Array[Vector2i] = []     # recent tiles we drove over, oldest first (the way we came)
+var _stuck_for := 0.0                  # game seconds NO_ROUTE / IDLE without moving (stuck for good)
+var _collided_with: Train              # the train we collided with (State.COLLIDED, see _collide)
+var _collide_t := 0.0                  # game seconds since that collision
 var _turning := false                  # extra turnaround time is being served (status text)
 var _turned := false                   # the turnaround for this stop is already done
 var _anim_t := 0.0
@@ -120,6 +129,7 @@ func _ready() -> void:
 	_build_speed_tables()
 	position = world.network.anchor(cell)
 	_trail.append(position)
+	_history = [cell] as Array[Vector2i]
 	for i in Config.integer("train.carriages"):
 		var car := Sprite2D.new()
 		set_art(car, CAR_EMPTY)
@@ -241,12 +251,22 @@ func status_text() -> String:
 		State.WAITING:
 			if not is_instance_valid(_waiting_on):
 				return "Waiting for track"
+			if is_instance_valid(_back_from):
+				return "Backing off after collision with train %d" % _back_from.number
+			if _block_wait:
+				return "Waiting for train %d (track ahead occupied)" % _waiting_on.number
 			return "Waiting for train %d%s" % [_waiting_on.number, " (shared track)" if _shared_wait else ""]
+		State.COLLIDED:
+			if not is_instance_valid(_collided_with):
+				return "Collided!"
+			return "Collided with train %d" % _collided_with.number
 		State.NO_ROUTE:
 			return "No route to %s!" % where
 		State.IDLE:
 			return "Idle"
 		_:
+			if is_instance_valid(_back_from):
+				return "Backing off after collision with train %d" % _back_from.number
 			return "Rejoining line" if is_off_line() else "Heading to %s" % where
 
 
@@ -309,8 +329,13 @@ func _process(real_delta: float) -> void:
 				_detour_cd -= delta
 				state = State.MOVING
 				_pick_next()
+		State.COLLIDED:
+			speed = 0.0
+			if delta > 0.0:
+				_update_collision(delta)
 		State.NO_ROUTE:
 			speed = 0.0
+			_stuck_for += delta
 			_wait -= delta
 			if _wait <= 0.0:
 				state = State.MOVING
@@ -318,11 +343,15 @@ func _process(real_delta: float) -> void:
 			_move(delta)
 		State.IDLE:
 			speed = 0.0
+			_stuck_for += delta
 			# Still stands on its tile (Traffic keeps it held); it just waits for nobody.
 			if _traffic():
 				_traffic().clear_waiting(self)
 			_waiting_on = null
 			_shared_wait = false
+			_block_wait = false
+			_collided_with = null
+			_back_from = null
 	_animate(delta)
 	_refresh_badge()
 	_update_off_line_tint()
@@ -364,6 +393,30 @@ func upcoming(c: Vector2i) -> bool:
 	return i >= 0 and _plan.find(c, i) >= 0
 
 
+## Whether tile c is still ahead of us: upcoming(c), or (while we wait and have no plan) on our
+## route after our tile. Traffic keeps a block reservation while this holds for its entry tile.
+func heads_for(c: Vector2i) -> bool:
+	if upcoming(c):
+		return true
+	if not _plan.is_empty():
+		return false
+	var i := _route.find(cell)
+	return i >= 0 and _route.find(c, i) >= 0
+
+
+## Whether any of `tiles` (cell -> anything) is still ahead of us (heads_for).
+func heads_for_any(tiles: Dictionary) -> bool:
+	for c in tiles:
+		if heads_for(c):
+			return true
+	return false
+
+
+## The train we collided with while COLLIDED (see _collide), else null.
+func collided_with() -> Train:
+	return _collided_with if state == State.COLLIDED and is_instance_valid(_collided_with) else null
+
+
 ## The tiles ahead of this train, in driving order: its tile, the tile it enters (heading()), then
 ## up to `n` more tiles of its plan (or of its route while it waits). Used to keep pass pairs
 ## alive (Traffic.update) and by _head_on.
@@ -386,7 +439,7 @@ func upcoming_tiles(n := PASS_LOOKAHEAD_TILES) -> Array[Vector2i]:
 func heading() -> Vector2i:
 	if next_cell != NO_CELL:
 		return next_cell
-	if state != State.WAITING:
+	if state != State.WAITING and state != State.COLLIDED:
 		return NO_CELL
 	var i := _route.find(cell)
 	return _route[i + 1] if i >= 0 and i + 1 < _route.size() else NO_CELL
@@ -451,7 +504,10 @@ func _target_cell(idx: int, from: Vector2i) -> Vector2i:
 			best_free = free
 			best_len = p.size()
 	_split_wait_tile = NO_CELL
-	if best != NO_CELL and not best_free and not common.is_empty() and not st.has_tile(common.back()):
+	# With blocks (passthrough off) we head for the held tile itself: its block can't be reserved, so
+	# we wait before the junction instead of on the split.
+	if best != NO_CELL and not best_free and not common.is_empty() and not st.has_tile(common.back()) \
+			and _passthrough():
 		if common.size() == 1:
 			_split_wait_tile = best  # we are on the split: wait here for that tile (see _pick_next)
 		return common.back()
@@ -489,11 +545,25 @@ func _move(delta: float) -> void:
 		# Brake so we come to rest exactly at the stop (plain waypoints are rolled through).
 		var dist_left := (_tiles_left - progress) * seg
 		target_speed = minf(target_speed, sqrt(2.0 * _brake * maxf(dist_left, 0.0)) + 25.0)
-	if _plan.size() > 2 and _plan[0] == cell and _plan[1] == next_cell and _traffic() \
-			and _traffic().try_enter(self, _plan, 2) != null:
+	if _plan.size() > 2 and _plan[0] == cell and _plan[1] == next_cell and _traffic():
 		# The tile after next is held by another train, or it starts a junction cluster we can't
-		# reserve yet (a free one is reserved right here): be ready to stop at the end of this segment.
-		target_speed = minf(target_speed, sqrt(2.0 * _brake * (1.0 - progress) * seg) + 25.0)
+		# reserve yet (a free one is reserved right here), or (blocks) a block we would have to
+		# reserve from the next tile is taken: be ready to stop at the end of this segment.
+		# Blocks: check the chain first; try_enter reserves a free junction cluster, which we must
+		# only do when the blocks past it are free too (else we would hold a junction we can't leave).
+		var ahead: Train = _chain_blocker(_plan, 1)
+		if ahead == null:
+			ahead = _traffic().try_enter(self, _plan, 2)
+		if ahead != null:
+			var stop_v := sqrt(2.0 * _brake * (1.0 - progress) * seg) + 25.0
+			if not _passthrough() and ahead.state == State.MOVING and ahead.speed > 1.0 \
+					and ahead._heading.dot(_heading) > 0.0:
+				# A leader driving on the same way (one-way track): match its speed and keep about
+				# a tile between our locomotive and its last carriage instead of stopping.
+				var pts := ahead.car_points()
+				var gap := _gdist(position, pts[pts.size() - 1]) - Hex.TILE_W
+				stop_v = maxf(stop_v, ahead.speed + gap * 1.5)
+			target_speed = minf(target_speed, stop_v)
 	# Slow down to pass through a train we may pass (see Traffic.allow_pass); start braking early
 	# enough to be at passing speed by the time it is within passing distance. Two trains heading
 	# at each other close the gap twice as fast, hence the factor of 2.
@@ -507,11 +577,33 @@ func _move(delta: float) -> void:
 	var traffic := _traffic()
 	if near or (traffic and traffic.pass_slow(self)):
 		target_speed = minf(target_speed, pass_speed)
+	# Forced on into a train still working its station (it leaves toward us when done): stop just
+	# short of it, out on the track; it sets off and the crash happens there, not in its station.
+	var fpw: Train = traffic.forced_partner(self) if traffic != null and not _passthrough() else null
+	if fpw != null and (fpw.state == State.UNLOADING or fpw.state == State.LOADING):
+		var nd := INF
+		for q in fpw.car_points():
+			nd = minf(nd, _gdist(position, q))
+		var free_d := nd - Config.num("train.collision_contact_distance") - Hex.TILE_W * 0.5
+		target_speed = minf(target_speed, sqrt(2.0 * _brake * maxf(free_d, 0.0)))
 	if speed < target_speed:
 		speed = minf(target_speed, speed + _accel * delta)
 	else:
 		speed = maxf(target_speed, speed - _brake * delta)
 	var step := speed * delta
+	# Forced on into a deadlocked train (Traffic.force_pair): drive at it until our locomotive is
+	# train.collision_contact_distance from its nearest part, then both stop (_collide).
+	var partner: Train = traffic.forced_partner(self) if traffic != null and not _passthrough() else null
+	if partner != null and _approaching(partner):
+		# Nose to the partner's nearest part: its locomotive head-on, a carriage on a side or rear hit.
+		var nearest := INF
+		for q in partner.car_points():
+			nearest = minf(nearest, _gdist(position, q))
+		var room := nearest - Config.num("train.collision_contact_distance")
+		if room <= 1.0:
+			_collide(partner)
+			return
+		step = minf(step, room * (0.5 if partner.speed > 1.0 else 1.0))
 	while step > 0.0:
 		var seg_len := _segment_length(cell, next_cell)
 		var room := (1.0 - progress) * seg_len
@@ -527,6 +619,7 @@ func _move(delta: float) -> void:
 		progress = 0.0
 		position = world.network.anchor(cell)
 		world.network.bob_tile(cell)  # the tile dips under the train and springs back
+		_note_history(cell)
 		if not _pick_next():
 			break
 
@@ -569,8 +662,47 @@ func _segment_point(a: Vector2i, b: Vector2i, t: float) -> Vector2:
 ##    good (NO_ROUTE / IDLE) after train.block_timeout seconds. A blocker that can still move is
 ##    always waited for.
 ## A train waiting to work a station tile another train holds never times out (it queues).
+## With train.passthrough false (v0.2.9) nobody passes: before try_enter, every block up to our next
+## safe stop must be free (_block_chain; else we wait where we are, "track ahead occupied"), detours
+## must pass the same check, and a lasting wait cycle (or a blocker stuck for good) forces a pair of
+## trains on (_try_force): they drive into each other and collide out on the track (_move, _collide).
+## Backing off after a collision: _start_back_off. A line edit re-plans at once: line_changed.
 func _pick_next() -> bool:
 	var traffic := _traffic()
+	if _back_from != null:
+		var i := _back_path.find(cell)
+		if i < 0 or i >= _back_path.size() - 1 or not world.network.has_edge(cell, _back_path[i + 1]):
+			_end_back_off()  # backed off far enough: turn round and carry on (below)
+		else:
+			var nxt := _back_path[i + 1]
+			var bh: Train = traffic.blocker(self, nxt) if traffic else null
+			if bh != null and bh != _back_from and not _wait_cycle(bh).is_empty():
+				# A third train behind us waits (directly or through others) for us: we can never back
+				# off further. Stop backing off here and carry on under the normal rules (below), which
+				# force the wait cycle.
+				_end_back_off()
+			elif bh != null and bh != _back_from:
+				# A third train behind us: wait for it (never drive into it).
+				state = State.WAITING
+				speed = 0.0
+				_waiting_on = bh
+				_plan = _back_path.slice(i)
+				if traffic:
+					traffic.set_waiting(self, bh)
+				return false
+			else:
+				if traffic:
+					traffic.claim(self, nxt)
+					traffic.clear_waiting(self)
+					if not _passthrough():
+						traffic.reserve(self, traffic.block_id(nxt), nxt)
+				state = State.MOVING
+				_plan = _back_path.slice(i)
+				next_cell = nxt
+				_tiles_left = _back_path.size() - 1 - i
+				_waiting_on = null
+				_straighten_trail_for(next_cell)
+				return true
 	for guard in stops.size() + 1:
 		if stop_index >= stops.size():
 			stop_index = 0
@@ -580,8 +712,13 @@ func _pick_next() -> bool:
 				# Unless it is coming toward this tile, the holder just runs ahead of us (or works
 				# the tile): a same-way wait, passed only in an all-same-way deadlock.
 				var follow := holder != null and _queues_behind_tile(cell, holder)
-				if holder != null and traffic.deadlocked(self, holder, follow):
+				if holder != null and _passthrough() and traffic.deadlocked(self, holder, follow):
 					traffic.allow_pass(self, holder, follow)
+					holder = null
+				elif holder != null and not _passthrough() and _try_force(holder) \
+						and traffic.forced(self, holder):
+					# Blocks: never pass through. A lasting deadlock here forces us both on: we work
+					# the tile and drive off, and if we meet we collide (_move).
 					holder = null
 				if holder != null:
 					# Another train is working this tile (e.g. several trains bought at once):
@@ -605,15 +742,47 @@ func _pick_next() -> bool:
 			_wait = 1.0
 			return false
 		if traffic:
-			# About to enter a stretch our line drives both ways (right here, or just past the
-			# junction ahead) while a train comes the other way on it: wait on this tile, never on
-			# a junction (checked before try_enter so we reserve nothing).
-			var tw := _two_way_blocker(path)
-			if tw != null:
-				_wait_for(tw)
-				_shared_wait = true
-				_blocked_for = 0.0  # no timeout pass for this wait (see _should_pass)
-				return false
+			var signalled := not _passthrough()
+			if signalled:
+				# Blocks: every block up to our next safe stop must be free, else we wait where we
+				# are (a station tile or the plain block before a junction), unless a detour into
+				# free blocks exists. A deadlock with no way out forces both trains on.
+				var ch := _block_chain(path)
+				var bb: Train = ch["blocker"]
+				if bb != null and _detour_cd <= 0.0:
+					_detour_cd = 0.5
+					var bdet := _detour(path, bb)
+					if not bdet.is_empty():
+						path = bdet
+						ch = _block_chain(path)
+						bb = ch["blocker"]
+				if bb != null and _try_force(bb, -2, path):
+					ch = _block_chain(path)
+					bb = ch["blocker"]
+				var partner := traffic.forced_partner(self)
+				if bb == null and partner != null and _blocked_for > 0.0 \
+						and world.stations.has(partner.cell) \
+						and not world.stations.has(cell) and path.find(partner.cell) > 0 \
+						and (partner.state == State.WAITING or partner.state == State.MOVING) \
+						and partner._approaches(self):
+					# We already stand here: the train on a station tile, ready to leave toward us, is the
+					# one that sets off (the crash happens out on the track, not in the station), so we
+					# wait for it. A train still driving on keeps going (forced ahead of time).
+					bb = partner
+				if bb != null:
+					_wait_for(bb)
+					_block_wait = true
+					return false
+			else:
+				# About to enter a stretch our line drives both ways (right here, or just past the
+				# junction ahead) while a train comes the other way on it: wait on this tile, never on
+				# a junction (checked before try_enter so we reserve nothing).
+				var tw := _two_way_blocker(path)
+				if tw != null:
+					_wait_for(tw)
+					_shared_wait = true
+					_blocked_for = 0.0  # no timeout pass for this wait (see _should_pass)
+					return false
 			var b := traffic.try_enter(self, path, 1)
 			# Route searches (detour, way around b) at most every 0.5 s while waiting.
 			var search := _detour_cd <= 0.0
@@ -625,6 +794,11 @@ func _pick_next() -> bool:
 				var det := _detour(path, b) if search else ([] as Array[Vector2i])
 				if not det.is_empty():
 					path = det
+				elif signalled:
+					if not _try_force(b, -2, path) or traffic.forced_partner(self) == null:
+						_wait_for(b, _queues_behind(path, b))
+						return false
+					# (forced on: no passing through, we drive on and collide)
 				elif _should_pass(path, b):
 					traffic.allow_pass(self, b, _queues_behind(path, b))
 				else:
@@ -636,12 +810,18 @@ func _pick_next() -> bool:
 				return false
 			traffic.claim(self, path[1])
 			traffic.clear_waiting(self)
+			if signalled:
+				_reserve_chain(_block_chain(path))
+				_force_ahead(path)
 		_plan = path
 		next_cell = path[1]
 		_tiles_left = path.size() - 1
 		_waiting_on = null
 		_shared_wait = false
+		_block_wait = false
+		_collided_with = null
 		_blocked_for = 0.0
+		_stuck_for = 0.0
 		_detour_cd = 0.0
 		_straighten_trail_for(next_cell)
 		return true
@@ -707,10 +887,14 @@ func _opposing(path: Array[Vector2i], b: Train) -> bool:
 ## Hold on this tile until train b gets out of the way (see _pick_next). `same_way`: b isn't coming
 ## toward us (_queues_behind): we just queue behind it; Traffic.deadlocked can ask for such waits only.
 func _wait_for(b: Train, same_way := false) -> void:
+	if b != _waiting_on:
+		_blocked_for = 0.0  # a new train to wait for: the wait (and its timeouts) start again
 	state = State.WAITING
 	speed = 0.0
 	_waiting_on = b
 	_shared_wait = false
+	_block_wait = false
+	_collided_with = null
 	_plan = []
 	if _traffic():
 		_traffic().set_waiting(self, b, same_way)
@@ -770,9 +954,26 @@ func _detour(path: Array[Vector2i], b: Train) -> Array[Vector2i]:
 	var target: Vector2i = path.back()
 	if avoid.has(target):
 		return none
+	var cap := Config.num("train.detour_factor") * (path.size() - 1)
 	var det := _find(cell, target, avoid)
-	if det.size() < 2 or det.size() - 1 > Config.num("train.detour_factor") * (path.size() - 1):
+	if det.size() < 2 or det.size() - 1 > cap:
 		return none
+	if not _passthrough():
+		# Signalled blocks: only a detour whose stretches pass the block check, so it never
+		# leads into an oncoming train. Try again around each stretch that fails.
+		for attempt in 4:
+			var ch := _block_chain(det)
+			if ch["blocker"] == null:
+				break
+			if attempt == 3:
+				return none
+			for c in _traffic().block_tiles(ch["bad"]):
+				avoid[c] = true
+			if avoid.has(target):
+				return none
+			det = _find(cell, target, avoid)
+			if det.size() < 2 or det.size() - 1 > cap:
+				return none
 	_route = det
 	return det.duplicate()
 
@@ -786,12 +987,562 @@ func _detour(path: Array[Vector2i], b: Train) -> Array[Vector2i]:
 ##   broken by one of its other trains;
 ## - b is stuck for good (NO_ROUTE / IDLE) and we have waited train.block_timeout seconds.
 ## A blocker that can still move is always waited for (no timeout).
+## With train.passthrough false _try_force decides instead (forced pairs, collisions).
 func _should_pass(path: Array[Vector2i], b: Train) -> bool:
 	var traffic := _traffic()
-	if traffic.deadlocked(self, b, _queues_behind(path, b)):
-		return true
+	if _passthrough():
+		if traffic.deadlocked(self, b, _queues_behind(path, b)):
+			return true
+		return (b.state == State.NO_ROUTE or b.state == State.IDLE) \
+				and _blocked_for >= Config.num("train.block_timeout")
+	# Blocks: see _try_force (the callers use that instead).
 	return (b.state == State.NO_ROUTE or b.state == State.IDLE) \
-			and _blocked_for >= Config.num("train.block_timeout")
+			and b._stuck_for >= Config.num("train.block_timeout")
+
+
+# ---------------------------------------------------------------- blocks and collisions
+
+## Config train.passthrough: true = trains pass through each other (v0.2.8 rules); false = they
+## never do (blocks, forced collisions).
+func _passthrough() -> bool:
+	return bool(Config.value("train.passthrough"))
+
+
+## The blocks (Traffic.block_id) to reserve before moving from path[i0] to path[i0 + 1]: nothing
+## while path[i0 + 1] is still in our block; else the blocks along `path` up to the next safe stop:
+## the block holding the path's end (the station tile we head for), a non-junction block whose next
+## block is a junction (we can wait at its end), or a one-way tile (plus, if free, the one-way tiles
+## we need to brake); at most train.block_lookahead tiles. Returns {blocks, entries (the path tile
+## where each block is entered), blocker (the first train holding one of them, else null), bad (its
+## block id)}.
+func _block_chain(path: Array[Vector2i], i0 := 0) -> Dictionary:
+	var out := {"blocks": [], "entries": [], "blocker": null, "bad": -1}
+	var tr := _traffic()
+	if tr == null or i0 + 1 >= path.size():
+		return out
+	var cur := tr.block_id(path[i0])
+	if tr.block_id(path[i0 + 1]) == cur:
+		return out
+	var lim := mini(path.size(), i0 + 1 + maxi(1, Config.integer("train.block_lookahead")))
+	var i := i0 + 1
+	var j := i
+	var last_kind := ""
+	while i < path.size():
+		var b := tr.block_id(path[i])
+		if b < 0:
+			break
+		out["blocks"].append(b)
+		out["entries"].append(path[i])
+		j = i
+		while j < path.size() and tr.block_id(path[j]) == b:
+			j += 1
+		last_kind = tr.block_kind(b)
+		if j >= path.size() or j >= lim or last_kind == "oneway":
+			break
+		if last_kind != "junction" and tr.block_kind(tr.block_id(path[j])) == "junction":
+			break
+		i = j
+	for k in out["blocks"].size():
+		var h := tr.block_holder(self, out["blocks"][k])
+		if h != null:
+			out["blocker"] = h
+			out["bad"] = out["blocks"][k]
+			return out
+	if last_kind == "oneway":
+		# One-way track: reserve ahead only as far as we need to brake (tiles that are free).
+		var need := ceili(speed * speed / (2.0 * _brake) / Hex.TILE_W)
+		while need > 0 and j < lim:
+			var b := tr.block_id(path[j])
+			if tr.block_kind(b) != "oneway" or tr.block_holder(self, b) != null:
+				break
+			out["blocks"].append(b)
+			out["entries"].append(path[j])
+			j += 1
+			need -= 1
+	return out
+
+
+## The train holding a block we would have to reserve moving on from path[i0] (_block_chain), or
+## null. Always null with passthrough on.
+func _chain_blocker(path: Array[Vector2i], i0 := 0) -> Train:
+	if _passthrough() or _traffic() == null:
+		return null
+	return _block_chain(path, i0)["blocker"]
+
+
+func _reserve_chain(ch: Dictionary) -> void:
+	var tr := _traffic()
+	if tr == null:
+		return
+	for k in ch["blocks"].size():
+		tr.reserve(self, ch["blocks"][k], ch["entries"][k])
+
+
+## Whether our forced partner p is on the track right ahead of us (its tiles touch our upcoming
+## tiles), so we are driving into it.
+func _approaching(p: Train) -> bool:
+	var tr := _traffic()
+	if tr == null:
+		return false
+	var mine := upcoming_tiles(2)
+	for c in tr.tiles_of(p):
+		if mine.has(c):
+			return true
+	return false
+
+
+## We ran into train b: stop nose to nose (our forced pair ends). The first time for the pair a
+## metal clank plays (clank / clank2); each train bumps once and b stops too. After
+## train.collision_pause_seconds both back off the way they came (_update_collision).
+func _collide(b: Train) -> void:
+	var tr := _traffic()
+	var stop_b := b.state == State.WAITING or (tr != null and tr.forced(self, b) and b.state == State.MOVING)
+	if tr:
+		tr.end_force(self)
+	var fresh := _collided_with != b
+	state = State.COLLIDED
+	speed = 0.0
+	_plan = []
+	_waiting_on = b
+	_shared_wait = false
+	_block_wait = false
+	_back_from = null
+	_collided_with = b
+	if tr:
+		tr.set_waiting(self, b)
+	if not fresh:
+		return
+	_collide_t = 0.0
+	bounce()
+	if tr and tr.note_collision(self, b) and world.sfx != null:
+		world.sfx.play("clank" if randi() % 2 == 0 else "clank2")
+	if stop_b:
+		b._collide(self)
+
+
+## COLLIDED, every game frame: stand still for train.collision_pause_seconds, then back off the
+## way we came (_start_back_off). If the other train is gone, just carry on.
+func _update_collision(delta: float) -> void:
+	_collide_t += delta
+	if is_instance_valid(_collided_with) and _collide_t < Config.num("train.collision_pause_seconds"):
+		return
+	var o := _collided_with
+	_collided_with = null
+	if is_instance_valid(o):
+		_start_back_off(o)
+		return
+	state = State.MOVING
+	if next_cell == NO_CELL:
+		_pick_next()
+
+
+## Back off after colliding with o: reverse (in mid-segment if need be) and drive back over the
+## tiles we came by (_history), against the line's direction, until we have cleared the nearest
+## junction behind us (we stop on the first tile past it, never on the junction) or reach a station
+## tile. Then we turn round and carry on under the normal block rules (_end_back_off).
+func _start_back_off(o: Train) -> void:
+	_back_from = o
+	_waiting_on = null
+	_blocked_for = 0.0
+	if _traffic():
+		_traffic().clear_waiting(self)
+	# The way we came, newest first, starting at our tile.
+	var back: Array[Vector2i] = [cell]
+	for k in range(_history.size() - 1, -1, -1):
+		var c := _history[k]
+		if c != back.back() and world.network.has_edge(back.back(), c):
+			back.append(c)
+		elif c != back.back():
+			break  # the record is broken (track changed): back off only this far
+	var tr := _traffic()
+	var stop := back.size() - 1
+	for k in back.size():
+		if world.stations.has(back[k]):
+			stop = k
+			break
+		if k > 0 and tr != null and tr.cluster_id(back[k]) < 0 and tr.cluster_id(back[k - 1]) >= 0:
+			stop = k
+			break
+	# Never end on a junction (a broken record): stop on the last plain tile before it.
+	while stop > 0 and tr != null and tr.cluster_id(back[stop]) >= 0:
+		stop -= 1
+	_back_path = back.slice(0, stop + 1)
+	state = State.MOVING
+	if next_cell != NO_CELL:
+		_reverse_in_segment()  # now heading back to `cell` (= _back_path[0])
+	else:
+		_pick_next()
+
+
+## Done backing off: plan the leg again from here (it may turn us round once more).
+func _end_back_off() -> void:
+	_back_from = null
+	_back_path = []
+	_route_version = -1
+	_waiting_on = null
+	_blocked_for = 0.0
+
+
+## Our line was edited (Main: redraw_line and the waypoint edits). Drop the collision pause, the
+## back-off and any forced pair, free the reservations made ahead along the old route (keeping the
+## blocks we stand on) and plan the new route at once. In mid-segment we reverse on the spot if the
+## new route starts the other way, else we finish this tile and follow it. The new route goes
+## through the normal block rules. A train working a station (unloading, loading) finishes there
+## and plans when it leaves.
+func line_changed() -> void:
+	var tr := _traffic()
+	if tr != null:
+		tr.release_ahead(self)
+	_back_from = null
+	_back_path = []
+	_collided_with = null
+	_collide_t = 0.0
+	_waiting_on = null
+	_shared_wait = false
+	_block_wait = false
+	_split_wait_tile = NO_CELL
+	_blocked_for = 0.0
+	_detour_cd = 0.0
+	_stuck_for = 0.0
+	_route_version = -1
+	_route = []
+	_plan = []
+	if state == State.UNLOADING or state == State.LOADING:
+		return
+	state = State.MOVING
+	if next_cell == NO_CELL:
+		speed = 0.0
+		return  # standing on a tile: _move plans the new route next frame (_pick_next)
+	var p := _find(cell, _target_cell(stop_index, cell))
+	if not p.is_empty() and (p.size() == 1 or p[1] != next_cell):
+		speed = 0.0
+		_reverse_in_segment()  # the new route leaves our tile the way we came: turn round here
+		return
+	var plan: Array[Vector2i] = [cell, next_cell]
+	_plan = plan
+	_tiles_left = 1  # finish this tile, then _pick_next plans the new route
+
+
+## Record that we reached tile c (the way we came, for backing off). While backing off we drive
+## back over the record, so it is shortened instead.
+func _note_history(c: Vector2i) -> void:
+	if _back_from != null:
+		while not _history.is_empty() and _history.back() != c:
+			_history.pop_back()
+		if not _history.is_empty():
+			return
+	if _history.is_empty() or _history.back() != c:
+		_history.append(c)
+	if _history.size() > 64:
+		_history.pop_front()
+
+
+## Our route ahead (plan, or route while waiting), after our tile, up to train.block_lookahead tiles.
+func _route_ahead() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var src: Array[Vector2i] = _plan if not _plan.is_empty() and _plan[0] == cell else _route
+	var i := src.find(cell)
+	if i < 0:
+		var h := heading()
+		if h != NO_CELL:
+			out.append(h)
+		return out
+	var lim := mini(src.size(), i + 1 + maxi(1, Config.integer("train.block_lookahead")))
+	for j in range(i + 1, lim):
+		out.append(src[j])
+	return out
+
+
+## Whether train o is the first other train along our route ahead (we drive toward it).
+func _approaches(o: Train) -> bool:
+	var tr := _traffic()
+	if tr == null:
+		return false
+	for c in _route_ahead():
+		var h := tr.holder(c)
+		if h != null and h != self:
+			return h == o
+		if c == o.cell:
+			return true
+	return false
+
+
+## The trains of the wait cycle through b ([us, b, ..., the train that waits for us]; each waits for
+## the next, the last for us), or [] if waiting for b doesn't close a cycle.
+func _wait_cycle(b: Train) -> Array[Train]:
+	var none: Array[Train] = []
+	var tr := _traffic()
+	if tr == null:
+		return none
+	var members: Array[Train] = [self]
+	var x: Train = b
+	for k in 64:
+		if x == null or x == self:
+			break
+		if members.has(x):
+			return none  # a cycle further on that we only queue into
+		members.append(x)
+		x = tr.waiting_on(x)
+	return members if x == self else none
+
+
+## Blocks (passthrough off): we wait for b, standing in block stop_block (default: our tile's).
+## Force a pair on (Traffic.force_pair) when waiting can never end (_doomed), and return true if
+## one was forced. For a wait cycle the pair is two trains of the cycle driving toward each other if
+## there are any (head-on, or one turning back through the other), else the longest-waiting train
+## not on a station tile and the train it waits for: it drives on into that train's nearest part (a
+## side or rear hit, see _move). That pair may not include us (then we keep waiting; the forced
+## train moves). Fallback (a cycle that formed some other way): every train of it has stood WAITING
+## for train.collision_retry_seconds.
+func _try_force(b: Train, stop_block := -2, path: Array[Vector2i] = []) -> bool:
+	var tr := _traffic()
+	if tr == null:
+		return false
+	if stop_block == -2:
+		stop_block = tr.block_id(cell)
+	var members := _wait_cycle(b)
+	if not members.is_empty() and (_cycle_waiting(members, 0.0) \
+			or _cycle_waiting(members, Config.num("train.collision_retry_seconds"))):
+		for i in members.size():
+			for j in range(i + 1, members.size()):
+				if members[i]._approaches(members[j]) and members[j]._approaches(members[i]):
+					return tr.force_pair(members[i], members[j])
+		var best := -1
+		for k in members.size():
+			var on_station: bool = world.stations.has(members[k].cell)
+			if best < 0 or (not on_station and (world.stations.has(members[best].cell) \
+					or members[k]._blocked_for > members[best]._blocked_for)):
+				best = k
+		return tr.force_pair(members[best], members[(best + 1) % members.size()])
+	if _doomed(b, stop_block, path):
+		return tr.force_pair(self, b)
+	return false
+
+
+## Whether every train of the wait cycle `members` but us stands WAITING (not working a station,
+## collided or backing off), each for at least `secs` game seconds (and us too when secs > 0).
+func _cycle_waiting(members: Array[Train], secs: float) -> bool:
+	if secs > 0.0 and _blocked_for < secs:
+		return false
+	for k in range(1, members.size()):
+		var m: Train = members[k]
+		if m.state != State.WAITING or m._back_from != null or m._blocked_for < secs:
+			return false
+	return true
+
+
+## Waiting for train b (it holds or reserved a block we need) can never end, if we would stop in
+## block stop_block:
+## - the wait cycle closes now: b (directly, or through the trains it waits for) waits for us, and
+##   all of them stand WAITING;
+## - a head-on is predicted: b drives toward us (MOVING or WAITING, not backing off; a train working
+##   a station counts with the leg it drives when it leaves, _next_leg) and its route past its own
+##   blocks, up to its next safe stop, runs through stop_block: b would wait for us;
+## - b is stuck for good (NO_ROUTE / IDLE without a break for train.block_timeout).
+## `ahead` (_force_ahead, we are still moving): a wait cycle counts only if the train in it that waits
+## for us needs stop_block (else its wait ends as we drive on, e.g. our tail leaving its station).
+## Given our route `path`, a predicted head-on must also be mutual (our route needs the block b would
+## wait in) and there must be no way round b (_way_round). The callers check our detour into free
+## blocks first.
+func _doomed(b: Train, stop_block: int, path: Array[Vector2i] = [], ahead := false) -> bool:
+	if b == null or b == self:
+		return false
+	if (b.state == State.NO_ROUTE or b.state == State.IDLE) \
+			and b._stuck_for >= Config.num("train.block_timeout"):
+		return true
+	var members := _wait_cycle(b)
+	if not members.is_empty() and _cycle_waiting(members, 0.0) \
+			and (not ahead or members.back()._needs_block(stop_block)):
+		return true
+	var working := b.state == State.UNLOADING or b.state == State.LOADING
+	if stop_block < 0 or b._back_from != null \
+			or (b.state != State.MOVING and b.state != State.WAITING and not working):
+		return false
+	var tr := _traffic()
+	if tr.block_id(b.cell) == stop_block:
+		return false  # b is in our block already (e.g. on our station tile): it is leaving, not coming
+	var bp := b._next_leg() if working else b._path_ahead()
+	if bp.size() < 2:
+		return false
+	# b's own blocks: the ones it stands in or reserved, from its tile on.
+	var i_r := 0
+	while i_r + 1 < bp.size() and tr.owns_block(b, tr.block_id(bp[i_r + 1])):
+		i_r += 1
+	var hits := false
+	for k in range(0, i_r + 1):
+		if tr.block_id(bp[k]) == stop_block:
+			hits = true
+	if not hits and not b._block_chain(bp, i_r)["blocks"].has(stop_block):
+		return false
+	if path.is_empty():
+		return true
+	# Mutual: our route (path) also needs the block b would wait in (its last own non-junction block),
+	# else b just waits for us to pass and nobody is stuck.
+	var wb := -1
+	for k in range(0, i_r + 1):
+		var id := tr.block_id(bp[k])
+		if id >= 0 and tr.block_kind(id) != "junction":
+			wb = id
+	if wb >= 0:
+		var needs := false
+		for c in path:
+			if tr.block_id(c) == wb:
+				needs = true
+				break
+		if not needs:
+			return false
+	# A way round (e.g. the other track of a double line), for us or for b, means waiting (the other
+	# one goes round), not a collision.
+	if _way_round(path, b, bp.slice(0, i_r + 1)):
+		return false
+	var i_s := 0
+	while i_s + 1 < path.size() and tr.owns_block(self, tr.block_id(path[i_s + 1])):
+		i_s += 1
+	return not b._way_round(bp, self, path.slice(0, i_s + 1))
+
+
+## Whether we can reach the end of `path` (or another free tile of its station) without the tiles
+## train b stands on and the plain / station blocks of `bp`: the part of b's route ahead in the blocks
+## it holds or reserved, where it waits for us (junction clusters it passes through and clears don't
+## count); at most train.detour_factor × as long. Used by _doomed: such a way round means waiting (b
+## waits where it is, we go round), not forcing.
+func _way_round(path: Array[Vector2i], b: Train, bp: Array[Vector2i]) -> bool:
+	var tr := _traffic()
+	if tr == null or path.size() < 2:
+		return false
+	var target: Vector2i = path.back()
+	var mine := tr.tiles_of(self)
+	var avoid := {}
+	for c in tr.tiles_of(b):
+		avoid[c] = true
+	var seen := {}
+	for k in bp.size():
+		var id := tr.block_id(bp[k])
+		if id < 0 or seen.has(id) or tr.block_kind(id) == "junction":
+			continue
+		seen[id] = true
+		for c in tr.block_tiles(id):
+			avoid[c] = true
+	for c in mine:
+		avoid.erase(c)
+	if avoid.has(target) and stops[stop_index]["station"] != null:
+		target = _target_cell(stop_index, cell)  # another (free) tile of the same station
+	if target == NO_CELL or avoid.has(target):
+		return false
+	var det := _find(cell, target, avoid)
+	return det.size() >= 2 and det.size() - 1 <= Config.num("train.detour_factor") * (path.size() - 1)
+
+
+## Whether our route ahead (or, working a station, our next leg) runs through block id.
+func _needs_block(id: int) -> bool:
+	var tr := _traffic()
+	if tr == null or id < 0:
+		return false
+	var working := state == State.UNLOADING or state == State.LOADING
+	for c in (_next_leg() if working else _path_ahead()):
+		if tr.block_id(c) == id:
+			return true
+	return false
+
+
+## A train working a station (unloading, loading): the leg it drives when it leaves, from its tile
+## to its next stop. Empty if there is none.
+func _next_leg() -> Array[Vector2i]:
+	var none: Array[Vector2i] = []
+	if stops.is_empty() or line == null:
+		return none
+	var nxt := (stop_index + 1) % stops.size()
+	var target := _target_cell(nxt, cell)
+	return _find(cell, target) if target != NO_CELL else none
+
+
+## Our tiles ahead, from our tile: the plan (moving), else the leg route (waiting). Empty when we
+## aren't heading anywhere (working a station, backing off).
+func _path_ahead() -> Array[Vector2i]:
+	var none: Array[Vector2i] = []
+	if _back_from != null:
+		return none
+	if _plan.size() >= 2 and _plan[0] == cell:
+		return _plan
+	var i := _route.find(cell)
+	if i >= 0 and i + 1 < _route.size():
+		return _route.slice(i)
+	return none
+
+
+## Look ahead along `path` (from path[i0]) past our own and free blocks, up to train.block_lookahead
+## tiles. If the first block another train h holds or reserved belongs to a train we can never get
+## past (_doomed: it comes toward us and needs the block we would stop in), force the pair on now
+## (Traffic.force_pair), while still far apart, so neither brakes for the other: we drive on into the
+## collision. Not if a detour into free blocks gets us round h. Run on every tile we enter.
+func _force_ahead(path: Array[Vector2i], i0 := 0) -> void:
+	var tr := _traffic()
+	if tr == null or _passthrough() or i0 + 1 >= path.size():
+		return
+	var lim := mini(path.size(), i0 + 1 + maxi(1, Config.integer("train.block_lookahead")))
+	var cur := tr.block_id(path[i0])
+	var stop_block := cur if tr.block_kind(cur) != "junction" else -1
+	for i in range(i0 + 1, lim):
+		var id := tr.block_id(path[i])
+		if id < 0:
+			return
+		if id == cur:
+			continue
+		var h := tr.block_holder(self, id)
+		if h != null:
+			if tr.forced_partner(self) != null or tr.forced_partner(h) != null:
+				return
+			if _doomed(h, stop_block, path, true) and not _has_detour(path, h):
+				tr.force_pair(self, h)
+			return
+		cur = id
+		if _safe_stop_at(path, i):
+			stop_block = id  # we would wait at the end of this block (never on a junction)
+
+
+## Whether the block of path[i] is somewhere a block chain lets us wait (see _block_chain): a station
+## or one-way block, or a plain block followed along `path` by a junction (or the path's end).
+func _safe_stop_at(path: Array[Vector2i], i: int) -> bool:
+	var tr := _traffic()
+	var id := tr.block_id(path[i])
+	var kind := tr.block_kind(id)
+	if kind == "junction":
+		return false
+	if kind == "station" or kind == "oneway":
+		return true
+	var j := i
+	while j < path.size() and tr.block_id(path[j]) == id:
+		j += 1
+	return j >= path.size() or tr.block_kind(tr.block_id(path[j])) == "junction"
+
+
+## Whether a detour into free blocks gets us round train b (_detour), without taking it.
+func _has_detour(path: Array[Vector2i], b: Train) -> bool:
+	var keep := _route
+	var det := _detour(path, b)
+	_route = keep
+	return not det.is_empty()
+
+
+## Turn round in the middle of a segment: head back to the tile we came from (cell and next_cell
+## swap), with the carriages laid out straight behind the new heading.
+func _reverse_in_segment() -> void:
+	var c := cell
+	cell = next_cell
+	next_cell = c
+	progress = 1.0 - progress
+	_prev_cell = NO_CELL
+	var plan: Array[Vector2i] = [cell, next_cell]
+	_plan = plan
+	_tiles_left = 1
+	position = _segment_point(cell, next_cell, progress)
+	if _heading.length() < 0.5:
+		return
+	var dir := _heading.normalized()
+	var count := int(_car_distance(_cars.size()) / TRAIL_STEP) + 4
+	_trail = PackedVector2Array()
+	for k in count:
+		_trail.append(position - dir * TRAIL_STEP * k)
 
 
 ## Whether train b drives toward us along our path: at least 2 of its upcoming tiles (its tile,
@@ -903,8 +1654,13 @@ func _arrive() -> void:
 	_turned = false
 	_turning = false
 	_waiting_on = null
+	_block_wait = false
+	_collided_with = null
+	_back_from = null
 	_blocked_for = 0.0
+	_stuck_for = 0.0
 	if _traffic():
+		_traffic().end_force(self)
 		_traffic().claim(self, cell)  # e.g. a train placed straight onto its station
 		_traffic().clear_waiting(self)
 	# Unload carriage by carriage (one good per carriage, in carriage order); carriages with

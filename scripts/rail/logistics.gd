@@ -148,7 +148,10 @@ func _sell_unit(town: Town, best: int) -> bool:
 		Cargo.add_lots(town.storage, lots)
 		return false
 	var lot: Dictionary = lots[0]
-	var earned := int(round(GameData.price(best) * GameData.distance_bonus(lot["origin"], town.center)))
+	# Taxation policies (town level upgrade) raise everything the town pays; the extra over the base
+	# price shows as bonus in the sale bubble.
+	var earned := int(round(GameData.price(best) * GameData.distance_bonus(lot["origin"], town.center) \
+			* town.income_multiplier()))
 	economy.earn(earned, 1)
 	town.inventory_earned += earned
 	town.year_profit += earned

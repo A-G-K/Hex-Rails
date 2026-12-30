@@ -1,14 +1,16 @@
 class_name ChoicePanel
 extends VBoxContainer
-## The year-start "pick 1 of N" chooser (Hud.show_choice_panel, driven by Main): the town upgrade
-## choice (gold, "UPGRADE A TOWN", upgrade_card) and the contract choice (red-orange, "CHOOSE A
-## CONTRACT", contract_card). A strip docked bottom-centre above the toolbar, so the middle of the map
-## stays in view: a header (title in the accent colour, a hint, and Hide ▾ = ChoiceHide), then up to
-## 3 cards side by side. A card (ChoiceCard<i>, a Button) shows the town's flag and name and its body
-## rows (text with resource icons); clicking it glides the camera to the town and rings it (on_focus,
-## Main.focus_choice), and it shows lit. Each card has a big Accept button (ChoiceAccept<i>,
-## on_accept). Hide collapses the strip to a single "Show choices" button (ChoiceShow) so the
-## player can look round the map (Main.set_choices_hidden; map input works while hidden).
+## The "pick 1 of N" chooser (Hud.show_choice_panel, driven by Main): a town's level-up (gold,
+## "LEVEL UP <TOWN>", level_card, with a Later button = ChoiceLater) and the year-start contract
+## choice (red-orange, "CHOOSE A CONTRACT", contract_card, quota.choose true). A strip docked
+## bottom-centre above the toolbar, so the middle of the map stays in view: a header (title in the
+## accent colour, a hint, then Later when given, else Hide ▾ = ChoiceHide), then up to 3 cards side by
+## side. A card (ChoiceCard<i>, a Button) shows a heading (the upgrade's name) or the town's flag and
+## name, and its body rows (text with resource icons); clicking it glides the camera to the town and
+## rings it (on_focus, Main.focus_choice), and it shows lit. Each card has a big Accept button
+## (ChoiceAccept<i>, on_accept(i)), or one button per good (ChoiceKeep<i>_<res>, on_accept(i, res):
+## Streamline's "Keep Planks"). Hide collapses the strip to a single "Show choices" button
+## (ChoiceShow) so the player can look round the map (Main.set_choices_hidden; map input works while hidden).
 
 const CARD_WIDTH := 310.0
 const TITLE_FONT := 24
@@ -16,7 +18,7 @@ const NAME_FONT := 18
 const ROW_FONT := 14
 const ICON_SIZE := 22
 const ACCEPT_HEIGHT := 38.0
-## The upgrade choice's accent (gold) and the contract choice's (red-orange).
+## The level-up choice's accent (gold) and the contract choice's (red-orange).
 const UPGRADE_COLOR := Color(1.0, 0.82, 0.3)
 const CONTRACT_COLOR := Color(1.0, 0.45, 0.3)
 const CARD_BG := Color(0.12, 0.13, 0.18, 0.95)
@@ -29,31 +31,35 @@ var collapsed := false
 var _on_accept: Callable       # func(i: int)
 var _on_focus: Callable        # func(i: int)
 var _on_hide: Callable         # func(hidden: bool)
+var _on_later: Callable        # func() (Later), or invalid: no Later button
 var _box: PanelContainer
 var _show: Button
 var _card_nodes: Array[Button] = []
 
 
-## title: the header text; col: the accent colour; card_list: [{town: Town, tag (optional short note
-## right of the name), rows: [{label (optional caption before the icons), icons: [res], town (optional
+## title: the header text; col: the accent colour; card_list: [{town: Town, heading (optional: shown
+## instead of the town's name), tag (optional short note right of the name), keep (optional [res]:
+## one "Keep <good>" button each instead of Accept), rows: [{label (optional caption before the icons), icons: [res], town (optional
 ## Town: its flag and name after the icons), text, color, font (optional design size), label2 /
 ## icons2 / color2 (optional second caption and icons after the text, on the same line)}]}];
-## on_accept(i) / on_focus(i) run for card i; on_hide(hidden) for Hide and Show.
+## on_accept(i) (or on_accept(i, res) for a keep button) / on_focus(i) run for card i; on_hide(hidden)
+## for Hide and Show; on_later (optional) adds a Later button that closes the choice (and drops Hide).
 func _init(title: String, col: Color, card_list: Array, hint: String, on_accept: Callable, on_focus: Callable,
-		on_hide: Callable) -> void:
+		on_hide: Callable, on_later := Callable()) -> void:
 	name = "ChoicePanel"
 	accent = col
 	cards = card_list
 	_on_accept = on_accept
 	_on_focus = on_focus
 	_on_hide = on_hide
+	_on_later = on_later
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_constant_override("separation", 0)
 	# Collapsed state: one button.
 	_show = UiKit.big_button("▴ Show choices: " + title.capitalize(), col.darkened(0.35), func(): _on_hide.call(false), 44)
 	_show.name = "ChoiceShow"
-	_show.tooltip_text = UiKit.tip("Bring the choices back. The year starts once you pick one.")
+	_show.tooltip_text = UiKit.tip("Bring the choices back." if on_later.is_valid() else "Bring the choices back. The year starts once you pick one.")
 	_show.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_show.visible = false
 	add_child(_show)
@@ -86,12 +92,21 @@ func _init(title: String, col: Color, card_list: Array, hint: String, on_accept:
 	h.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(h)
-	var hide_b := UiKit.button("Hide ▾", func(): _on_hide.call(true))
-	hide_b.name = "ChoiceHide"
-	hide_b.add_theme_font_size_override("font_size", UiKit.size(14))
-	hide_b.tooltip_text = UiKit.tip("Hide the choices to look round the map (pan, zoom, click towns and stations). Show them again to pick.")
-	hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(hide_b)
+	if _on_later.is_valid():
+		var later := UiKit.button("Later", func(): _on_later.call())
+		later.name = "ChoiceLater"
+		later.add_theme_font_size_override("font_size", UiKit.size(14))
+		later.tooltip_text = UiKit.tip("Close this for now. The level-up stays ready, with the same choices.")
+		later.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		head.add_child(later)
+	if not _on_later.is_valid():
+		# Hide only when there is no Later (the contract choice); a level-up closes with Later instead.
+		var hide_b := UiKit.button("Hide ▾", func(): _on_hide.call(true))
+		hide_b.name = "ChoiceHide"
+		hide_b.add_theme_font_size_override("font_size", UiKit.size(14))
+		hide_b.tooltip_text = UiKit.tip("Hide the choices to look round the map (pan, zoom, click towns and stations). Show them again to pick.")
+		hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		head.add_child(hide_b)
 	var row := HBoxContainer.new()
 	row.name = "ChoiceCards"
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -141,10 +156,18 @@ func _make_card(i: int, data: Dictionary) -> Button:
 	var town: Town = data.get("town")
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", UiKit.gap(0))
-	var name_row := UiKit.town_name(town, NAME_FONT, Color.WHITE)
-	name_row.name = "TownName"
-	name_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(name_row)
+	if str(data.get("heading", "")) != "":
+		var hl := UiKit.label(str(data["heading"]), NAME_FONT + 2, Color.WHITE)
+		hl.name = "Heading"
+		hl.add_theme_color_override("font_outline_color", Color.BLACK)
+		hl.add_theme_constant_override("outline_size", 4)
+		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(hl)
+	else:
+		var name_row := UiKit.town_name(town, NAME_FONT, Color.WHITE)
+		name_row.name = "TownName"
+		name_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(name_row)
 	if str(data.get("tag", "")) != "":
 		# A short note right of the name ("→ Level 2"), in the accent colour.
 		var tag := UiKit.label(str(data["tag"]), NAME_FONT - 2, accent)
@@ -157,14 +180,29 @@ func _make_card(i: int, data: Dictionary) -> Button:
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	inner.add_child(spacer)
-	var accept := UiKit.big_button("Accept", accent.darkened(0.3), func(): _on_accept.call(i), ACCEPT_HEIGHT)
-	accept.name = "ChoiceAccept%d" % i
-	accept.tooltip_text = UiKit.tip("Choose this one.")
-	accept.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inner.add_child(accept)
+	var action_buttons: Array = []
+	var keep: Array = data.get("keep", [])
+	if keep.is_empty():
+		var accept := UiKit.big_button("Accept", accent.darkened(0.3), func(): _on_accept.call(i), ACCEPT_HEIGHT)
+		accept.name = "ChoiceAccept%d" % i
+		accept.tooltip_text = UiKit.tip("Choose this one.")
+		accept.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		inner.add_child(accept)
+		action_buttons.append(accept)
+	else:
+		# One button per good the player may keep (Streamline): "Keep Planks".
+		for res in keep:
+			var r := int(res)
+			var kb := UiKit.big_button("Keep " + GameData.res_name(r), accent.darkened(0.3), func(): _on_accept.call(i, r), ACCEPT_HEIGHT)
+			kb.name = "ChoiceKeep%d_%d" % [i, r]
+			kb.tooltip_text = UiKit.tip("Keep only %s, made at x%s; the town stops making its other goods." % [
+				GameData.res_name(r), str(Config.num("town_upgrades.streamline.value"))])
+			kb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			inner.add_child(kb)
+			action_buttons.append(kb)
 	for c in inner.find_children("*", "Control", true, false):
-		if c != accept:
-			c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # clicks go to the card (or Accept)
+		if not action_buttons.has(c):
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # clicks go to the card (or its buttons)
 	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var m := UiKit.gap(4)
 	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, m)
@@ -249,35 +287,36 @@ func _style_card(b: Button, lit: bool) -> void:
 
 # ---------------------------------------------------------------- card contents
 
-## An upgrade card for offer {town, level, res, buyer} (Upgrades.roll_offers): "→ Level N" by the
-## name, "Starts making <icon> Planks" (its icon glows by tier), "Needed by <flag> Town · N tiles"
-## (the town that will want it, like a contract; "the next new town" without a buyer), then what the
-## town makes and wants now (one line).
-static func upgrade_card(offer: Dictionary) -> Dictionary:
+## A level-up card for offer {id, town, title, text, res (luxury), makes (streamline)}
+## (Upgrades.roll_level_offers): the upgrade's name as the heading, "→ Level N" by it, its description
+## (Upgrades.describe), then for Luxury "Makes <icon> Tools" (the town starts making it), and
+## for Streamline one "Keep <good>" button per good it makes (keep) and its icons.
+static func level_card(offer: Dictionary) -> Dictionary:
 	var t: Town = offer["town"]
-	var r := int(offer["res"])
-	var rows := [
-		{"label": "Starts making", "icons": [r], "text": GameData.res_name(r), "color": UiKit.PICKUP_COLOR, "font": 16},
-	]
-	var buyer: Town = offer.get("buyer")
-	if buyer != null and is_instance_valid(buyer):
-		var d := Hex.distance(t.center, buyer.center)
-		rows.append({"label": "Needed by", "town": buyer, "text": "(%d tile%s)" % [d, "" if d == 1 else "s"],
-			"color": CONTRACT_COLOR})
+	var id := str(offer.get("id", ""))
+	var rows := [{"text": Upgrades.describe(offer), "color": UiKit.TEXT, "font": 15}]
+	var card := {"town": t, "heading": str(offer.get("title", Upgrades.title(id))), "tag": "→ Level %d" % (t.level + 1)}
+	if id == "luxury" and offer.has("res"):
+		var r := int(offer["res"])
+		rows.append({"label": "Makes", "icons": [r], "text": GameData.res_name(r), "color": UiKit.PICKUP_COLOR, "font": 16})
+	elif id == "streamline":
+		var makes: Array = offer.get("makes", [])
+		rows.append({"label": "Pick the good to keep:", "icons": makes, "color": UiKit.PICKUP_COLOR})
+		card["keep"] = makes
 	else:
-		rows.append({"label": "Needed by", "text": "the next new town", "color": CONTRACT_COLOR})
-	# What the town makes and wants now, on one line (keeps the card short enough for 150% UI at 720p).
-	var now := {}
-	if not t.production.is_empty():
-		now = {"label": "Makes:", "icons": t.production.keys(), "color": UiKit.PICKUP_COLOR}
-	if not t.demand_cap.is_empty():
-		if now.is_empty():
-			now = {"label": "Wants:", "icons": t.demand_cap.keys(), "color": UiKit.DROPOFF_COLOR}
-		else:
-			now.merge({"label2": "Wants:", "icons2": t.demand_cap.keys(), "color2": UiKit.DROPOFF_COLOR})
-	if not now.is_empty():
-		rows.append(now)
-	return {"town": t, "tag": "→ Level %d" % int(offer["level"]), "rows": rows}
+		# What the town makes and wants now, on one line.
+		var now := {}
+		if not t.production.is_empty():
+			now = {"label": "Makes:", "icons": t.production.keys(), "color": UiKit.PICKUP_COLOR}
+		if not t.demand_cap.is_empty():
+			if now.is_empty():
+				now = {"label": "Wants:", "icons": t.demand_cap.keys(), "color": UiKit.DROPOFF_COLOR}
+			else:
+				now.merge({"label2": "Wants:", "icons2": t.demand_cap.keys(), "color2": UiKit.DROPOFF_COLOR})
+		if not now.is_empty():
+			rows.append(now)
+	card["rows"] = rows
+	return card
 
 
 ## A contract card for offer {town, need} (Quotas.roll_offers): "Satisfy N of its M wants before the
