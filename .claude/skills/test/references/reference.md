@@ -11,6 +11,8 @@ godot --headless --fixed-fps 60 --path . -s tests/test_game.gd     # config, hex
 godot --headless --fixed-fps 60 --path . -s tests/test_rail.gd     # track, linking, chords (train checks removed in v0.2.5)
 godot --headless --fixed-fps 60 --path . -s tests/test_edge.gd     # invalid actions, route edits, bulldoze, year end
 godot --headless --fixed-fps 60 --path . -s tests/test_all.gd      # bot plays 3 years, per-frame invariants (~10 s)
+tests/traffic.sh [--path <run>/project] [--out <run>/results/traffic]   # train traffic + routing cases, 48 jobs, ~2.5 min
+CASE=R1 godot --headless --path . -s tests/test_traffic.gd          # one traffic case (N8: EDIT=..., N9: EDIT=... PHASE=...)
 
 # Real input + screenshots: look at the PNGs afterwards
 SHOT=<run>/results/shots xvfb-run -a -s "-screen 0 1600x900x24" godot --fixed-fps 60 --path . \
@@ -24,7 +26,7 @@ default (see "Container setup" in the global CLAUDE.md); `mkdir -p` the `SHOT` d
 |---|---|---|
 | `core/`, `config.json` | `test_game` | all headless suites |
 | `world/` | `test_game` | `test_edge`, `test_all` |
-| `rail/` | `test_rail`, `test_edge` | `test_all` |
+| `rail/` | `test_rail`, `test_edge`, `traffic.sh` | `test_all` |
 | `economy/` | `test_game`, `test_edge` | `test_all` |
 | `ui/`, `input/`, `fx/` | `test_input` under Xvfb + screenshots | `test_edge` |
 | `main.gd` | everything | |

@@ -78,7 +78,7 @@ scripts/
   ui/                HUD, UiKit and every panel/dialog (files listed in IMPLEMENTATION.md's Scripts table)
   input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
   fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
-tests/               SceneTree tests, test_util.gd, snapshot.sh, TEST_BRIEF.md (used by /test)
+tests/               SceneTree tests, test_util.gd, traffic.sh (train traffic/routing cases), snapshot.sh, TEST_BRIEF.md (used by /test)
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
 test-subagent/       /test runs on frozen copies of the project (git-ignored, .gdignore'd; never remove the .gdignore)
 agent-logs/          briefs for non-version work, kept for reference (git-ignored, .gdignore'd)

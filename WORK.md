@@ -1928,3 +1928,14 @@ Asked: always use Opus at medium effort when implementing.
   `_draw_level_glow_fill()` washes every tile of a ready town in pulsing gold (35–100% of `ui.level_up_glow_fill`);
   `_glow_pulse()` shared by wash and ring; `_process` redraws both, the last redraw clears both.
 - `data/config.json`: new `ui.level_up_glow_fill` 0.35; `level_up_glow_width` 4 → 6, `level_up_glow_strength` 0.9 → 1.0.
+
+## 2026-12-31 [v0.2.9] follow-up 8: train traffic + routing test suite
+- The throwaway track-case harness (`/tmp/railchk/f7.gd`, `f6.gd`) became `tests/test_traffic.gd` (one case per
+  process, `CASE=<name>`) and `tests/traffic.sh` (all 48 jobs, 6 parallel, ~2.5 min, table + exit 1 on FAIL).
+- Hard checks: must-force F1/F1t/F2/F3/F3b/F4/F5/N3; must-not-force N1/N2/N4/N5/N6/PT_F1/PT_N1; N7 waits before the
+  junction; N8loop flows; N9 edits × phases follow the new line; new routing cases R1 (plain waypoint), R2 (fastest
+  route), R3 (free tile of a 2-tile station), R4 (track cut and rebuilt). INFO only: N3d, N8, N11, PERF.
+- Calibrated on the current code: every hard check passes 5/5 (thresholds ≈ half the measured values).
+- Open: N8loop (the loop set-up recommended for double track) forced 1–3 close collisions near W in 2 of 5 runs
+  (a train coming in off the bottom track vs one leaving W for the top track); kept as INFO, not investigated.
+- Docs: IMPLEMENTATION.md test table, `/test` reference (rail/ → traffic.sh), CLAUDE.md layout.
