@@ -8,6 +8,7 @@ extends Button
 ## (set_relevant) until it is ticked. Lit in
 ## the kind's colour when on (UiKit.PICKUP_COLOR green / UiKit.DROPOFF_COLOR orange, kept
 ## in the "on_color" meta like UiKit.colored_toggle). Named `<kind>_<stop>_<res>`.
+## set_blocked greys it out and disables it when the stop has the good in the other kind (v0.2.10).
 
 const ICON_SIZE := 36
 const BADGE_FONT := 13
@@ -21,6 +22,9 @@ var _icon: TextureRect   # holds the icon texture for as long as the toggle live
 var _badge: Label
 var _note: Label
 var _relevant := true
+var _blocked := false
+## Opacity of a blocked (greyed-out, disabled) toggle.
+const BLOCKED_ALPHA := 0.4
 
 
 func _init(r: int, k: String, stop: int, on_toggle: Callable) -> void:
@@ -85,7 +89,25 @@ func set_relevant(relevant: bool) -> void:
 
 
 func update_dim() -> void:
-	modulate = Color.WHITE if (_relevant or button_pressed) else Color(1, 1, 1, DIM)
+	if _blocked:
+		modulate = Color(0.55, 0.55, 0.55, BLOCKED_ALPHA)  # greyed out: the other kind has this good here
+	else:
+		modulate = Color.WHITE if (_relevant or button_pressed) else Color(1, 1, 1, DIM)
+
+
+## True greys the toggle out and disables it (the stop already has this good in the other kind);
+## it still shows its tooltip (why).
+func set_blocked(v: bool) -> void:
+	if v == _blocked:
+		return
+	_blocked = v
+	disabled = v
+	mouse_default_cursor_shape = Control.CURSOR_FORBIDDEN if v else Control.CURSOR_ARROW
+	update_dim()
+
+
+func is_blocked() -> bool:
+	return _blocked
 
 
 func is_dimmed() -> bool:

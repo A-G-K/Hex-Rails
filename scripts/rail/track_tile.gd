@@ -16,6 +16,13 @@ const BOB_DEPTH := 4.0
 var cell: Vector2i
 var mask := 0
 var base := Base.GROUND
+## The straight axis (0 = E-W, 1 = NE-SW, 2 = NW-SE) the rails are drawn along while the tile has
+## no links. E-W for plain track; a Station sets it on its platforms to match their slabs.
+var lone_axis := 0:
+	set(v):
+		if v != lone_axis:
+			lone_axis = v
+			queue_redraw()
 var _rest_y := 0.0
 var _tween: Tween
 
@@ -50,7 +57,7 @@ func _draw() -> void:
 	for d in 6:
 		if (mask >> d) & 1 == 1:
 			dirs.append(d)
-	draw_rails(self, Vector2.ZERO, dirs, base)
+	draw_rails(self, Vector2.ZERO, dirs, base, true, lone_axis)
 
 
 ## Two connections 120° apart (e.g. NW+SW in a vertical run, or E+NW on a 30° slope)
@@ -81,6 +88,11 @@ static func anchor_offset(m: int) -> Vector2:
 	return Vector2.ZERO
 
 
+## Unit vector of straight axis a (0 = E-W, 1 = NE-SW, 2 = NW-SE), pointing E / NE / NW.
+static func lone_vector(a: int) -> Vector2:
+	return Vector2.RIGHT.rotated(-PI / 3.0 * posmod(a, 3))
+
+
 ## Pixel offset from a tile's centre to the centre of its neighbour in direction d.
 static func dir_offset(d: int) -> Vector2:
 	var c := Vector2i(2, 2)
@@ -88,17 +100,19 @@ static func dir_offset(d: int) -> Vector2:
 
 
 ## Draws rails from `at` toward each direction in `dirs` (half a tile each) on the given
-## base. With no directions it draws a short east-west stub so it reads as track.
+## base. With no directions it draws a short stub along straight axis `lone` (0 = east-west, 1 =
+## NE-SW, 2 = NW-SE; lone_axis) so it reads as track.
 ## `hub` draws the round centre piece; the build preview turns it off for the half-rails
 ## it adds to neighbouring tiles. Shared by TrackTile, BuildGhost and ToolIcon.
-static func draw_rails(ci: CanvasItem, at: Vector2, dirs: Array, on: Base, hub := true) -> void:
+static func draw_rails(ci: CanvasItem, at: Vector2, dirs: Array, on: Base, hub := true, lone := 0) -> void:
 	var halves := []
 	if is_chord(dirs):
 		# One straight piece between the two edge midpoints (see is_chord).
 		halves.append([at + dir_offset(dirs[0]) * 0.5, at + dir_offset(dirs[1]) * 0.5])
 		hub = false
 	elif dirs.is_empty():
-		halves.append([at + Vector2(-30, 0), at + Vector2(30, 0)])
+		var v := lone_vector(lone) * 30.0
+		halves.append([at - v, at + v])
 	else:
 		for d in dirs:
 			halves.append([at, at + dir_offset(d) * 0.5])

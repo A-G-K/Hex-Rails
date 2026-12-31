@@ -72,17 +72,19 @@
 
 	"station": {
 		"_notes": [
-			"Stations have no tile limit. Every station tile that serves a town belongs to that town's ONE station (its tiles need not touch). A depot (no town) extends by adjacency and must stay connected.",
+			"v0.2.10: a station is a building (costs.station, no track) plus any number of platforms (track tiles next to the building or another of its platforms; each costs only the track, free on existing track). Trains stop only on platforms. A town may have several stations (all share its inventory); neighbouring platforms of one station never link.",
+			"platform_max_distance: a platform may only go within this many hexes (Hex.distance) of its station building (and next to the building or another of its platforms).",
 			"branch_max_extra: a line route branches to another tile of a destination station only if that branch is at most this many tiles longer than the trunk route, so trains don't drive round the town to a far tile."
 		],
-		"branch_max_extra": 6
+		"branch_max_extra": 6,
+		"platform_max_distance": 6
 	},
 
 	"town_level": {
 		"_notes": [
-			"v0.2.9 town levels: every unit a town buys from its wants fills its level bar (efficient transport counts each unit as its fill multiplier). The bar from level L to L+1 needs round(goods_base * goods_growth^(L-1)) units (100, 160, 256, ...); extra units carry over. max_level: no bar past it. When the bar is full the town panel shows LEVEL UP!, and the player picks one of town_upgrades.choices upgrades."
+			"v0.2.9 town levels: every unit a town buys from its wants fills its level bar (efficient transport counts each unit as its fill multiplier). The bar from level L to L+1 needs round(goods_base * goods_growth^(L-1)) units (200, 320, 512, ...); extra units carry over. max_level: no bar past it. When the bar is full the town panel shows LEVEL UP!, and the player picks one of town_upgrades.choices upgrades."
 		],
-		"goods_base": 100,
+		"goods_base": 200,
 		"goods_growth": 1.6,
 		"max_level": 6
 	},
@@ -120,7 +122,7 @@
 	"train": {
 		"_notes": [
 			"max_speed on straights; speed is cut for corners using the geometric turn angle (degrees) of the path through the next corner_lookahead_tiles tiles: corner_speed_factor maps an angle to a fraction of max_speed (linear in between).",
-			"terrain_speed: fraction of max_speed by terrain name (lowercase GameData.Terrain names); the slower of the current and next tile applies.",
+			"terrain_speed: fraction of max_speed by terrain name (lowercase GameData.Terrain names, e.g. {\"sand\": 0.6}); the slower of the current and next tile applies; unlisted terrain = 1.0. Empty since v0.2.10: trains run at full speed everywhere (the slow-down wasn't obvious to players).",
 			"carriages * capacity_per_carriage is the train's total capacity; a train carries at most max_cargo_types different resources (one per carriage).",
 			"load_bob_seconds: how long a train bobs (hop and squash, locomotive then each carriage) when goods are loaded or unloaded.",
 			"load_seconds / unload_seconds: PER CARRIAGE: at each station stop a train unloads carriage by carriage (unload_seconds each), then loads carriage by carriage (load_seconds each); carriages with nothing to unload or load cost no time.",
@@ -136,7 +138,7 @@
 		"braking": 300,
 		"corner_speed_factor": { "0": 1.0, "60": 0.45, "120": 0.2 },
 		"corner_lookahead_tiles": 4,
-		"terrain_speed": { "sand": 0.6, "marsh": 0.45, "river": 0.7, "water": 0.7 },
+		"terrain_speed": {},
 		"capacity": 30,
 		"load_seconds": 1,
 		"unload_seconds": 1,
@@ -163,7 +165,7 @@
 	"quota": {
 		"_notes": [
 			"Contracts (must-have quotas): from year start_year, each year start offers 'choices' contracts, each a different town with at least one want and no active contract, that must have 'wants' [min, max] (rolled, clamped to its number of wants) of its wants satisfied before the year ends, or the game is lost. Every offer is feasible together with the active contracts. The player accepts picks_per_year of them.",
-			"A want counts as satisfied once the town has bought want_fill_share of its yearly amount of it this year (rounded up; 1.0 = the whole yearly amount).",
+			"A want counts as satisfied once the town has bought want_fill_share of its yearly amount of it this year (rounded up; 1.0 = the whole yearly amount; 0.95 since v0.2.10, a little tolerance for a few missed goods).",
 			"tick_seconds / tick_volume_db: while the red quota warning shows, a clock ticks (sfx 'tick' and 'tock' alternately) every tick_seconds of game time (faster at 2x/4x, silent while paused), at tick_volume_db.",
 			"additive: true keeps last year's contracts and adds the new pick; false replaces the list every year. Contracts never grow.",
 			"warn_seconds: a red banner lists the towns still short of their quota in the last this many seconds of the year.",
@@ -176,7 +178,7 @@
 		"picks_per_year": 1,
 		"additive": true,
 		"wants": [1, 2],
-		"want_fill_share": 1.0,
+		"want_fill_share": 0.95,
 		"warn_seconds": 60,
 		"tick_seconds": 1.0,
 		"tick_volume_db": -4
@@ -265,13 +267,15 @@
 		"line_arrow_stem_length": 0.6,
 		"line_arrow_offset": 6,
 		"line_arrow_gap": 6 ,
-		"_notes_line_ribbon": "line_ribbon_width: world px (at zoom 1) of each line in a shared ribbon; lines sharing track are drawn side by side, each lane line_ribbon_width + line_ribbon_gap from the next (gap = empty px between neighbouring lanes). add_stop_hint_delay / add_stop_hint_fade: seconds (real time) the mouse must rest on the SELECTED line before the '+ Add stop' hint fades in, and how long it fades. add_stop_hint_snap: how near (fraction of a tile's 60 px) the mouse must be to the line for the hint. add_stop_hold_seconds: how long (real time) the mouse button must be held on the '+' (a ring fills meanwhile) to place a stop right there on the line (inserted in that leg); a plain click selects as usual.",
+		"_notes_line_ribbon": "line_ribbon_width: world px (at zoom 1) of each line in a shared ribbon; lines sharing track are drawn side by side, each lane line_ribbon_width + line_ribbon_gap from the next (gap = empty px between neighbouring lanes).",
 		"line_ribbon_width": 6.0,
 		"line_ribbon_gap": 4,
-		"add_stop_hint_delay": 0.5,
-		"add_stop_hint_fade": 0.3,
-		"add_stop_hint_snap": 0.6,
-		"add_stop_hold_seconds": 0.6,
+		"_notes_v0210": "line_preview_dash / line_preview_gap: world px of each dash and of the gap between dashes in the dotted projection from the last picked point to the mouse while creating or redrawing a line (LineOverlay.preview_tail_*). notify_seconds: how long (real time) an info or warning entry stays in the notification bar before fading; notify_critical_seconds: the same for a critical one; notify_max: entries shown at once (newest on top).",
+		"line_preview_dash": 14,
+		"line_preview_gap": 9,
+		"notify_seconds": 6,
+		"notify_critical_seconds": 12,
+		"notify_max": 4,
 		"_notes_train_off_line_tint": "train_off_line_tint: colour multiplied onto a train's locomotive and carriages while it stands on track its line doesn't cover (e.g. after a redraw) and drives back to the line (status 'Rejoining line'); the cargo badge keeps its colour.",
 		"train_off_line_tint": "#ff9a9a",
 		"_notes_tier_glow": "tier_glow_colors: the soft halo around tier 2 and tier 3 good icons (keyed by tier; tier 1 has none). tier_glow_size: halo width in px at UI size 1x. tier_glow_strength: halo opacity 0..1. tier_glow_pulse_seconds: one slow pulse of the halo (real time).",
@@ -303,10 +307,22 @@
 	},
 
 	"audio": {
-		"_notes": "default_volume: master volume 0..1 until the player changes it in Settings.",
+		"_notes": "default_volume: master volume 0..1 until the player changes it in Settings. whistle_volume_db: a train's whistle as it leaves a station stop (only trains on screen, at most once per whistle_cooldown_seconds of real time, never while paused). The whistle is a short burst of the file: it starts whistle_start seconds in (past most of its swell), fades in over whistle_fade_in_seconds, holds for whistle_seconds, then fades out over whistle_fade_seconds (both fades in linear loudness with an ease-out curve), at pitch scale whistle_pitch. stretch_volume_db: the tape-measure tick each time the line tool's dotted projection grows or shrinks by a tile, at most once per stretch_min_interval seconds (real time), its pitch rising from stretch_pitch_min to stretch_pitch_max with the projection's length (20 tiles = max). levelup_done_volume_db: the sound when a level-up upgrade is picked.",
 		"default_volume": 1.0,
 		"clank_volume_db": -2,
-		"levelup_volume_db": -4
+		"levelup_volume_db": -4,
+		"whistle_volume_db": -22,
+		"whistle_cooldown_seconds": 1.5,
+		"whistle_start": 0.2,
+		"whistle_fade_in_seconds": 0.08,
+		"whistle_seconds": 0.25,
+		"whistle_fade_seconds": 0.25,
+		"whistle_pitch": 1.05,
+		"stretch_volume_db": -10,
+		"stretch_min_interval": 0.05,
+		"stretch_pitch_min": 0.9,
+		"stretch_pitch_max": 1.6,
+		"levelup_done_volume_db": -4
 	},
 
 	"input": {

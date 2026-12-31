@@ -6,7 +6,8 @@ extends CanvasLayer
 ## the mode hint strip while a line is created or redrawn (ModeHint), the red must-have quota
 ## banner under the top bar in the year's last quota.warn_seconds, the line setup screen
 ## (RouteCargoDialog, centre), the compact bottom-left list of lines (LineList) and the bulldoze
-## frame and cursor icon (ToolCursor).
+## frame and cursor icon (ToolCursor), and the NotificationBar (left edge under the Settings
+## button; notify).
 ## Sits on canvas layer 2, above ScreenBob (layer 1), so the UI never wobbles.
 ## Panels themselves live in LinePanel, StationPanel, FinancePanel, YearDialog, WinDialog
 ## and QuotaFailedDialog (all ModalDialog), plus show_confirm; the new-town and town-changes
@@ -45,6 +46,7 @@ var info_content: Control  # the LinePanel or StationPanel currently shown
 var mode_hint: ModeHint  # strip under the year panel while a line is created or redrawn
 var cargo_setup: RouteCargoDialog  # open line setup screen, or null
 var line_list: LineList  # bottom-left list of every line (above the bottom strip)
+var notification_bar: NotificationBar  # left edge under the Settings button (notify)
 const SETUP_MAX_WIDTH := 1500.0   # the line setup screen's widest size
 var tool_cursor: ToolCursor
 
@@ -120,11 +122,11 @@ func tool_hint(t: int) -> String:
 				Config.integer("costs.track"), Config.integer("costs.forest_clear"), Config.integer("costs.jungle_clear"),
 				Config.integer("costs.marsh_build"), Config.integer("costs.river_bridge"), Config.integer("costs.ocean_track")]
 		BuildController.Tool.STATION:
-			return "$%d. Place it on track, or on open land to lay the track too. Next to a town it trades with that town and shares its stock with the town's other stations; elsewhere it is a depot for interchanges and waypoints." % Config.integer("costs.station")
+			return "$%d. Place the station building on open land (not on track). Then click the yellow arrows around it to add platforms (track cost only): trains stop, load and unload on platforms. Next to a town it trades with that town and shares its stock with the town's other stations; elsewhere it is a depot for interchanges." % Config.integer("costs.station")
 		BuildController.Tool.LINE:
-			return "Create a train line: click its first stop, then its second (track tiles, usually stations); the line is made at once and trains run it as a loop. Add more stops and buy trains from its panel. Right-click undoes the first stop."
+			return "Create a train line: click routing points one after another (stations or track); a dotted line shows the route the next click adds. Finish with right-click, Confirm, Enter or by clicking the first point again (2+ points); trains run it as a loop. Backspace undoes the last point."
 		_:
-			return "Removes a station tile, then track, or clears forest and jungle for a fee (%d%% refund on removals). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
+			return "Removes a station (or a platform), then track, or clears forest and jungle for a fee (%d%% refund on removals). Drag to remove more; right-click to stop." % int(Config.num("refund_rate") * 100)
 
 
 ## Tooltip of a tool button: "Track [1]: what it does and costs".
@@ -168,6 +170,7 @@ func _ready() -> void:
 	_build_settings_button()
 	_build_line_list()
 	_build_mode_hint()
+	_build_notification_bar()
 	_build_toast()
 	_build_quota_banner()
 	finance_panel = FinancePanel.new()
@@ -694,6 +697,7 @@ func update_top() -> void:
 		_tax_label.modulate.a = 0.55 + 0.45 * absf(cos(Time.get_ticks_msec() * 0.005)) if alarm else 1.0
 		_year_fill.bg_color = YEAR_BAR_COLOR if can_pay else TAX_DANGER_COLOR
 	_update_estimate(eco, due)
+	_update_line_button()
 	_year_label.text = "Year %d" % eco.year
 	stepper.set_state(eco.year, main.endless)
 	stepper.visible = not main.endless
@@ -710,6 +714,25 @@ func update_top() -> void:
 	var tip := UiKit.tip(tip_text)
 	if _year_panel.tooltip_text != tip:
 		_year_panel.tooltip_text = tip
+
+
+## The toolbar's Line button (Tool_Line) looks dimmed while a new line can't be started
+## (Main.new_line_problem, e.g. no money for its first train) and its tooltip adds why. It stays
+## clickable: the controller refuses with a toast. Only touched when the reason changes.
+func _update_line_button() -> void:
+	var b: Button = _tool_buttons.get(BuildController.Tool.LINE)
+	if b == null:
+		return
+	var why: String = main.new_line_problem()
+	if b.get_meta("line_problem", "") == why:
+		return
+	b.set_meta("line_problem", why)
+	b.modulate = Color(1, 1, 1, 0.45) if why != "" else Color.WHITE
+	var tip := tool_tooltip(BuildController.Tool.LINE)
+	if why != "":
+		tip = UiKit.tip("%s [%d]: %s\n%s" % [TOOL_NAMES[BuildController.Tool.LINE], tool_key(BuildController.Tool.LINE), why,
+			tool_hint(BuildController.Tool.LINE)])
+	b.tooltip_text = tip
 
 
 ## The line under the bar: "Tax $Y · Profit $Z" (Z red when negative). Only "Tax $Y" while the clock waits.
@@ -882,6 +905,32 @@ func _place_line_list() -> void:
 	var pos := Vector2(0.0, roundf(UiKit.ui_size(root).y - sz.y))
 	if line_list.position != pos:
 		line_list.position = pos
+
+
+# ---------------------------------------------------------------- notifications
+
+func _build_notification_bar() -> void:
+	notification_bar = NotificationBar.new(main)
+	root.add_child(notification_bar)
+	settings_button.resized.connect(_place_notification_bar)
+	_place_notification_bar.call_deferred()
+
+
+## Add a line to the notification bar (Main's events: a town can level up, a train collision, a
+## must-have at risk). kind = NotificationBar.INFO / WARN / CRITICAL; where = a world Vector2 the
+## camera glides to when it is clicked, or null.
+func notify(text: String, kind := NotificationBar.INFO, where: Variant = null) -> void:
+	if notification_bar == null:
+		return
+	notification_bar.push(text, kind, where)
+	_place_notification_bar.call_deferred()
+
+
+## Left edge, under the Settings button (and the debug buttons beside it).
+func _place_notification_bar() -> void:
+	if notification_bar == null or settings_button == null:
+		return
+	notification_bar.position = Vector2(UiKit.gap(4), settings_button.position.y + settings_button.size.y + UiKit.gap(8))
 
 
 # ---------------------------------------------------------------- mode hint

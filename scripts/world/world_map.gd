@@ -3,7 +3,7 @@ extends Node2D
 ## The map the railway is built on: terrain tiles, elevation, rivers and towns.
 ## Generation lives in WorldGen; this node stores the result and answers map queries.
 ## Children, bottom to top: the terrain TileMapLayer, the rivers (smooth curves through each
-## river's cells), the paved ground under town stations (set_paved), then for every town whose level
+## river's cells), the paved ground under stations (set_paved), then for every town whose level
 ## bar is full (Town.can_level_up; config ui.level_up_glow_*) a pulsing additive gold wash over its
 ## tiles and the pulsing gold glow ring round its outer edge. The
 ## track network is a later sibling, so it draws above all of them.
@@ -46,7 +46,7 @@ var rivers := {}      # Vector2i -> bitmask of river flow directions
 ## Each river's cells in flow order, source first, ending in the water or river cell it joins
 ## (WorldGen._rivers). _draw_rivers draws a smooth curve through them.
 var river_paths: Array = []
-## Cells drawn as paved concrete (set_paved): every tile of a town station.
+## Cells drawn as paved concrete (set_paved): every station building and platform (v0.2.10).
 var paved := {}
 var towns: Array[Town] = []
 var town_at := {}     # Vector2i -> Town
@@ -453,8 +453,8 @@ func _draw_level_glow() -> void:
 
 # ---------------------------------------------------------------- paved ground
 
-## Concrete ground under `cells` (cell -> true; Station.paved_cells: every tile of every town
-## station), replacing the previous set. Redraws only when the set changed. Towns don't grow
+## Concrete ground under `cells` (cell -> true; Station.paved_cells: every station building and
+## platform), replacing the previous set. Redraws only when the set changed. Towns don't grow
 ## onto paved cells.
 func set_paved(cells: Dictionary) -> void:
 	if cells.size() == paved.size() and cells.keys().all(func(c: Vector2i) -> bool: return paved.has(c)):

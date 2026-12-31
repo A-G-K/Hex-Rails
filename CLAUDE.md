@@ -76,7 +76,7 @@ scripts/
   rail/              track network, tiles (each bobs under a train), train lines + overlay, stations, trains, cargo, logistics
   economy/           economy
   ui/                HUD, UiKit and every panel/dialog (files listed in IMPLEMENTATION.md's Scripts table)
-  input/             build_controller, build_ghost (+ hologram.gdshader), camera_rig
+  input/             build_controller, line_preview, build_ghost (+ hologram.gdshader), camera_rig
   fx/                fx_layer, screen_bob (+ screen_bob.gdshader)
 tests/               SceneTree tests, test_util.gd, traffic.sh (train traffic/routing cases), snapshot.sh, TEST_BRIEF.md (used by /test)
 assets/              Kenney CC0 art/sound; licences in assets/licenses/
@@ -111,7 +111,7 @@ easy to break:
   (`Main.push_modal_pause`/`pop_modal_pause`, counted).
 - **Train lines (v0.2.5):** trains belong to a `TrainLine` and loop its waypoints; there are no signs, no Train
   tool and no stop picking. Trains are bought only from the Line panel (`buy_line_train`). `Main.stations` has one
-  entry per station TILE (a town's station has any number of tiles); use `Main.station_list()` for unique stations.
+  entry per platform tile (v0.2.10); use `Main.station_list()` for unique stations.
 - **Train path:** trains go from anchor to shared edge midpoint to the next anchor (`network.anchor(c)`,
   `TrackNetwork.edge_mid`), not centre to centre, because chord tiles are drawn straight between edge midpoints.
   Stations and the hover outline stay at `Hex.center`. Trains plan each leg once with `network.find_path` (fastest,
@@ -134,8 +134,11 @@ easy to break:
   - A cargo lot is `{res, n, origin}`, always handled through `Cargo.*`. `origin` drives the distance bonus.
   - A line stop is `{station (null = plain waypoint), pickup:{res:true}, dropoff:{res:true}}`, parallel to
     `line.waypoints`. Read it via `line.stop_resources(i, TrainLine.PICKUP|DROPOFF)`.
-  - Station tiles: a town has one station whose tiles need not touch (no cap, v0.2.8); join rules live in
-    `Main.station_extend_target`. Call `Main._refresh_paved()` after any station tile change (concrete ground).
+  - Stations (v0.2.10): a station is a **building** (`Station.building`, `Main.station_buildings`, no track) plus
+    **platforms** (track tiles next to it; `Station.tiles`, `Main.stations` = platform cell -> Station, the only
+    tiles trains stop on). `Main.station_at(c)` finds either. A town may have several stations (shared inventory,
+    named by direction). Platforms of one station never link (`TrackNetwork.can_link`). Call
+    `Main._refresh_paved()` after any building or platform change (concrete ground).
   - Track mutations go through `TrackNetwork._touch()`, which invalidates the path cache.
   - Money moves only through `Economy.spend/refund/earn/pay_year_end`. `test_all` checks this every frame.
 

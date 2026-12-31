@@ -7,8 +7,8 @@ extends PanelContainer
 ## "Line 2", the stop names (short, clipped with "…"), and the train count. Clicking a row selects
 ## the line (Main.select_line, which opens its panel) and moves the camera to it (Main.focus_line);
 ## the selected row's text is brighter and bolder; a small amber "!" after the name marks a line that picks
-## up a good no stop drops off (TrainLine.undropped_pickups; not while the line's cargo setup
-## screen is open, so it appears once that is closed). Hidden while there are no lines. refresh() runs from Hud.refresh_info
+## up a good no stop drops off (TrainLine.undropped_pickups, also while the line's cargo
+## setup screen is open). Hidden while there are no lines. refresh() runs from Hud.refresh_info
 ## (every 0.25 s); rows are rebuilt only when the set of lines, their stops, a train count or the
 ## selection changes. The mouse wheel over the list scrolls it and never reaches the camera.
 
@@ -116,11 +116,9 @@ static func stops_text(line: TrainLine) -> String:
 	return t if t != "" else "no stations"
 
 
-## The goods the row's amber "!" warns about: TrainLine.undropped_pickups, or none while the line's
-## cargo setup screen is open (the warning shows once it is closed).
+## The goods the row's amber "!" warns about: TrainLine.undropped_pickups (also while the line's
+## cargo setup screen is open, v0.2.10).
 func _shown_pickups(line: TrainLine) -> Array:
-	if main.setup_line == line:
-		return []
 	return line.undropped_pickups()
 
 

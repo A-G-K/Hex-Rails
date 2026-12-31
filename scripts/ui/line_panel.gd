@@ -5,8 +5,8 @@ extends VBoxContainer
 ## pans the camera to the line, and a square colour swatch LineColor, a ColorPickerButton: the colour is
 ## applied when its popup closes, so the panel is never rebuilt under an open popup); "Line k of n
 ## here" when several lines share the clicked tile; the amber LinePickupWarning ("Grain is picked up
-## but never dropped off", one row per good of TrainLine.undropped_pickups; hidden while the line's
-## cargo setup screen is open, so it shows once that is closed); the ROUTING POINTS component (own darker background):
+## but never dropped off", one row per good of TrainLine.undropped_pickups (also while the line's
+## cargo setup screen is open, v0.2.10); the ROUTING POINTS component (own darker background):
 ## rows "1 · <flag> Oakford" or "2 · Waypoint", each a clickable button LineStop<i> (pans to the
 ## point) with up / down buttons LineStopUp<i> / LineStopDown<i> (Main.reorder_waypoint); the TRAINS
 ## component (own background, collapsed by default, header toggle LineTrainsToggle "Trains (n) ▸/▾"
@@ -289,8 +289,7 @@ func refresh() -> bool:
 	_warn.visible = empty
 	_buy.visible = not empty  # the warning's red Buy is the only buy button while it shows
 	_refresh_hint()
-	# Not while this line's cargo setup screen is open: the warning shows once it is closed.
-	var undropped: Array = [] if main.setup_line == line else line.undropped_pickups()
+	var undropped: Array = line.undropped_pickups()
 	if UiKit.set_pickup_warning(_pickup_warn, undropped):
 		changed = true
 	_refresh_stops()
