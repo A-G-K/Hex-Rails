@@ -1921,3 +1921,10 @@ Asked: always use Opus at medium effort when implementing.
 - Req 4 (station arrows): `input/build_controller.gd` `extend_targets` (cache fixed after level-ups in follow-up 5).
 - Req 5 (animated year report): `ui/year_dialog.gd` ("Balance" row since follow-up 5).
 - Track-case results: `design/cache/v0.2.9/2026-12-30_collision_cases.md` (final rerun 2026-12-30: no regressions; N8loop flows).
+
+## 2026-12-31 [v0.2.9] follow-up 8: stronger town level-up glow
+- User: "during town level up, make town tile glow more" (no plan asked).
+- `scripts/world/world_map.gd`: new `_glow_fill_draw` node (CanvasItemMaterial BLEND_MODE_ADD) under the ring,
+  `_draw_level_glow_fill()` washes every tile of a ready town in pulsing gold (35–100% of `ui.level_up_glow_fill`);
+  `_glow_pulse()` shared by wash and ring; `_process` redraws both, the last redraw clears both.
+- `data/config.json`: new `ui.level_up_glow_fill` 0.35; `level_up_glow_width` 4 → 6, `level_up_glow_strength` 0.9 → 1.0.

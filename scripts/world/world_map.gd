@@ -3,8 +3,9 @@ extends Node2D
 ## The map the railway is built on: terrain tiles, elevation, rivers and towns.
 ## Generation lives in WorldGen; this node stores the result and answers map queries.
 ## Children, bottom to top: the terrain TileMapLayer, the rivers (smooth curves through each
-## river's cells), the paved ground under town stations (set_paved) and the pulsing gold glow ring
-## round every town whose level bar is full (Town.can_level_up; config ui.level_up_glow_*). The
+## river's cells), the paved ground under town stations (set_paved), then for every town whose level
+## bar is full (Town.can_level_up; config ui.level_up_glow_*) a pulsing additive gold wash over its
+## tiles and the pulsing gold glow ring round its outer edge. The
 ## track network is a later sibling, so it draws above all of them.
 
 const T := GameData.Terrain
@@ -61,6 +62,7 @@ var is_tile_free: Callable = func(_c: Vector2i) -> bool: return true
 
 var _river_draw: Node2D
 var _paved_draw: Node2D
+var _glow_fill_draw: Node2D
 var _glow_draw: Node2D
 var _glow_t := 0.0
 var _glow_on := false  # whether the last glow frame drew anything
@@ -80,6 +82,12 @@ func setup() -> void:
 	_paved_draw = Node2D.new()
 	_paved_draw.draw.connect(_draw_paved)
 	add_child(_paved_draw)
+	_glow_fill_draw = Node2D.new()
+	var add_mat := CanvasItemMaterial.new()
+	add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_glow_fill_draw.material = add_mat
+	_glow_fill_draw.draw.connect(_draw_level_glow_fill)
+	add_child(_glow_fill_draw)
 	_glow_draw = Node2D.new()
 	_glow_draw.draw.connect(_draw_level_glow)
 	add_child(_glow_draw)
@@ -381,7 +389,8 @@ func _add_one_want(r: int, prefer: Array) -> bool:
 
 # ---------------------------------------------------------------- level-up glow
 
-## Pulses the glow ring (real time) while any town's level bar is full; one last redraw clears it.
+## Pulses the glow wash and ring (real time) while any town's level bar is full; one last redraw
+## of both clears them.
 func _process(delta: float) -> void:
 	if _glow_draw == null:
 		return
@@ -389,19 +398,40 @@ func _process(delta: float) -> void:
 	if any:
 		_glow_t += delta
 	if any or _glow_on:
+		_glow_fill_draw.queue_redraw()
 		_glow_draw.queue_redraw()
+
+
+## The glow pulse, 0..1 (sine over config ui.level_up_glow_pulse_seconds, real time).
+func _glow_pulse() -> float:
+	var period := maxf(0.1, Config.num("ui.level_up_glow_pulse_seconds"))
+	return 0.5 + 0.5 * sin(_glow_t / period * TAU)
+
+
+## An additive gold wash over every tile of each ready town (Town.can_level_up), pulsing between
+## 35% and 100% of config ui.level_up_glow_fill opacity, in ui.level_up_glow_color. Drawn on
+## _glow_fill_draw (BLEND_MODE_ADD), under the ring.
+func _draw_level_glow_fill() -> void:
+	var col := Color(str(Config.value("ui.level_up_glow_color")))
+	var fill := clampf(Config.num("ui.level_up_glow_fill"), 0.0, 1.0)
+	var k := _glow_pulse()
+	for t in towns:
+		if not t.can_level_up():
+			continue
+		for c in t.tiles:
+			_glow_fill_draw.draw_colored_polygon(Hex.corners(Hex.center(c)), Color(col, fill * lerpf(0.35, 1.0, k)))
 
 
 ## A pulsing gold ring along the outer edges of every ready town's tiles (sides that don't face
 ## another tile of the same town): a wide soft band under a narrow bright line. Colour, width,
-## strength and pulse period from config ui.level_up_glow_*.
+## strength and pulse period from config ui.level_up_glow_*. Sets _glow_on, which keeps both glow
+## nodes redrawing once more after the last town stops being ready.
 func _draw_level_glow() -> void:
 	_glow_on = false
 	var col := Color(str(Config.value("ui.level_up_glow_color")))
 	var width := Config.num("ui.level_up_glow_width")
 	var strength := clampf(Config.num("ui.level_up_glow_strength"), 0.0, 1.0)
-	var period := maxf(0.1, Config.num("ui.level_up_glow_pulse_seconds"))
-	var k := 0.5 + 0.5 * sin(_glow_t / period * TAU)
+	var k := _glow_pulse()
 	var w := width * (1.0 + Config.num("ui.level_up_glow_size_pulse") * k)
 	for t in towns:
 		if not t.can_level_up():
