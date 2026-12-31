@@ -1,0 +1,40 @@
+
+v0.2.10
+
+Requirements:
+1. remove hover over line interaction for "add stop" in between train line
+2. rework train station tile
+  - players first need to place train station tile, then when selected (auto-selected when placed) players can extend the train station tile to make train platforms
+  - train platforms only cost the track, so the same as if player places track
+  - train platforms are where trains can drop off/drop on tile. (note: it would work like train station tiles worked before)
+  - can we also make it look more like a platform?
+  - no longer can press a town to extend a station
+  - players set trains to route to a train station (whenever a platform or train station clicked), trains figure out automatically which platform to go to
+  - when placed on opposing ends of a town, train stations should still work the same way in terms of inventory shared, but change to how it was before and act as different stations
+  - train stations on opposing ends should be automatically namned based on direction, (e.g north-east, south, north-west B). existing stations may need to have names adjusted when new one is placed
+3. when creating a train line, a dotted line is drawn between last routing point and mouse cursor, projecting where train line will be
+  - this means that train line needs to be calculated during player input
+  - when cursor is not on a track, it just draw a dotted line
+  - when cursor is on a track, it draws a projected dotted line for a train line that will be there when player clicks, click on track should fill exactly the train line projected
+4. change train line mechanic to continous, it continues more than 2 routing points until player either clicks first routing point or player clicks confirm
+  - confirm button need to be bigger and more visual
+  - confirm button does not show until player clicked at least one more routing point (minimum 2 routing points per line)
+  - maybe we can have a stretchy sound effect? like a tape measure being extended?
+5. train should have a whistle sound effect whenever they leave the station
+  - sell the feeling more of a running train network
+6. cargo never selected warning should also show when cargo panel is opened, right when player selected it
+7. it should not be possible to pick up / drop off the same product
+  - the buttons should be greyed out
+8. for "must" haves, make it accept 95%, so it has a little bit of tolerence if player missed a few goods along the way
+9. no longer slow down on track based on terrain
+  - because this was not intuitive and also not very obvious for players
+10. it should not be possible for adjcent tran station tiles (now called train platform) to have tracks connecting to each other, when extending train station
+11. "makes" and "wants" should show as a fraction (current / total per year) in town tooltip
+12. pressing town tooltip should select town and pressing level up in town tooltip should allow players to level up
+
+
+Thoughts for later:
+1. maybe we can add some basic tutorial text, at least something simple for now
+2. need a better way to fine-tune how town spawns and goods work?
+3. maybe towns can be reworked into several different sectors
+4. maybe try mechanic whereby there is a full production chain, as players transition out of early game
