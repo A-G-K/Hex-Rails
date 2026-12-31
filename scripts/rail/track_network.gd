@@ -8,6 +8,13 @@ extends Node2D
 const NO_CELL := Vector2i(-1, -1)
 
 var map: WorldMap
+## Whether neighbouring tiles a and b may be linked (add_tile's `from` link and link() ask it).
+## Main injects "not two platforms of the same station" (v0.2.10), so side-by-side platforms stay apart.
+var can_link: Callable = func(_a: Vector2i, _b: Vector2i) -> bool: return true
+## Whether tile c is a platform (Main injects it). A platform holds at most 2 links, and a second link
+## must be straight across (d+3) or a gentle bend (d+2 / d+4) from the first, never a sharp one
+## (d+1 / d+5): a new link that doesn't fit reorients it (_platform_keep), see add_tile / link / predict_mask.
+var platform_rule: Callable = func(_c: Vector2i) -> bool: return false
 var masks := {}   # Vector2i -> bitmask of connected directions (Hex direction order)
 var version := 0  # bumps on every change; invalidates cached paths
 
@@ -47,7 +54,9 @@ func add_tile(c: Vector2i, from := NO_CELL) -> void:
 	_tiles[c] = t
 	masks[c] = 0
 	var d := Hex.dir_between(c, from)
-	if d >= 0 and masks.has(from):
+	if d >= 0 and masks.has(from) and can_link.call(c, from):
+		_make_room(c, d)
+		_make_room(from, (d + 3) % 6)
 		masks[c] |= 1 << d
 		masks[from] |= 1 << ((d + 3) % 6)
 		_tiles[from].set_mask(masks[from])
@@ -56,13 +65,97 @@ func add_tile(c: Vector2i, from := NO_CELL) -> void:
 
 
 ## Link two neighbouring track tiles both ways. False if either has no track, they
-## aren't neighbours, or they are already linked.
+## aren't neighbours, they are already linked, or can_link refuses.
 func link(a: Vector2i, b: Vector2i) -> bool:
 	var d := Hex.dir_between(a, b)
-	if d < 0 or not masks.has(a) or not masks.has(b) or has_edge(a, b):
+	if d < 0 or not masks.has(a) or not masks.has(b) or has_edge(a, b) or not can_link.call(a, b):
 		return false
+	_make_room(a, d)
+	_make_room(b, (d + 3) % 6)
 	masks[a] |= 1 << d
 	masks[b] |= 1 << ((d + 3) % 6)
+	_tiles[a].set_mask(masks[a])
+	_tiles[b].set_mask(masks[b])
+	_touch()
+	return true
+
+
+## Whether two links of a platform at directions d1 and d2 may stay together: straight (d+3) or a
+## gentle bend (d+2 / d+4).
+static func platform_pair_ok(d1: int, d2: int) -> bool:
+	var k := posmod(d2 - d1, 6)
+	return k >= 2 and k <= 4
+
+
+## The mask platform tile c would have after gaining a link at direction d: d plus the one existing
+## link that pairs with it (straight preferred, then a gentle bend); the other links are dropped.
+## Not a platform (platform_rule): mask | d.
+func _platform_keep(c: Vector2i, mask: int, d: int) -> int:
+	if not platform_rule.call(c):
+		return mask | (1 << d)
+	var keep := -1
+	for e in 6:
+		if e == d or (mask >> e) & 1 == 0 or not platform_pair_ok(d, e):
+			continue
+		if keep < 0 or posmod(e - d, 6) == 3:
+			keep = e
+	return (1 << d) | ((1 << keep) if keep >= 0 else 0)
+
+
+## The mask c would have after gaining a link at direction d (the platform rule applied, see
+## _platform_keep); c without track: just that link. The build ghost previews neighbours with it.
+func mask_after_link(c: Vector2i, d: int) -> int:
+	if not masks.has(c):
+		return 1 << d
+	return _platform_keep(c, masks[c], d)
+
+
+## Before platform c gains a link at d: cut its links that _platform_keep drops (both sides).
+func _make_room(c: Vector2i, d: int) -> void:
+	if not masks.has(c) or not platform_rule.call(c):
+		return
+	var keep := _platform_keep(c, masks[c], d)
+	for e in 6:
+		if e != d and (masks[c] >> e) & 1 == 1 and (keep >> e) & 1 == 0:
+			unlink(c, Hex.neighbor(c, e))
+
+
+## Platform c (just made one, Main.place_platform): keep at most a valid pair of its links (straight
+## first, then a gentle bend; ties: the axis pointing most along `away`, the direction from the
+## station building), else the single link pointing most along `away`; cut the rest.
+func reorient_platform(c: Vector2i, away: Vector2) -> void:
+	var dirs := connected_dirs(c)
+	if dirs.size() <= 1 or (dirs.size() == 2 and platform_pair_ok(dirs[0], dirs[1])):
+		return
+	var keep: Array[int] = []
+	var best := -INF
+	for i in dirs.size():
+		for j in range(i + 1, dirs.size()):
+			if not platform_pair_ok(dirs[i], dirs[j]):
+				continue
+			var axis := edge_mid(c, Hex.neighbor(c, dirs[j])) - edge_mid(c, Hex.neighbor(c, dirs[i]))
+			var score := absf(axis.normalized().dot(away)) + (10.0 if posmod(dirs[j] - dirs[i], 6) == 3 else 0.0)
+			if score > best:
+				best = score
+				keep = [dirs[i], dirs[j]]
+	if keep.is_empty():
+		for d in dirs:
+			var score := (Hex.center(Hex.neighbor(c, d)) - Hex.center(c)).normalized().dot(away)
+			if score > best:
+				best = score
+				keep = [d]
+	for d in dirs:
+		if not keep.has(d):
+			unlink(c, Hex.neighbor(c, d))
+
+
+## Cut the link between neighbouring tiles a and b (both keep their track). False if not linked.
+func unlink(a: Vector2i, b: Vector2i) -> bool:
+	if not has_edge(a, b):
+		return false
+	var d := Hex.dir_between(a, b)
+	masks[a] &= ~(1 << d)
+	masks[b] &= ~(1 << ((d + 3) % 6))
 	_tiles[a].set_mask(masks[a])
 	_tiles[b].set_mask(masks[b])
 	_touch()
@@ -141,6 +234,37 @@ func find_path(a: Vector2i, b: Vector2i, avoid := {}, allowed := {}, allowed_key
 		path.reverse()
 	_path_cache[key] = path
 	return path
+
+
+## For a leg with no route (find_path(from, to) empty): the route from `from` to the tile reachable
+## over the links that is nearest `to` on screen (ties: fewer tiles away). [from] when nothing nearer
+## is reachable; empty when `from` has no track. Draw-only (LineOverlay's unreachable legs).
+func closest_reachable_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if not masks.has(from):
+		return out
+	var goal := Hex.center(to)
+	var hops := {from: 0}
+	var queue: Array[Vector2i] = [from]
+	var best := from
+	var best_d := Hex.center(from).distance_to(goal)
+	var head := 0
+	while head < queue.size():
+		var c := queue[head]
+		head += 1
+		var dd := Hex.center(c).distance_to(goal)
+		if dd < best_d - 0.01 or (absf(dd - best_d) <= 0.01 and hops[c] < hops[best]):
+			best = c
+			best_d = dd
+		for d in connected_dirs(c):
+			var n := Hex.neighbor(c, d)
+			if not hops.has(n) and masks.has(n):
+				hops[n] = hops[c] + 1
+				queue.append(n)
+	if best == from:
+		out.append(from)
+		return out
+	return find_path(from, best)
 
 
 # ---------------------------------------------------------------- route cost
@@ -309,12 +433,13 @@ static func edge_mid(a: Vector2i, b: Vector2i) -> Vector2:
 
 
 ## The connection mask c would have after add_tile(c, from) or, for an existing tile,
-## after link(from, c): only the link to `from` (a neighbouring track tile) is added.
+## after link(from, c): only the link to `from` (a neighbouring track tile) is added, when can_link
+## allows it; a platform drops the links platform_rule says it must (_platform_keep).
 func predict_mask(c: Vector2i, from := NO_CELL) -> int:
 	var m: int = masks.get(c, 0)
 	var d := Hex.dir_between(c, from)
-	if d >= 0 and masks.has(from):
-		m |= 1 << d
+	if d >= 0 and masks.has(from) and (m >> d) & 1 == 0 and can_link.call(c, from):
+		m = _platform_keep(c, m, d) if masks.has(c) else m | (1 << d)
 	return m
 
 

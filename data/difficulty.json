@@ -24,7 +24,7 @@
 				"quota.start_year": 4,
 				"quota.additive": true,
 				"quota.wants": [1, 1],
-				"quota.want_fill_share": 1.0,
+				"quota.want_fill_share": 0.95,
 				"quota.warn_seconds": 60
 			}
 		},
@@ -44,7 +44,7 @@
 				"quota.start_year": 3,
 				"quota.additive": true,
 				"quota.wants": [1, 2],
-				"quota.want_fill_share": 1.0,
+				"quota.want_fill_share": 0.95,
 				"quota.warn_seconds": 60
 			}
 		},
@@ -64,7 +64,7 @@
 				"quota.start_year": 3,
 				"quota.additive": true,
 				"quota.wants": [1, 2],
-				"quota.want_fill_share": 1.0,
+				"quota.want_fill_share": 0.95,
 				"quota.warn_seconds": 60
 			}
 		}

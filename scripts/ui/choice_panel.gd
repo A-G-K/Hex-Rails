@@ -305,8 +305,9 @@ static func level_card(offer: Dictionary) -> Dictionary:
 		card["keep"] = makes
 	else:
 		# What the town makes and wants now, on one line.
+		# Growth (+wants) shows only what the town wants.
 		var now := {}
-		if not t.production.is_empty():
+		if id != "growth" and not t.production.is_empty():
 			now = {"label": "Makes:", "icons": t.production.keys(), "color": UiKit.PICKUP_COLOR}
 		if not t.demand_cap.is_empty():
 			if now.is_empty():

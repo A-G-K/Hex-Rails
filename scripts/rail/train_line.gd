@@ -187,6 +187,7 @@ func station_at(i: int) -> Station:
 ##              origin, the path from each other tile of the station up to where it joins the trunk.
 ##              Only tiles whose path is at most station.branch_max_extra tiles longer than the
 ##              trunk get a branch (a departure branch also when trains can arrive on that tile).
+##              A leg between two platforms of one station has none (_same_station_leg).
 ## Cached until the track, the waypoints or a stop's station tiles change. Don't modify it.
 func legs(network: TrackNetwork) -> Array:
 	_ensure_routes(network)
@@ -257,34 +258,16 @@ func _ensure_routes(network: TrackNetwork) -> void:
 		var from := waypoints[i]
 		var to := waypoints[j]
 		var trunk: Array[Vector2i] = trunks[i]
-		var branches: Array = []
 		var st_to: Station = stops[j]["station"] if j < stops.size() else null
-		if not trunk.is_empty():
-			reach[j][to] = true
-			var on_trunk := {}
-			for c in trunk:
-				on_trunk[c] = true
-			if st_to != null and is_instance_valid(st_to):
-				for t in st_to.tiles:
-					if on_trunk.has(t):
-						reach[j][t] = true
-					if t == to or on_trunk.has(t) or not network.has(t):
-						continue
-					var p: Array[Vector2i] = network.find_path(from, t)
-					if p.is_empty() or p.size() - trunk.size() > extra:
-						continue
-					reach[j][t] = true
-					var k := 0
-					while k + 1 < p.size() and k + 1 < trunk.size() and p[k + 1] == trunk[k + 1]:
-						k += 1
-					branches.append(p.slice(k))
-		arrivals.append(branches)
+		if _same_station_leg(i):
+			st_to = null  # platform -> platform in one station: exactly the trunk, no branches
+		arrivals.append(arrival_branches(network, from, to, trunk, st_to, extra, reach[j]))
 	for i in n:
 		var from := waypoints[i]
 		var to := waypoints[(i + 1) % n]
 		var trunk: Array[Vector2i] = trunks[i]
 		var leg := {"trunk": trunk, "branches": arrivals[i], "cells": {}}
-		if not trunk.is_empty():
+		if not trunk.is_empty() and not _same_station_leg(i):
 			var on_trunk := {}
 			for c in trunk:
 				on_trunk[c] = true
@@ -312,6 +295,51 @@ func _ensure_routes(network: TrackNetwork) -> void:
 		_legs.append(leg)
 	covered_key = _path_cells.hash()
 	_build_two_way()
+
+
+## Whether leg i (waypoint i -> i+1) runs between two different platforms of one station (v0.2.10):
+## it gets no departure or arrival branches, and trains drive to that exact platform (Train._same_station_leg).
+func _same_station_leg(i: int) -> bool:
+	var n := waypoints.size()
+	if n < 2 or i < 0 or i >= n or stops.size() != n:
+		return false
+	var j := (i + 1) % n
+	var st = stops[i]["station"]
+	return st != null and stops[j]["station"] == st and waypoints[i] != waypoints[j]
+
+
+## The arrival branches of a leg `from` -> `to` whose route is `trunk` (network.find_path(from, to)),
+## arriving at station `st_to` (null: none): for every other platform of st_to whose path from `from`
+## is at most `extra` (station.branch_max_extra) tiles longer than the trunk, the part of that path
+## after it leaves the trunk (starting at the split cell). `reach` (optional) gets every tile of the
+## stop a train can end up on: `to`, station tiles on the trunk and kept branch ends. Empty when the
+## trunk is. Used by the line's routes (_ensure_routes) and the line tool's projection
+## (Main.preview_legs, through a temporary line), so both draw the same.
+static func arrival_branches(network: TrackNetwork, from: Vector2i, to: Vector2i, trunk: Array[Vector2i],
+		st_to: Station, extra: int, reach: Dictionary = {}) -> Array:
+	var branches: Array = []
+	if trunk.is_empty():
+		return branches
+	reach[to] = true
+	if st_to == null or not is_instance_valid(st_to):
+		return branches
+	var on_trunk := {}
+	for c in trunk:
+		on_trunk[c] = true
+	for t in st_to.tiles:
+		if on_trunk.has(t):
+			reach[t] = true
+		if t == to or on_trunk.has(t) or not network.has(t):
+			continue
+		var p: Array[Vector2i] = network.find_path(from, t)
+		if p.is_empty() or p.size() - trunk.size() > extra:
+			continue
+		reach[t] = true
+		var k := 0
+		while k + 1 < p.size() and k + 1 < trunk.size() and p[k + 1] == trunk[k + 1]:
+			k += 1
+		branches.append(p.slice(k))
+	return branches
 
 
 ## Fills _two_way: every step a -> b of any leg (trunk or branch) whose reverse b -> a is also a

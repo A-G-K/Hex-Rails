@@ -15,7 +15,11 @@ var sfx: Sfx
 var screen_bob: ScreenBob
 var hud: Hud
 
-var stations := {}  # Vector2i (every tile of a station) -> Station
+## Vector2i (every PLATFORM tile of a station: the tiles trains stop on) -> Station.
+var stations := {}
+## Vector2i (each station's building tile, no track; v0.2.10) -> Station. Every station is here once,
+## platforms or not, in build order (station_list()).
+var station_buildings := {}
 var trains: Array[Train] = []
 ## Every train line, oldest first. Trains are bought per line (buy_line_train).
 var lines: Array[TrainLine] = []
@@ -82,6 +86,8 @@ var endless := false
 var _pending_report := {}  # year report held back while the win dialog is open
 
 var _station_layer: Node2D
+## Under the track tiles: the stations' platform slabs (Station.platform_layer).
+var _platform_layer: Node2D
 var _label_layer: Node2D
 var _train_layer: Node2D
 var _next_train_number := 1
@@ -137,8 +143,16 @@ func _ready() -> void:
 	world = WorldMap.new()
 	add_child(world)
 	world.setup()
+	_platform_layer = _layer()  # platform slabs: above the ground, under the rails
+	_platform_layer.name = "PlatformLayer"
 	network = TrackNetwork.new()
 	network.map = world
+	# Two platforms of the same station are never linked (side-by-side platforms stay parallel).
+	network.can_link = func(a: Vector2i, b: Vector2i) -> bool:
+		var sa = stations.get(a)
+		return sa == null or sa != stations.get(b)
+	# Platforms are straight or gently bent pieces (TrackNetwork.platform_rule).
+	network.platform_rule = func(c: Vector2i) -> bool: return stations.has(c)
 	add_child(network)
 	traffic = Traffic.new()  # before the train layer: Traffic updates before trains move each frame
 	traffic.name = "Traffic"
@@ -178,7 +192,8 @@ func _ready() -> void:
 		var l := label_for(town)
 		return l.top_point() if l != null else Hex.center(town.center) + Vector2(0, -30)
 
-	world.is_tile_free = func(c: Vector2i) -> bool: return not network.has(c) and not stations.has(c)
+	world.is_tile_free = func(c: Vector2i) -> bool:
+		return not network.has(c) and not stations.has(c) and not station_buildings.has(c)
 	WorldGen.generate(world)
 	_refresh_paved()
 	camera.zoom_changed.connect(_on_zoom)
@@ -232,8 +247,17 @@ func _add_town_label(town: Town) -> TownLabel:
 	_label_layer.add_child(label)
 	label.set_zoom_scale(clampf(0.8 / camera.zoom.x, 1.0, 4.0))
 	town_labels.append(label)
+	# Clicking the label (no tool, nothing modal) selects the town; its LEVEL UP pill opens the level-up.
+	label.on_select = func(): select_station_or_town(town, null)
+	label.on_level_up = func(): open_level_up(town)
+	label.can_click = func() -> bool:
+		return controller.tool == BuildController.Tool.SELECT and not input_locked() and setup_line == null \
+			and not controller.in_line_mode() and not controller.in_add_stop_mode()
 	town.grew.connect(_on_town_grew.bind(town))
-	town.level_ready.connect(func(): sfx.play("levelup"))
+	town.level_ready.connect(func():
+		sfx.play("levelup")
+		if hud:
+			hud.notify("▲ %s can level up" % town.name, NotificationBar.INFO, Hex.center(town.center)))
 	return label
 
 
@@ -274,7 +298,7 @@ func _focus_start_towns() -> void:
 ## Adds up to n towns (see WorldGen.add_towns), with labels, away from stations.
 ## Returns the towns made.
 func spawn_towns(n: int) -> Array[Town]:
-	var made := WorldGen.add_towns(world, n, stations.keys())
+	var made := WorldGen.add_towns(world, n, Station.paved_cells(station_list()).keys())
 	for t in made:
 		_add_town_label(t)
 	towns_added += made.size()
@@ -340,7 +364,12 @@ func _process(real_delta: float) -> void:
 		_quota_warned = true
 		set_speed(0.0)
 		sfx.play("error")
-		hud.toast("Must-have quotas unmet: " + QuotaFailedDialog._names(quotas.unmet_towns()), 5.0)
+		var unmet := quotas.unmet_towns()
+		var parts := PackedStringArray()
+		for t in unmet:
+			parts.append("%s %d/%d" % [t.name, quotas.met(t), quotas.need(t)])
+		hud.notify("MUST-HAVE AT RISK: " + ", ".join(parts), NotificationBar.CRITICAL,
+			Hex.center(unmet[0].center) if not unmet.is_empty() else null)
 	_update_quota_tick(delta)
 	hud.update_top()
 	_info_timer -= real_delta
@@ -395,7 +424,7 @@ func _update_stock_exchange(delta: float) -> void:
 
 
 func upkeep_now() -> int:
-	return GameData.upkeep_for(economy.year, trains.size(), stations.size(), network.tile_count())
+	return GameData.upkeep_for(economy.year, trains.size(), station_buildings.size(), network.tile_count())
 
 
 ## This year's expected train upkeep for one line (its trains' share of the year-end bill).
@@ -426,7 +455,7 @@ func _end_year() -> void:
 		"refunds": economy.year_stats["refunds"], "deliveries": economy.year_stats["deliveries"],
 		"tax": tax, "upkeep": upkeep, "due": tax + upkeep, "money_before": economy.money,
 		"profit": economy.year_profit,
-		"trains": trains.size(), "stations": stations.size(), "track": network.tile_count(), "lines": lines.size(),
+		"trains": trains.size(), "stations": station_buildings.size(), "track": network.tile_count(), "lines": lines.size(),
 	}
 	controller.dragging = false
 	controller.flush_drag_cost()
@@ -616,7 +645,7 @@ func choose_level_upgrade(i: int, keep_res := -1) -> bool:
 	# The player saw this town's change on the card: leave it out of next year's changes showcase.
 	if _resource_snapshot.has(t):
 		_resource_snapshot[t] = {"production": t.production.duplicate(), "demand": t.demand_cap.duplicate(), "level": t.level}
-	sfx.play("year")
+	sfx.play("levelup_done")
 	hud.toast("%s reached level %d: %s." % [t.name, t.level, str(offer.get("title", Upgrades.title(str(offer.get("id", "")))))], 4.0)
 	_end_level_up()
 	if label_for(t):
@@ -1104,6 +1133,10 @@ func place_track(c: Vector2i, from := TrackNetwork.NO_CELL) -> bool:
 			screen_bob.pulse(Hex.center(c))
 			sfx.play("build")
 		return true
+	if station_buildings.has(c):
+		hud.toast("A station building stands here.")
+		sfx.play("error")
+		return false
 	if not world.can_hold_track(c):
 		hud.toast("Track can't be built on mountains or towns.")
 		sfx.play("error")
@@ -1122,9 +1155,10 @@ func build_edge(a: Vector2i, b: Vector2i) -> bool:
 	return Hex.dir_between(a, b) >= 0 and place_track(a) and place_track(b, a)
 
 
-## Cost of a station on c: the station, plus the track under it if there is none yet.
-func station_cost(c: Vector2i) -> int:
-	return Config.integer("costs.station") + (0 if network.has(c) else world.track_cost(c))
+## Cost of a station building on c: costs.station (it has no track; platforms are paid separately,
+## platform_cost).
+func station_cost(_c: Vector2i) -> int:
+	return Config.integer("costs.station")
 
 
 ## The town a station on c would serve: the nearest one with a tile within
@@ -1143,88 +1177,302 @@ func station_town_at(c: Vector2i) -> Town:
 	return best
 
 
-## Build a station on c, anywhere track can go (it serves the town next to it, if any; else
-## it is a "Depot", "Depot 2", ...). A tile serving a town that already has a station joins that
-## station (a town has one station; its tiles need not touch); a townless tile next to a station
-## joins it. On a tile without track it lays the track first (both paid together, so it never
-## builds just the track); that tile starts unlinked, like a clicked track tile, until track is
-## dragged into it.
+## "" when a station building can go on c (in bounds, no track, no station building or platform,
+## terrain that can hold track, not a town tile), else the reason (a toast text). The Station tool's
+## hover and place_station read this.
+func station_problem(c: Vector2i) -> String:
+	if not Hex.in_bounds(c):
+		return "That's off the map."
+	if station_buildings.has(c) or stations.has(c):
+		return "There is already a station here."
+	if world.town_at.has(c):
+		return "Stations can't be built on towns."
+	if network.has(c):
+		return "A station building needs empty ground, not track. Add platforms on track instead."
+	if not world.can_hold_track(c):
+		return "Stations can't be built on mountains."
+	if not world.is_land(c):
+		return "Stations need dry land."  # no ocean or river (platforms may still be piers / bridges)
+	return ""
+
+
+## Build a station BUILDING on c (costs.station; no track, trains never enter it). It serves the
+## town next to it (station_town_at), if any, else it is a "Depot", "Depot 2", .... A town may have
+## several stations (they share its inventory); their names follow their direction from the town
+## (_rename_town_stations). The new station is selected, so its panel and platform arrows show;
+## platforms are added with place_platform. Null (toast + error sound) if refused.
 func place_station(c: Vector2i) -> Station:
-	if stations.has(c):
-		hud.toast("There is already a station here.")
+	var why := station_problem(c)
+	if why != "":
+		hud.toast(why)
 		sfx.play("error")
 		return null
-	var needs_track := not network.has(c)
-	if needs_track and not world.can_hold_track(c):
-		hud.toast("Stations can't be built on mountains or towns.")
-		sfx.play("error")
-		return null
-	var extend := station_extend_target(c)
-	var town := extend.town if extend else station_town_at(c)  # null away from towns: a depot
+	var town := station_town_at(c)  # null away from towns: a depot
 	if not try_spend(station_cost(c), Hex.center(c)):
 		return null
-	if needs_track:
-		network.add_tile(c)
-	if extend:
-		extend.add_tile(c)
-		stations[c] = extend
-		_sync_lines()
-		_refresh_paved()
-		screen_bob.pulse(Hex.center(c))
-		sfx.play("place")
-		return extend
-	var base := town.name if town else "Depot"
-	var station_name := base
-	var n := 2
-	while stations.values().any(func(s): return s.display_name == station_name):
-		station_name = "%s %d" % [base, n]
-		n += 1
+	var station_name := _free_depot_name()
 	var st := Station.new()
+	st.network = network
+	st.platform_layer = _platform_layer
 	_station_layer.add_child(st)
-	st.setup(c, town, station_name)
+	st.setup(c, town, town.name if town else station_name)
+	station_buildings[c] = st
+	if town:
+		_rename_town_stations(town)
+	_refresh_paved()
+	screen_bob.pulse(Hex.center(c))
+	sfx.play("place")
+	select_station_or_town(town, st)
+	_after_route_change()
+	return st
+
+
+## Name every station of `town`: "<Town>" when it has one; with two or more, "<Town> <Direction>"
+## from the town centre to each building: the 4-way direction (North / East / South / West,
+## Station.direction4) when no other station of the town shares it, else the 8-way one
+## (North-East, ..., Station.direction8); a name still repeated gets " B", " C", ... in build order.
+## Called whenever one of its stations is built, removed or joins / leaves the town.
+func _rename_town_stations(town: Town) -> void:
+	if town == null:
+		return
+	var own: Array[Station] = []
+	for st in station_list():
+		if st.town == town:
+			own.append(st)
+	if own.is_empty():
+		return
+	if own.size() == 1:
+		own[0].set_display_name(town.name)
+		return
+	var four_count := {}
+	for st in own:
+		var f := Station.direction4(town, st.building)
+		four_count[f] = int(four_count.get(f, 0)) + 1
+	var seen := {}
+	for st in own:
+		var f := Station.direction4(town, st.building)
+		var base := "%s %s" % [town.name, f if four_count[f] == 1 else Station.direction8(town, st.building)]
+		var k: int = seen.get(base, 0)
+		seen[base] = k + 1
+		st.set_display_name(base if k == 0 else "%s %s" % [base, char(65 + k)])
+
+
+## The first free "Depot", "Depot 2", ... name (not used by another station than `except`).
+func _free_depot_name(except: Station = null) -> String:
+	var station_name := "Depot"
+	var n := 2
+	while station_buildings.values().any(func(s): return s != except and s.display_name == station_name):
+		station_name = "Depot %d" % n
+		n += 1
+	return station_name
+
+
+## The town station st serves: the town its building is next to (station_town_at), else the nearest
+## town within trade.station_build_radius of one of its platforms (closest platform wins), else null.
+func _station_town_for(st: Station, extra := Vector2i(-1, -1)) -> Town:
+	var t := station_town_at(st.building)
+	if t != null:
+		return t
+	var cells: Array[Vector2i] = st.tiles.duplicate()
+	if extra != Vector2i(-1, -1):
+		cells.append(extra)
+	var best: Town = null
+	var best_d := 1 << 30
+	for p in cells:
+		var pt := station_town_at(p)
+		if pt == null:
+			continue
+		for tc in pt.tiles:
+			var d := Hex.distance(p, tc)
+			if d < best_d:
+				best_d = d
+				best = pt
+	return best
+
+
+## The town a platform on c would connect station st to when st serves no town yet, else null (the
+## platform arrows' hover text: "serves <Town>").
+func platform_new_town(st: Station, c: Vector2i) -> Town:
+	if st == null or not is_instance_valid(st) or st.town != null:
+		return null
+	return _station_town_for(st, c)
+
+
+## Recompute which town st serves after its platforms changed (_station_town_for). On a change the
+## station joins the town's inventory or becomes a depot (Station.set_town), the old and new towns'
+## stations are renamed (a station leaving a town gets the next free "Depot N"), and paved ground,
+## lines and the info panel follow.
+func _update_station_town(st: Station) -> void:
+	if st == null or not is_instance_valid(st):
+		return
+	var t := _station_town_for(st)
+	if t == st.town:
+		return
+	var old := st.town
+	st.set_town(t)
+	if t == null:
+		st.set_display_name(_free_depot_name(st))
+	_rename_town_stations(old)
+	_rename_town_stations(t)
+	_refresh_paved()
+	_sync_lines()
+	lines_stamp += 1
+	if old != null and label_for(old):
+		label_for(old).refresh()
+	if t != null and label_for(t):
+		label_for(t).refresh()
+	# The station's open panel is laid out for its town: rebuild it for the new one.
+	var shown = hud.info_content
+	if shown is StationPanel and shown.station == st:
+		hud.show_info(StationPanel.new(self, st.town, st))
+	hud.refresh_info()
+
+
+## The station on c: its building or one of its platforms; null if none.
+func station_at(c: Vector2i) -> Station:
+	var st: Station = station_buildings.get(c)
+	return st if st != null else stations.get(c)
+
+
+## Cells where a platform of `st` may go: next to its building or one of its platforms, within
+## station.platform_max_distance hexes of the building, with track already or terrain that can hold
+## track, and not a station building, a platform or a town tile.
+func platform_targets(st: Station) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if st == null or not is_instance_valid(st):
+		return out
+	var max_d := Config.integer("station.platform_max_distance")
+	for base in st.all_cells():
+		for d in 6:
+			var n := Hex.neighbor(base, d)
+			if out.has(n) or not Hex.in_bounds(n) or station_buildings.has(n) or stations.has(n) \
+					or world.town_at.has(n) or Hex.distance(st.building, n) > max_d:
+				continue
+			if network.has(n) or world.can_hold_track(n):
+				out.append(n)
+	return out
+
+
+## What a platform on c costs: nothing on existing track, else the track (world.track_cost).
+func platform_cost(c: Vector2i) -> int:
+	return 0 if network.has(c) else world.track_cost(c)
+
+
+## Add a platform to station st on c (one of platform_targets(st)): pays platform_cost, lays an
+## unlinked track tile if there is none, cuts its links to neighbouring platforms of the same station
+## (they never link), keeps at most a straight or gently bent pair of its other links
+## (TrackNetwork.reorient_platform), and makes c a stop tile of st. False (toast + error sound) if refused.
+func place_platform(st: Station, c: Vector2i) -> bool:
+	if st != null and is_instance_valid(st) \
+			and Hex.distance(st.building, c) > Config.integer("station.platform_max_distance"):
+		hud.toast("Platforms must be within %d tiles of the station." % Config.integer("station.platform_max_distance"))
+		sfx.play("error")
+		return false
+	if st == null or not is_instance_valid(st) or not station_buildings.values().has(st) \
+			or not platform_targets(st).has(c):
+		hud.toast("A platform must go next to the station or one of its platforms.")
+		sfx.play("error")
+		return false
+	var cost := platform_cost(c)
+	if cost > 0 and not try_spend(cost, Hex.center(c)):
+		return false
+	if not network.has(c):
+		network.add_tile(c)
 	stations[c] = st
+	st.add_tile(c)
+	for d in 6:
+		var n := Hex.neighbor(c, d)
+		if stations.get(n) == st:
+			network.unlink(c, n)
+	# At most a straight or gently bent pair of links stays (facing away from the building on ties).
+	network.reorient_platform(c, (Hex.center(c) - Hex.center(st.building)).normalized())
+	_update_station_town(st)  # a platform next to a town connects a depot to it
 	_sync_lines()
 	_refresh_paved()
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
-	return st
+	_after_route_change()
+	return true
 
 
-## The station a new station tile on c would join instead of standing alone (no tile cap):
-## when c serves a town (station_town_at), that town's station if it has one; when c serves no
-## town, a station next to c (town stations before depots, then the biggest). Null if c is a
-## station already or there is none; the new tile is then a separate station. The UI previews with this.
-func station_extend_target(c: Vector2i) -> Station:
-	if stations.has(c):
-		return null
-	var town := station_town_at(c)
-	if town != null:
-		for st in station_list():
-			if st.town == town:
-				return st
-		return null
-	var best: Station = null
-	for d in 6:
-		var st: Station = stations.get(Hex.neighbor(c, d))
-		if st == null or st == best or not st.can_extend_with(c, null):
-			continue
-		if best == null or (st.town != null and best.town == null) \
-				or ((st.town != null) == (best.town != null) and st.tiles.size() > best.tiles.size()):
-			best = st
-	return best
+## The waypoint cell a Line-tool click on c means: c itself when it has track (a platform included);
+## for a station building, one of its platforms (the nearest to `from` by Hex.distance, else the
+## first); otherwise (or a building with no platforms) Vector2i(-1, -1).
+func line_point_for(c: Vector2i, from := Vector2i(-1, -1)) -> Vector2i:
+	if network.has(c):
+		return c
+	var st: Station = station_buildings.get(c)
+	if st == null or st.tiles.is_empty():
+		return Vector2i(-1, -1)
+	if from == Vector2i(-1, -1):
+		return st.tiles[0]
+	return st.nearest_tile(from)
 
 
-## Concrete ground under every tile of every town station (WorldMap.set_paved); call after any
-## station tile is added or removed.
+## The line tool's preview: the legs a line through `cells` would have, from a temporary TrainLine
+## (not added to `lines`, no trains), so it matches create_line exactly: buildings mapped to their
+## platform nearest the previous point (a building without platforms stays as it is, so its legs
+## are empty), a repeated first point dropped (_loop_cells). One {trunk, branches, cells} per leg
+## i -> i+1, the loop-back included (TrainLine.legs; don't modify them); [] for fewer than 2 points.
+func preview_legs(cells: Array) -> Array:
+	var mapped := []
+	for c: Vector2i in cells:
+		var st: Station = station_buildings.get(c)
+		if st != null and not st.tiles.is_empty():
+			c = line_point_for(c, mapped[-1] if not mapped.is_empty() else Vector2i(-1, -1))
+		mapped.append(c)
+	mapped = _loop_cells(mapped)
+	if mapped.size() < 2:
+		return []
+	var line := TrainLine.new(0)
+	for c: Vector2i in mapped:
+		line.waypoints.append(c)
+		line.stops.append(TrainLine.make_stop(c, stations))
+	return line.legs(network)
+
+
+## `cells` with every station building replaced by one of its platforms (line_point_for, nearest to the
+## point before it). Null (toast + error sound) when a building has no platform yet.
+func _map_line_cells(cells: Array) -> Variant:
+	var out := []
+	for i in cells.size():
+		var c: Vector2i = cells[i]
+		if station_buildings.has(c):
+			var st: Station = station_buildings[c]
+			if st.tiles.is_empty():
+				hud.toast("Add a platform to %s first." % st.display_name)
+				sfx.play("error")
+				return null
+			c = line_point_for(c, out[-1] if not out.is_empty() else Vector2i(-1, -1))
+		out.append(c)
+	return out
+
+
+## One cell of _map_line_cells: a station building -> its platform nearest `from`; Vector2i(-2, -2)
+## (toast + error sound) for a building with no platform; any other cell unchanged.
+func _map_line_cell(c: Vector2i, from: Vector2i) -> Vector2i:
+	if not station_buildings.has(c):
+		return c
+	var st: Station = station_buildings[c]
+	if st.tiles.is_empty():
+		hud.toast("Add a platform to %s first." % st.display_name)
+		sfx.play("error")
+		return Vector2i(-2, -2)
+	return line_point_for(c, from)
+
+
+## Concrete ground under every station building and platform (WorldMap.set_paved); call after any
+## station or platform is added or removed.
 func _refresh_paved() -> void:
-	world.set_paved(Station.paved_cells(stations))
+	world.set_paved(Station.paved_cells(station_list()))
 
 
-## The distinct stations, each once (`stations` has an entry per tile).
+## The distinct stations, each once, in build order (from station_buildings; stations without
+## platforms included).
 func station_list() -> Array[Station]:
 	var out: Array[Station] = []
-	for st in stations.values():
-		if not out.has(st):
+	for st in station_buildings.values():
+		if is_instance_valid(st):
 			out.append(st)
 	return out
 
@@ -1233,37 +1481,78 @@ func station_list() -> Array[Station]:
 ## would clear; the same WorldMap.clear_cost): 0 when there is nothing to clear, or c has track or a
 ## station (bulldozing those removes them instead). The bulldoze hover text reads this.
 func clear_cost(c: Vector2i) -> int:
-	if network.has(c) or stations.has(c) or not Hex.in_bounds(c):
+	if network.has(c) or stations.has(c) or station_buildings.has(c) or not Hex.in_bounds(c):
 		return 0
 	return world.clear_cost(c)
 
 
-## Remove what is on c: a station tile (asks first when it is on a line, unless `confirmed`), else
-## track, else clear forest or jungle (for clear_cost). Refunds follow _refund_of. A depot may
-## not be split in two; a town station's tiles need not touch, so removing one never splits it.
+## Remove what is on c: a station building (the whole station: its platforms become plain track, it
+## leaves every line, costs.station refunded per _refund_of; asks first when it is on a line, unless
+## `confirmed`), a platform (the platform and its track, track_refund paid; refused if it would cut
+## other platforms off from the building, a train is on or entering it, or a line would drop below 2
+## waypoints; line waypoints on it move to the nearest other platform, or the stop is removed when it
+## was the last one, asking first), else track, else clear forest or jungle (clear_cost).
 func bulldoze(c: Vector2i, confirmed := false) -> void:
+	if station_buildings.has(c):
+		var st: Station = station_buildings[c]
+		if not confirmed and not lines_for_station(st).is_empty():
+			controller.dragging = false
+			hud.show_confirm("Station %s is on a line. Bulldoze it anyway? The stop is removed from every line." \
+				% st.display_name, func(): bulldoze(c, true), "Bulldoze")
+			return
+		_remove_station(st)
+		give_refund(_refund_of("costs.station"), Hex.center(c))
+		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
+		sfx.play("build")
+		_after_route_change()
+		return
 	if stations.has(c):
 		var st: Station = stations[c]
-		var rest := st.tiles.filter(func(t): return t != c)
-		if st.town == null and not rest.is_empty() and not Station._connected(rest):
+		var rest: Array[Vector2i] = []
+		for t in st.tiles:
+			if t != c:
+				rest.append(t)
+		if not Station._connected_to(st.building, rest):
 			hud.toast("That would split the station.")
 			sfx.play("error")
 			return
-		if not confirmed and not lines_for_station(st).is_empty():
+		for t in trains:
+			if t.cell == c or t.next_cell == c:
+				hud.toast("A train is on this platform.")
+				sfx.play("error")
+				return
+		var on_lines := lines.filter(func(l: TrainLine) -> bool: return l.waypoints.has(c))
+		if rest.is_empty():
+			for line: TrainLine in on_lines:
+				if line.size() - line.waypoints.count(c) < 2:
+					hud.toast("%s needs this stop; remove it from the line first." % line.title())
+					sfx.play("error")
+					return
+		if rest.is_empty() and not confirmed and not on_lines.is_empty():
 			controller.dragging = false
-			hud.show_confirm("Station %s is on a line. Bulldoze this tile anyway? %s" % [st.display_name,
-				"The stop is removed from every line." if rest.is_empty() else "The stop stays while the station has other tiles."],
-				func(): bulldoze(c, true), "Bulldoze")
+			hud.show_confirm("This is the last platform of %s, which is on a line. Remove it anyway? The stop is removed from every line." \
+				% st.display_name, func(): bulldoze(c, true), "Bulldoze")
 			return
+		var refund := track_refund(c)  # before removal, like the hover text
 		for t in trains:
 			t.forget_cell(c)
 		stations.erase(c)
 		st.remove_tile(c)
-		if st.tiles.is_empty():
-			st.queue_free()
+		for line: TrainLine in on_lines:
+			for i in range(line.size() - 1, -1, -1):
+				if line.waypoints[i] != c:
+					continue
+				if not rest.is_empty():
+					line.set_waypoint(i, st.nearest_tile(c), stations)
+				else:
+					line.remove_waypoint(i)  # the checks above keep the line at 2+ waypoints
+		network.remove_tile(c)  # the platform's track goes too (no waypoint is left on it)
+		_update_station_town(st)  # it may have been the platform that reached a town
 		_sync_lines()
+		for line: TrainLine in on_lines:
+			_line_changed(line)
 		_refresh_paved()
-		give_refund(_refund_of("costs.station"), Hex.center(c))
+		give_refund(refund, Hex.center(c))
 		screen_bob.pulse(Hex.center(c), ScreenBob.REMOVE)
 		sfx.play("build")
 		_after_route_change()
@@ -1292,22 +1581,59 @@ func bulldoze(c: Vector2i, confirmed := false) -> void:
 	sfx.play("build")
 
 
+## Remove station st entirely (its building was bulldozed): its stops leave every line (a line keeps
+## at least 2 waypoints; a stop it can't lose stays as a plain waypoint on the track), its platforms
+## become plain track, and its town's other stations are renamed. No refund here (bulldoze pays it).
+func _remove_station(st: Station) -> void:
+	var touched := lines_for_station(st)
+	for line in touched:
+		for i in range(line.size() - 1, -1, -1):
+			if line.stops[i]["station"] == st and line.size() > 2:
+				line.remove_waypoint(i)
+	for c in st.tiles.duplicate():
+		for t in trains:
+			t.forget_cell(c)
+		stations.erase(c)
+		st.remove_tile(c)
+	station_buildings.erase(st.building)
+	var town := st.town
+	st.queue_free()
+	_sync_lines()
+	for line in touched:
+		_line_changed(line)
+	_rename_town_stations(town)
+	_refresh_paved()
+
+
 # ---------------------------------------------------------------- trains & routes
 
+## "" when a new line may be made now, else why not (a toast text): with config line.start_with_train
+## the player needs costs.train for its first train. The Line tool and the Hud's Line button check it first.
+func new_line_problem() -> String:
+	if Config.value("line.start_with_train") == true and economy.money < Config.integer("costs.train"):
+		return "You need %s for the line's first train." % GameData.format_money(Config.integer("costs.train"))
+	return ""
+
+
 ## Create a train line through `cells` (track cells in loop order; at least 2 different stops,
-## every one with track, consecutive ones not on the same station, and connected by track). The line
-## itself costs nothing; with config line.start_with_train it buys its first train at once (refused
-## when the player can't afford costs.train). Returns the new line (selected), or null (toast + error sound).
+## every one with track, neighbouring ones on different cells (different platforms of one station
+## are fine), and connected by track). The line itself costs nothing; with config
+## line.start_with_train it buys its first train at once (refused when the player can't afford
+## costs.train, new_line_problem). Returns the new line (selected), or null (toast + error sound).
 func create_line(cells: Array) -> TrainLine:
-	cells = _loop_cells(cells)
+	var mapped = _map_line_cells(cells)  # station buildings -> one of their platforms
+	if mapped == null:
+		return null
+	cells = _loop_cells(mapped)
 	var why := _waypoints_problem(cells)
 	if why != "":
 		hud.toast(why)
 		sfx.play("error")
 		return null
 	var with_train: bool = Config.value("line.start_with_train") == true
-	if with_train and economy.money < Config.integer("costs.train"):
-		hud.toast("You need %s for the line's first train." % GameData.format_money(Config.integer("costs.train")))
+	var money_why := new_line_problem()
+	if money_why != "":
+		hud.toast(money_why)
 		sfx.play("error")
 		return null
 	var line := TrainLine.new(_next_line_number, TrainLine.pick_color(lines))
@@ -1330,7 +1656,10 @@ func create_line(cells: Array) -> TrainLine:
 func redraw_line(line: TrainLine, cells: Array) -> bool:
 	if not lines.has(line):
 		return false
-	cells = _loop_cells(cells)
+	var mapped = _map_line_cells(cells)  # station buildings -> one of their platforms
+	if mapped == null:
+		return false
+	cells = _loop_cells(mapped)
 	var why := _waypoints_problem(cells)
 	if why != "":
 		hud.toast(why)
@@ -1406,26 +1735,22 @@ func focus_cell(c: Vector2i) -> void:
 
 
 ## "" if `cells` can be a line's waypoints, else why not (a toast text). Two neighbouring
-## waypoints (last → first too) may not be tiles of one station, and the line needs 2+ different
-## stops (a station counts once), so no leg has zero length.
+## waypoints (last → first too) must be different cells; they may be different platforms of one
+## station (v0.2.10: trains then drive platform to platform). The line needs 2+ different cells, so
+## no leg has zero length.
 func _waypoints_problem(cells: Array) -> String:
 	if cells.size() < 2:
 		return "A line needs at least 2 waypoints."
+	var distinct := {}
 	for i in cells.size():
 		var c: Vector2i = cells[i]
 		if not network.has(c):
 			return "Waypoints must be on track."
 		if c == cells[(i + 1) % cells.size()]:
 			return "Neighbouring waypoints must differ."
-	var distinct := {}  # a station counts once, a plain waypoint by its cell
-	for i in cells.size():
-		var a = stations.get(cells[i])
-		var b = stations.get(cells[(i + 1) % cells.size()])
-		if a != null and a == b:
-			return "Stops must be different stations."
-		distinct[a if a != null else cells[i]] = true
+		distinct[c] = true
 	if distinct.size() < 2:
-		return "Stops must be different stations."
+		return "A line needs at least 2 different stops."
 	for i in cells.size():
 		if network.find_path(cells[i], cells[(i + 1) % cells.size()]).is_empty():
 			return "The waypoints aren't all connected by track."
@@ -1437,6 +1762,9 @@ func _waypoints_problem(cells: Array) -> String:
 func add_waypoint(line: TrainLine, i: int, cell: Vector2i) -> bool:
 	if not lines.has(line) or i < 0 or i > line.size():
 		return false
+	cell = _map_line_cell(cell, line.waypoints[i - 1] if i > 0 else Vector2i(-1, -1))
+	if cell == Vector2i(-2, -2):
+		return false
 	var cells: Array = line.waypoints.duplicate()
 	cells.insert(i, cell)
 	return _apply_waypoints(line, cells, func(): line.insert_waypoint(i, cell, stations))
@@ -1446,6 +1774,9 @@ func add_waypoint(line: TrainLine, i: int, cell: Vector2i) -> bool:
 ## same station). Refused like add_waypoint.
 func move_waypoint(line: TrainLine, i: int, cell: Vector2i) -> bool:
 	if not lines.has(line) or i < 0 or i >= line.size():
+		return false
+	cell = _map_line_cell(cell, line.waypoints[i - 1] if i > 0 else Vector2i(-1, -1))
+	if cell == Vector2i(-2, -2):
 		return false
 	var cells: Array = line.waypoints.duplicate()
 	cells[i] = cell
@@ -1573,6 +1904,12 @@ func toggle_stop_resource(line: TrainLine, i: int, kind: String, r: int) -> void
 	if not lines.has(line) or i < 0 or i >= line.size() or line.station_at(i) == null:
 		sfx.play("error")
 		return
+	# A stop never picks up and drops off the same good.
+	var other := TrainLine.DROPOFF if kind == TrainLine.PICKUP else TrainLine.PICKUP
+	if not line.stop_resources(i, kind).has(r) and line.stop_resources(i, other).has(r):
+		hud.toast("Can't pick up and drop off the same good at one stop.")
+		sfx.play("error")
+		return
 	line.toggle_stop_resource(i, kind, r)
 	sfx.play("select")
 	_after_route_change()
@@ -1614,6 +1951,15 @@ func lines_at(c: Vector2i) -> Array[TrainLine]:
 func _sync_lines() -> void:
 	for line in lines:
 		line.sync_stations(stations)
+
+
+## Trains a and b collided (once per pair, when Traffic.note_collision says it is new): an orange
+## notification that glides the camera to the spot when clicked.
+func on_trains_collided(a: Train, b: Train) -> void:
+	if hud == null or restarting:
+		return
+	hud.notify("Trains %d and %d collided" % [a.number, b.number], NotificationBar.WARN,
+		(a.position + b.position) * 0.5)
 
 
 ## Distance to the closest other train that is in t's way (see Train.conflict_distance).
@@ -1736,8 +2082,8 @@ func select_at(pos: Vector2, c: Vector2i) -> void:
 			best_d = d
 	if best and best.line:
 		select_line(best.line)
-	elif stations.has(c):
-		var st: Station = stations[c]
+	elif station_at(c) != null:
+		var st := station_at(c)
 		select_station_or_town(st.town, st)
 	elif world.town_at.has(c):
 		select_station_or_town(world.town_at[c], null)

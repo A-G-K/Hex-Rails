@@ -1,0 +1,7 @@
+Steam whistle (assets/sounds/steamwhistle_0.wav)
+Author: bart (OpenGameArt.org), uploaded 2011-05-02
+Source: https://opengameart.org/node/5258
+License: CC0 1.0 Universal (public domain dedication)
+  https://creativecommons.org/publicdomain/zero/1.0/
+The author notes "Attribution appreciated." (not required by CC0).
+Copied unmodified (byte for byte) for Hex Rails v0.2.10: the train whistle when a train leaves a station.

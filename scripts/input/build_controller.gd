@@ -11,29 +11,31 @@ extends Node2D
 ## input.drag_lock_tolerance of it, so a wobbly horizontal stroke stays one straight row.
 ## Dragging Bulldoze walks the same mouse path and bulldozes every cell it crosses (a refusal
 ## doesn't end the drag; a confirm question does).
-## Line tool (create mode): click the first stop, then the second: the line is created at once
-## (Main.create_line, it loops back to stop 1); more stops are added from the Line panel.
-## Right-click removes the picked first stop (none: puts the tool away).
-## Redraw (begin_redraw, from the Line panel): the Line tool for an existing line (redraw_target):
-## click any number of stops, then Enter, Done or stop 1 again (2+ stops) calls Main.redraw_line.
+## Line tool (create and redraw mode, v0.2.10: continuous): each click adds a routing point
+## (Main.line_point_for: a track tile, a platform, or a station building = one of its platforms)
+## until the first point is clicked again (2+ points), Enter, or the mode hint's Confirm (shown from
+## 2 points) finishes: Main.create_line (it loops back to point 1) or, in redraw mode (begin_redraw,
+## redraw_target), Main.redraw_line. Right-click also finishes with 2+ points (1: removes it; none:
+## puts the tool away); Backspace undoes the last point (undo_point). With 2+ points a small
+## "Right-click to finish" tag follows the mouse (_draw_finish_tag; hidden over screen UI).
+## Preview (follow-up 5): one LinePreview (`preview`) shows exactly the resulting line for the Line
+## tool, Redraw (the line's colour, its old route hidden) and "+ Add stop" (the hovered point inserted
+## at the pending index): legs from Main.preview_legs, the legs touching the hovered point dotted,
+## the straight dotted tail to the mouse off track, and the stretch tick. _update_projection only
+## picks the mode's waypoints, insert index and colour.
+## New lines (follow-up 5): toggle_tool refuses the Line tool while Main.new_line_problem() isn't ""
+## (toast + error sound); begin_redraw and "+ Add stop" are not affected.
 ## Right-click otherwise: puts a tool away; with no tool, closes an open panel, or else turns on
 ## Bulldoze.
-## Station outlines: while a station's or town's panel is open (StationPanel), or the Station tool
-## hovers a tile that would join a station (Main.station_extend_target), every tile of that station
-## is outlined, even tiles that don't touch. highlight_town (the year-start choice card clicked, set
-## by Main) glows like a hovered town, also while input is locked.
-## Extension arrows (v0.2.9): while a station's or town's panel is open (no tool or the Station tool),
-## a pulsing yellow arrow sits on every tile the station can be extended to (extend_targets:
-## Main.station_extend_target is that station, track allowed), pointing away from the nearest station
-## or town tile, with big "EXTEND STATION" text; for a town without a station the same arrows (where
-## Main.station_town_at is the town) read "BUILD STATION". Dashed connectors run from the station's
-## label tile to each of its other tiles (also on the Station tool's hover), so tiles that don't touch
-## read as one station. With no tool, hovering an arrow shows its cost and clicking it builds there
-## (Main.place_station).
-## Add-stop hint: with no tool, resting the mouse on the SELECTED line (LineOverlay.nearest_line_point)
-## for ui.add_stop_hint_delay s fades in a "+" in the line's colour; holding the button on it for
-## ui.add_stop_hold_seconds (a ring fills) places a stop there in that leg (Main.add_waypoint);
-## a shorter click selects like any click there.
+## Station outlines: while a station's or town's panel is open (StationPanel), the station's building
+## and platforms (or every station of the town) are outlined. highlight_town (the year-start choice
+## card clicked, set by Main) glows like a hovered town, also while input is locked.
+## Platform arrows (v0.2.10): while a station's panel is open (no tool or the Station tool), a pulsing
+## yellow arrow sits on every tile a platform can go (Main.platform_targets), pointing away from the
+## neighbouring building or platform, with big "ADD PLATFORM" text. Dashed connectors run from the
+## building to each platform. Hovering an arrow shows its cost (Main.platform_cost); clicking it adds
+## the platform (Main.place_platform). The Station tool places a building where Main.station_problem
+## is "" (else the hover says why).
 
 ## SELECT means no build tool is active: clicks select trains, lines, stations and towns.
 ## It has no toolbar button; clicking the active tool's button (or key) returns to it.
@@ -82,36 +84,19 @@ var _drag_run := 0                # steps in a row taken in _drag_dir (direction
 ## Steps the same way before a track drag locks onto that straight line.
 const LOCK_RUN := 2
 var ghost: BuildGhost
-var _preview_key := ""
-## Add-stop hint state (see _update_add_stop_hint): the line under the mouse, how long (real s)
-## it has stayed there, the hint's opacity 0..1, and where / which leg it points at.
-var _hint_line: TrainLine
-var _hint_hold := 0.0
-var _hint_alpha := 0.0
-var _hint_point := Vector2.ZERO
-var _hint_leg := -1
-var _hint_cell := Vector2i.ZERO   # the track cell under the snap point (where a hold places the stop)
-## The hint's mouse icon (Icons8, black outline: drawn on a small white rounded backing).
-const HINT_CLICK_ICON := preload("res://assets/icons/icons8/icons8_left_click.png")
-var _hint_icon_box: StyleBoxFlat
-## The hint's "+" circle radius and click radius (world px).
-const HINT_RADIUS := 15.0
-const HINT_CLICK_RADIUS := 26.0
-## Hold on the "+" (ui.add_stop_hold_seconds): whether the button is held on it, for how long (real
-## s) and where the press was (a hold released early is a plain click there).
-var _holding := false
-var _hold_time := 0.0
-var _hold_press_pos := Vector2.ZERO
-var _hold_press_cell := Vector2i.ZERO
-## Last add-stop hint query (_hint_query): where, for which line, its result and its age (real s).
-const HINT_REQUERY_SECONDS := 0.1
-var _hint_query_pos := Vector2(INF, INF)
-var _hint_query_line: TrainLine
-var _hint_query_result := {}
-var _hint_query_age := 0.0
+## The line preview (Line tool, Redraw, "+ Add stop"): see _update_projection.
+var preview: LinePreview
 
-const CREATE_HINT := "Click the first stop, then the second, to create the line"
-const CREATE_HINT_2 := "Click the second stop to create the line · right-click to undo"
+const CREATE_HINT := "Click stations or track to pick the line's routing points"
+const CREATE_HINT_2 := "Keep clicking to add points · Backspace to undo"
+const CREATE_HINT_3 := "Add more points · right-click, point 1 or Confirm to finish · Backspace to undo"
+## The "Right-click to finish" tag that follows the mouse once 2+ points are picked: its text,
+## design font size and offset below-right of the cursor (screen px).
+const FINISH_TAG := "Right-click to finish"
+const FINISH_TAG_FONT := 15
+const FINISH_TAG_OFFSET := Vector2(18, 22)
+var _tag_box: StyleBoxFlat
+var _tag_shown := false
 
 
 func _ready() -> void:
@@ -119,6 +104,7 @@ func _ready() -> void:
 	ghost = BuildGhost.new()
 	ghost.main = main
 	add_child(ghost)
+	preview = LinePreview.new(main)
 
 
 func set_tool(t: int) -> void:
@@ -133,8 +119,17 @@ func set_tool(t: int) -> void:
 
 
 ## Toolbar buttons and number keys: turn tool t on, or off (back to SELECT) if it is
-## already the active tool.
+## already the active tool. Turning on the Line tool for a new line is refused while
+## Main.new_line_problem() says why (e.g. no money for its first train): toast, error sound, and the
+## tool stays as it was. (begin_redraw calls set_tool directly, so Redraw is never blocked.)
 func toggle_tool(t: int) -> void:
+	if t == Tool.LINE and tool != Tool.LINE:
+		var why: String = main.new_line_problem()
+		if why != "":
+			main.hud.toast(why)
+			main.sfx.play("error")
+			main.hud.set_tool(tool)  # re-light the real tool (the toolbar button toggled itself)
+			return
 	set_tool(Tool.SELECT if tool == t else t)
 
 
@@ -201,13 +196,14 @@ func cancel_mode() -> void:
 func _add_stop_click(c: Vector2i) -> void:
 	if not Hex.in_bounds(c):
 		return
-	if not main.network.has(c):
-		main.hud.toast("Stops must be on track.")
-		main.sfx.play("error")
-		return
 	var line := add_stop_line
 	var at := _add_index(line)
-	if main.add_waypoint(line, at, c):
+	var p: Vector2i = main.line_point_for(c, line.waypoints[at - 1] if at > 0 and at <= line.waypoints.size() else NO_CELL)
+	if p == NO_CELL:
+		main.hud.toast(_no_point_reason(c))
+		main.sfx.play("error")
+		return
+	if main.add_waypoint(line, at, p):
 		add_stop_line = null
 		_sync_mode()
 		queue_redraw()
@@ -231,40 +227,55 @@ func _sync_mode() -> void:
 			text = "Click track to add a stop between %d and %d" % [at, at + 1]
 		main.hud.show_mode_hint(text, cancel_mode, Callable())
 	elif tool == Tool.LINE:
+		# Confirm shows only once 2+ points are picked (a line needs 2).
+		var done := Callable(self, "finish_line") if line_cells.size() >= 2 else Callable()
 		if redraw_target != null:
-			main.hud.show_mode_hint("Redraw %s: click stops · Enter to finish" % redraw_target.title(), cancel_mode, finish_line)
+			main.hud.show_mode_hint("Redraw %s: click its routing points · right-click, point 1 or Confirm to finish · Backspace to undo" % redraw_target.title(), cancel_mode, done)
 		else:
-			# A new line is created by its second click: no Done button.
-			main.hud.show_mode_hint(CREATE_HINT if line_cells.is_empty() else CREATE_HINT_2, cancel_mode, Callable())
+			var text := CREATE_HINT
+			if line_cells.size() == 1:
+				text = CREATE_HINT_2
+			elif line_cells.size() >= 2:
+				text = CREATE_HINT_3
+			main.hud.show_mode_hint(text, cancel_mode, done)
 	else:
 		main.hud.hide_mode_hint()
 	_update_preview()
 
 
-## Feed the overlay the line being created or redrawn (including the hovered cell), or clear it.
+## Rebuild the line preview (forced): see _update_projection.
 func _update_preview() -> void:
-	var cells: Array[Vector2i] = []
-	var col := Color(1, 1, 1, 0.9)
-	var hover_ok: bool = Hex.in_bounds(hover) and main.network.has(hover)
-	if tool == Tool.LINE:
+	_update_projection(true)
+
+
+## The mode logic of the line preview; LinePreview does the rest. Line tool (white) and Redraw (the
+## line's colour; its old route stays hidden) preview line_cells with the hovered point appended;
+## "+ Add stop" previews the line's waypoints with it inserted at _add_index. Anything else (or input
+## locked) clears it. Called every frame in those modes (cheap: LinePreview caches) and forced when
+## the points change.
+func _update_projection(force := false) -> void:
+	if preview == null:
+		return
+	if main.input_locked():
+		preview.clear()
+	elif tool == Tool.LINE:
+		var col := Color(1, 1, 1, 0.9)
 		if redraw_target != null:
 			col = Color(redraw_target.color.lightened(0.3), 0.95)
-		cells = line_cells.duplicate()
-		var closing: bool = redraw_target != null and line_cells.size() >= 2 and hover == line_cells[0]
-		if hover_ok and not closing and (cells.is_empty() or cells.back() != hover):
-			cells.append(hover)
+		preview.update(line_cells, line_cells.size(), hover, col, true, force)
 	elif add_stop_line != null:
-		col = Color(add_stop_line.color.lightened(0.3), 0.95)
-		for w in add_stop_line.waypoints:
-			cells.append(w)
-		if hover_ok:
-			cells.insert(_add_index(add_stop_line), hover)
-	var key := "%s|%s" % [str(cells), col]
-	if key == _preview_key:
-		return
-	_preview_key = key
-	main.overlay.preview_color = col
-	main.overlay.preview_waypoints = cells
+		preview.update(add_stop_line.waypoints, _add_index(add_stop_line), hover,
+			Color(add_stop_line.color.lightened(0.3), 0.95), false, force)
+	else:
+		preview.clear()
+
+
+## Why a Line-tool click on c gives no routing point (Main.line_point_for was (-1, -1)).
+func _no_point_reason(c: Vector2i) -> String:
+	var st = main.station_buildings.get(c)
+	if st != null:
+		return "Add a platform to %s first." % st.display_name
+	return "Routing points must be on track or a station."
 
 
 ## Kept as harmless shims: Main.place_track now shows its own "-$X" bubble on every tile as
@@ -338,14 +349,13 @@ func _walks() -> bool:
 	return tool == Tool.TRACK or tool == Tool.BULLDOZE
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if highlight_town != null or highlight_buyer != null or not _panel_station_tiles().is_empty() \
 			or not extend_targets().is_empty():
 		queue_redraw()  # the town glow and the extension arrows pulse; the station's tiles may change
 	if main.input_locked():
 		_lock_input()
 		return
-	_update_add_stop_hint(delta)
 	if redraw_target != null and not main.lines.has(redraw_target):
 		set_tool(Tool.SELECT)  # the line was deleted meanwhile
 	if add_stop_line != null and not main.lines.has(add_stop_line):
@@ -359,26 +369,31 @@ func _process(delta: float) -> void:
 		hover = h
 		queue_redraw()
 		if in_line_mode() or add_stop_line != null:
-			_update_preview()
-	var preview := tool != Tool.SELECT and Hex.in_bounds(hover)
+			_update_projection()  # LinePreview recomputes the legs for the new hovered cell
+	elif in_line_mode():
+		_update_projection()  # the straight projection follows the mouse within a cell
+	# The "Right-click to finish" tag follows the mouse (redrawn every frame while shown).
+	var tag := in_line_mode() and line_cells.size() >= 2 and not _over_screen_ui()
+	if tag or tag != _tag_shown:
+		_tag_shown = tag
+		queue_redraw()
+	var show_ghost := tool != Tool.SELECT and Hex.in_bounds(hover)
 	var was_shown := ghost.visible
-	ghost.update_for(tool if preview else Tool.SELECT, hover, preview and _hover_valid(), drag_from())
+	ghost.update_for(tool if show_ghost else Tool.SELECT, hover, show_ghost and _hover_valid(), drag_from())
 	if ghost.visible != was_shown:
 		queue_redraw()
 
 
-## A showcase runs (Main.input_locked): drop any hold, drag, add-stop hint, hover highlight and
+## A showcase runs (Main.input_locked): drop any drag, the line projection, hover highlight and
 ## build preview, so nothing on the map reacts until it ends.
 func _lock_input() -> void:
-	if _holding:
-		_cancel_hold()
 	if dragging:
 		dragging = false
 		flush_drag_cost()
-	if _hint_line != null or _hint_alpha > 0.0:
-		_hint_line = null
-		_hint_alpha = 0.0
-		_hint_hold = 0.0
+	if preview != null:
+		preview.clear()  # no line preview while locked (cheap when already clear)
+	if _tag_shown:
+		_tag_shown = false
 		queue_redraw()
 	if Hex.in_bounds(hover):
 		hover = Vector2i(-1, -1)  # out of bounds: no highlight, town glow or tool text
@@ -409,7 +424,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				dragging = false
 				flush_drag_cost()
-				_on_release()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			on_right_click()
 	elif event is InputEventMouseMotion and dragging and _walks():
@@ -423,6 +437,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ENTER, KEY_KP_ENTER:
 				if tool == Tool.LINE:
 					finish_line()
+			KEY_BACKSPACE:
+				undo_point()
 			KEY_F: main.toggle_finances()
 			KEY_SPACE: main.toggle_pause()
 			KEY_ESCAPE:
@@ -430,8 +446,19 @@ func _unhandled_input(event: InputEvent) -> void:
 				main.deselect()
 
 
-## Right-click: the Line tool removes the last waypoint (none left: puts the tool away); other
-## tools are put away; with no tool it closes the open panel, or (nothing selected) turns on Bulldoze.
+## Line tool (create / redraw): remove the last picked point (Backspace; right-click with 1 point).
+func undo_point() -> void:
+	if tool != Tool.LINE or line_cells.is_empty():
+		return
+	line_cells.pop_back()
+	main.sfx.play("close")
+	_sync_mode()
+	queue_redraw()
+
+
+## Right-click: the Line tool finishes the line with 2+ points (finish_line), removes the only point,
+## or with none puts the tool away; other tools are put away; with no tool it closes the open panel,
+## or (nothing selected) turns on Bulldoze.
 func on_right_click() -> void:
 	dragging = false
 	flush_drag_cost()
@@ -439,13 +466,13 @@ func on_right_click() -> void:
 		cancel_mode()
 		return
 	if tool == Tool.LINE:
-		if line_cells.is_empty():
+		# 2+ points: finish (like Confirm / Enter); 1: remove it; none: put the tool away.
+		if line_cells.size() >= 2:
+			finish_line()
+		elif line_cells.is_empty():
 			set_tool(Tool.SELECT)
 		else:
-			line_cells.pop_back()
-			main.sfx.play("close")
-			_sync_mode()
-			queue_redraw()
+			undo_point()
 		return
 	if tool != Tool.SELECT:
 		set_tool(Tool.SELECT)
@@ -464,8 +491,6 @@ func _on_press(c: Vector2i) -> void:
 			if extend_targets().has(c):
 				_build_from_arrow(c)
 				return
-			if _hint_pressed(c):
-				return  # selects on release if the hold doesn't finish (_on_release)
 			main.select_at(get_global_mouse_position(), c)
 		Tool.TRACK:
 			if main.place_track(c):
@@ -473,7 +498,12 @@ func _on_press(c: Vector2i) -> void:
 			else:
 				flush_drag_cost()
 		Tool.STATION:
-			main.place_station(c)
+			if extend_targets().has(c):
+				_build_from_arrow(c)  # the selected station's platform arrows work with the Station tool too
+			elif main.place_station(c) != null:
+				# Back to no tool, keeping the new station selected: its ADD PLATFORM arrows show and
+				# the next clicks add platforms (set_tool doesn't deselect).
+				set_tool(Tool.SELECT)
 		Tool.LINE:
 			_line_click(c)
 		Tool.BULLDOZE:
@@ -522,202 +552,36 @@ func _drag_walk_to(to: Vector2) -> void:
 					return  # a confirm question opened
 
 
-# ---------------------------------------------------------------- add-stop hint
-
-## Real-time update of the "+ Add stop" hint: shown only for the SELECTED line, with no tool and no
-## line/add-stop mode, when the mouse isn't over the UI, a station or a train. The mouse must stay
-## within ui.add_stop_hint_snap of a tile from that line for ui.add_stop_hint_delay s, then the hint
-## fades in over ui.add_stop_hint_fade s, following the snap point; it fades out when the mouse
-## leaves. While the button is held on the "+" (_holding) the hint stays put and the hold ring fills
-## over ui.add_stop_hold_seconds; full starts the add-stop pick, leaving the "+" cancels.
-func _update_add_stop_hint(delta: float) -> void:
-	if _holding:
-		_update_hold(delta)
-		return
-	var found := {}
-	var sel: TrainLine = main.selected_line
-	if sel != null and tool == Tool.SELECT and add_stop_line == null and main.setup_line == null \
-			and not dragging and get_viewport().gui_get_hovered_control() == null:
-		var pos := get_global_mouse_position()
-		var c := Hex.from_pixel(pos)
-		if not main.stations.has(c) and not _train_near(pos):
-			found = _hint_query(pos, sel, delta)
-	var fade := maxf(Config.num("ui.add_stop_hint_fade"), 0.01)
-	var before := [_hint_alpha, _hint_point]
-	if found.is_empty() or not main.lines.has(found["line"]):
-		_hint_hold = 0.0
-		_hint_alpha = maxf(0.0, _hint_alpha - delta / fade)
-		if _hint_alpha <= 0.0:
-			_hint_line = null
-	else:
-		if found["line"] != _hint_line:
-			_hint_line = found["line"]
-			_hint_hold = 0.0
-			_hint_alpha = 0.0
-		_hint_hold += delta
-		_hint_point = found["point"]
-		_hint_leg = int(found["leg"])
-		_hint_cell = found["cell"]
-		if _hint_hold >= Config.num("ui.add_stop_hint_delay"):
-			_hint_alpha = minf(1.0, _hint_alpha + delta / fade)
-	if before != [_hint_alpha, _hint_point]:
-		queue_redraw()
-
-
-## LineOverlay.nearest_line_point for the hint, re-run only when the mouse's world position or the
-## selected line changed since the last query, or every HINT_REQUERY_SECONDS otherwise (the line
-## may have been redrawn under a still mouse); else the last result is reused.
-func _hint_query(pos: Vector2, sel: TrainLine, delta: float) -> Dictionary:
-	_hint_query_age += delta
-	if pos != _hint_query_pos or sel != _hint_query_line or _hint_query_age >= HINT_REQUERY_SECONDS:
-		var snap := Config.num("ui.add_stop_hint_snap") * Hex.TILE_W * 0.5
-		_hint_query_result = main.overlay.nearest_line_point(pos, snap, sel)
-		_hint_query_pos = pos
-		_hint_query_line = sel
-		_hint_query_age = 0.0
-	return _hint_query_result
-
-
-## Whether a train is within select_at's pick distance of world point pos.
-func _train_near(pos: Vector2) -> bool:
-	for t in main.trains:
-		if t.position.distance_to(pos + Vector2(0, 14)) < 45.0:
-			return true
-	return false
-
-
-## Whether the hint is shown (mostly faded in) under the mouse.
-func add_stop_hint_visible() -> bool:
-	return _hint_line != null and _hint_alpha > 0.5
-
-
-## A no-tool press: when it hits the shown "+", start holding (the ring fills in _update_hold) and
-## remember the press so a short click can still select on release. True if a hold started.
-func _hint_pressed(c: Vector2i) -> bool:
-	if not add_stop_hint_visible() or not main.lines.has(_hint_line):
-		return false
-	if get_global_mouse_position().distance_to(_hint_point) > HINT_CLICK_RADIUS:
-		return false
-	_holding = true
-	_hold_time = 0.0
-	_hold_press_pos = get_global_mouse_position()
-	_hold_press_cell = c
-	queue_redraw()
-	return true
-
-
-## The hold on the "+" (real time): fills the ring; full = place a stop right there: Main.add_waypoint
-## on the snapped track cell, inserted after the hinted leg's first stop (leg + 1; the last leg
-## appends at the end). The line stays selected; a refusal is toasted by Main. The mouse leaving the
-## "+", the line going away or another mode starting cancels the hold (and the click that started it).
-func _update_hold(delta: float) -> void:
-	var line := _hint_line
-	if line == null or not main.lines.has(line) or tool != Tool.SELECT or add_stop_line != null \
-			or get_global_mouse_position().distance_to(_hint_point) > HINT_CLICK_RADIUS:
-		_cancel_hold()
-		return
-	_hold_time += delta
-	queue_redraw()
-	if _hold_time < maxf(Config.num("ui.add_stop_hold_seconds"), 0.01):
-		return
-	var at := clampi(_hint_leg + 1, 0, line.waypoints.size())
-	var cell := _hint_cell
-	_cancel_hold()
-	_hint_line = null
-	_hint_alpha = 0.0
-	_hint_hold = 0.0
-	_hint_query_pos = Vector2(INF, INF)  # query again next frame (the line just changed)
-	main.select_line(line)
-	main.add_waypoint(line, at, cell)
-
-
-## End the hold (finished or abandoned): the coming release then does nothing.
-func _cancel_hold() -> void:
-	_holding = false
-	_hold_time = 0.0
-	queue_redraw()
-
-
-## Left button released. A hold released before the ring filled was a plain click: it selects
-## (and cycles) like any no-tool click on that spot.
-func _on_release() -> void:
-	if _holding:
-		_cancel_hold()
-		main.select_at(_hold_press_pos, _hold_press_cell)
-
-
-## The hint: a "+" circle in the line's colour on the snap point, and above it a left-click mouse
-## icon (on a white rounded backing) beside "Hold to add stop"; all fade with the hint.
-func _draw_add_stop_hint() -> void:
-	if _hint_line == null or _hint_alpha <= 0.0:
-		return
-	var a := _hint_alpha
-	var col := Color(_hint_line.color, a)
-	draw_circle(_hint_point, HINT_RADIUS + 2.5, Color(0, 0, 0, 0.6 * a))
-	draw_circle(_hint_point, HINT_RADIUS, col)
-	var arm := HINT_RADIUS * 0.55
-	var white := Color(1, 1, 1, a)
-	draw_line(_hint_point - Vector2(arm, 0), _hint_point + Vector2(arm, 0), white, 3.5)
-	draw_line(_hint_point - Vector2(0, arm), _hint_point + Vector2(0, arm), white, 3.5)
-	if _holding:
-		# Hold ring: fills clockwise from the top over ui.add_stop_hold_seconds.
-		var k := clampf(_hold_time / maxf(Config.num("ui.add_stop_hold_seconds"), 0.01), 0.0, 1.0)
-		var r := HINT_RADIUS + 7.0
-		draw_arc(_hint_point, r, 0.0, TAU, 40, Color(0, 0, 0, 0.55 * a), 6.0, true)
-		if k > 0.0:
-			draw_arc(_hint_point, r, -PI * 0.5, -PI * 0.5 + TAU * k, maxi(4, int(40 * k)), white, 4.0, true)
-	var font := ThemeDB.fallback_font
-	var fs := UiKit.size(14)
-	var text := "Hold to add stop"
-	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var icon := HINT_RADIUS * 2.0           # icon square ~ the "+" diameter
-	var pad := 3.0
-	var gap := 6.0
-	var row_w := icon + pad * 2.0 + gap + w
-	var bottom := _hint_point.y - HINT_RADIUS - 10.0
-	var box := Rect2(Vector2(_hint_point.x - row_w * 0.5, bottom - icon - pad * 2.0), Vector2(icon + pad * 2.0, icon + pad * 2.0))
-	if _hint_icon_box == null:
-		_hint_icon_box = StyleBoxFlat.new()
-		_hint_icon_box.set_corner_radius_all(6)
-	_hint_icon_box.bg_color = Color(1, 1, 1, 0.92 * a)
-	draw_style_box(_hint_icon_box, box)
-	draw_texture_rect(HINT_CLICK_ICON, Rect2(box.position + Vector2(pad, pad), Vector2(icon, icon)), false, Color(1, 1, 1, a))
-	var pos := Vector2(box.end.x + gap, box.get_center().y + fs * 0.35)
-	draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, a))
-	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, white)
-
-
 # ---------------------------------------------------------------- lines
 
-## Line tool click on c: add a stop (refused with a toast unless it is track connected to the
-## last stop). A new line is created by its second stop; a redraw finishes (without adding c)
-## when c is stop 1 again and there are 2+ stops.
+## Line tool click on c: add the routing point Main.line_point_for(c, last) (exactly the projected
+## target; refused with a toast when there is none or it isn't connected to the last point).
+## Clicking point 1 again with 2+ points finishes the line (create and redraw alike).
 func _line_click(c: Vector2i) -> void:
 	if not Hex.in_bounds(c):
 		return
-	if not main.network.has(c):
-		main.hud.toast("Waypoints must be on track.")
+	var last: Vector2i = line_cells.back() if not line_cells.is_empty() else NO_CELL
+	var p: Vector2i = main.line_point_for(c, last)
+	if p == NO_CELL:
+		main.hud.toast(_no_point_reason(c))
 		main.sfx.play("error")
 		return
-	if redraw_target != null and line_cells.size() >= 2 and c == line_cells[0]:
+	if line_cells.size() >= 2 and (p == line_cells[0] or c == line_cells[0]):
 		finish_line()
 		return
-	if not line_cells.is_empty() and c == line_cells.back():
+	if p == last:
 		return
-	if not line_cells.is_empty() and main.network.find_path(line_cells.back(), c).is_empty():
-		main.hud.toast("That track isn't connected to the last waypoint.")
+	if last != NO_CELL and main.network.find_path(last, p).is_empty():
+		main.hud.toast("That track isn't connected to the last point.")
 		main.sfx.play("error")
 		return
-	line_cells.append(c)
-	if redraw_target == null and line_cells.size() >= 2:
-		finish_line()  # a new line is made by its second click
-		return
-	main.sfx.play("select")
+	line_cells.append(p)
+	main.sfx.play("select")  # the snap of a placed point
 	_sync_mode()
 	queue_redraw()
 
 
-## Finish the picked stops (needs 2+; the line loops back to stop 1): create the line and open
+## Finish the picked points (needs 2+; the line loops back to point 1): create the line and open
 ## its panel, or (redraw mode) replace the stops of redraw_target. Leaves the Line tool.
 func finish_line() -> void:
 	if tool != Tool.LINE:
@@ -735,11 +599,7 @@ func finish_line() -> void:
 		return
 	var line: TrainLine = main.create_line(line_cells.duplicate())
 	if line == null:
-		# Main said why; keep the first stop so another second click can be tried.
-		line_cells.resize(1)
-		_sync_mode()
-		queue_redraw()
-		return
+		return  # Main said why; the picked points stay so they can be fixed (right-click undoes)
 	set_tool(Tool.SELECT)
 	if not Config.value("line.start_with_train"):
 		main.hud.toast("Buy a train to run this line", 4.0)
@@ -750,13 +610,14 @@ func finish_line() -> void:
 func _hover_valid() -> bool:
 	match tool:
 		Tool.TRACK: return main.network.has(hover) or main.world.can_hold_track(hover)
-		Tool.STATION: return not main.stations.has(hover) and (main.network.has(hover) or main.world.can_hold_track(hover))
+		Tool.STATION: return extend_targets().has(hover) or main.station_problem(hover) == ""
 		Tool.LINE:
-			if not main.network.has(hover):
+			var last: Vector2i = line_cells.back() if not line_cells.is_empty() else NO_CELL
+			var p: Vector2i = main.line_point_for(hover, last)
+			if p == NO_CELL:
 				return false
-			return line_cells.is_empty() or hover == line_cells.back() \
-				or not main.network.find_path(line_cells.back(), hover).is_empty()
-		Tool.BULLDOZE: return main.network.has(hover) or main.stations.has(hover)
+			return last == NO_CELL or p == last or not main.network.find_path(last, p).is_empty()
+		Tool.BULLDOZE: return main.network.has(hover) or main.station_at(hover) != null
 	return true
 
 
@@ -786,8 +647,8 @@ func _draw_town_glow(town: Town, tint := Color(1.0, 0.92, 0.55)) -> void:
 				draw_line(pts[i], pts[(i + 1) % 6], ring, 5.0)
 
 
-## The tiles to outline for the open info panel: a StationPanel's station, or for a town's panel
-## every tile of the town's station(s). Empty when no such panel shows.
+## The tiles to outline for the open info panel: a StationPanel's station (building + platforms), or
+## for a town's panel every station of the town. Empty when no such panel shows.
 func _panel_station_tiles() -> Array:
 	if main.hud == null:
 		return []
@@ -796,18 +657,18 @@ func _panel_station_tiles() -> Array:
 		return []
 	var st = p.station
 	if st != null and is_instance_valid(st):
-		return st.tiles
+		return st.all_cells()
 	if p.town == null:
 		return []
 	var out: Array = []
 	for s in main.station_list():
 		if s.town == p.town:
-			out.append_array(s.tiles)
+			out.append_array(s.all_cells())
 	return out
 
 
-## The station whose extension arrows show: the open StationPanel's station, or its town's station.
-## Null when no such panel shows (or the town has none yet: see _panel_town_without_station).
+## The station whose platform arrows show: the open StationPanel's station. Null when no station's
+## panel shows (a town's own panel has no arrows, v0.2.10).
 func _panel_station() -> Station:
 	if main.hud == null:
 		return null
@@ -817,109 +678,68 @@ func _panel_station() -> Station:
 	var st = p.station
 	if st != null and is_instance_valid(st):
 		return st
-	if p.town == null:
-		return null
-	for s in main.station_list():
-		if s.town == p.town:
-			return s
 	return null
 
 
-## The open StationPanel's town when it has no station yet (its arrows read BUILD STATION), else null.
-func _panel_town_without_station() -> Town:
-	if main.hud == null:
-		return null
-	var p = main.hud.info_content
-	if not (p is StationPanel) or p.town == null or (p.station != null and is_instance_valid(p.station)):
-		return null
-	return p.town if _panel_station() == null else null
-
-
-## Every tile the selected station could be extended to (or, for a selected town without a station,
-## built on), {cell: the neighbouring station or town tile its arrow points away from}. Empty when no
-## StationPanel shows, with a tool other than Station, or while input is locked. Cached until the
-## selection, the stations, the track or any town's tiles / level change (a level-up builds houses).
+## Every tile a platform of the selected station can go (Main.platform_targets), {cell: the
+## neighbouring building or platform its arrow points away from}. Empty when no station's panel shows,
+## with a tool other than Station, or while input is locked. Cached until the selection, the stations,
+## the track or any town's tiles / level change (a level-up builds houses).
 func extend_targets() -> Dictionary:
 	if main.hud == null or main.input_locked() or (tool != Tool.SELECT and tool != Tool.STATION) \
 			or main.setup_line != null:
 		return {}
 	var st := _panel_station()
-	var town: Town = st.town if st != null else _panel_town_without_station()
-	if st == null and town == null:
+	if st == null:
 		return {}
-	# Town state too: a level-up adds houses (town tiles), which moves the ring of free tiles and what
-	# station_town_at / can_hold_track answer, for this town and any town near the station.
 	var town_tiles := 0
 	var town_levels := 0
 	for t in main.world.towns:
 		town_tiles += t.tiles.size()
 		town_levels += t.level
-	var key := "%d|%d|%d|%d|%d|%d|%d|%d" % [st.get_instance_id() if st else 0, town.get_instance_id() if town else 0,
-		main.stations.size(), main.network.tile_count(), Station.tiles_stamp, main.world.towns.size(), town_tiles, town_levels]
+	var key := "%d|%d|%d|%d|%d|%d|%d|%d" % [st.get_instance_id(), main.stations.size(), main.station_buildings.size(),
+		main.network.tile_count(), Station.tiles_stamp, main.world.towns.size(), town_tiles, town_levels]
 	if key == _ext_key:
 		return _ext_targets
 	_ext_key = key
 	_ext_targets = {}
-	var cand := {}
-	if town != null:
-		for tc in town.tiles:
-			for n in Hex.neighbors(tc):
-				cand[n] = true
-	if st != null:
-		for tc in st.tiles:
-			for n in Hex.neighbors(tc):
-				cand[n] = true
-	for c in cand:
-		if not Hex.in_bounds(c) or main.stations.has(c) or main.world.town_at.has(c):
-			continue
-		if not (main.network.has(c) or main.world.can_hold_track(c)):
-			continue
-		if st != null:
-			if main.station_extend_target(c) != st:
-				continue
-		elif main.station_town_at(c) != town:
-			continue
-		_ext_targets[c] = _arrow_origin(c, st, town)
+	for c in main.platform_targets(st):
+		_ext_targets[c] = _arrow_origin(c, st)
 	return _ext_targets
 
 
-## The tile c's arrow points away from: a neighbouring tile of the station, else of the town, else
-## the nearest station tile.
-func _arrow_origin(c: Vector2i, st: Station, town: Town) -> Vector2i:
+## The tile c's arrow points away from: a neighbouring building or platform of the station, else
+## its nearest platform (or the building).
+func _arrow_origin(c: Vector2i, st: Station) -> Vector2i:
 	for n in Hex.neighbors(c):
-		if st != null and st.tiles.has(n):
+		if n == st.building:
 			return n
 	for n in Hex.neighbors(c):
-		if town != null and main.world.town_at.get(n) == town:
+		if st.tiles.has(n):
 			return n
-	if st != null:
-		return st.nearest_tile(c)
-	return town.center if town != null else c
+	return st.nearest_tile(c)
 
 
-## A click on an extension arrow: build the station tile there (Main.place_station: same checks and
-## cost as the Station tool). A town that had no station shows its new station's panel.
+## A click on a platform arrow: add a platform there (Main.place_platform: checks, cost, sound).
 func _build_from_arrow(c: Vector2i) -> void:
-	var had_station := _panel_station() != null
-	var st = main.place_station(c)
-	if st != null and not had_station:
-		main.select_station_or_town(st.town, st)
+	var st := _panel_station()
+	if st != null:
+		main.place_platform(st, c)
 	queue_redraw()
 
 
-## Dashed connectors from the station's label tile to each of its other tiles.
+## Dashed connectors from the station's building to each of its platforms.
 func _draw_connectors(st: Station, col: Color) -> void:
-	if st == null or not is_instance_valid(st) or st.tiles.size() < 2:
+	if st == null or not is_instance_valid(st) or st.tiles.is_empty():
 		return
 	var from := Hex.center(st.label_tile())
 	for tc in st.tiles:
-		if tc != st.label_tile():
-			draw_dashed_line(from, Hex.center(tc), col, 4.0, 14.0)
-			draw_circle(Hex.center(tc), 6.0, col)
+		draw_dashed_line(from, Hex.center(tc), col, 4.0, 14.0)
+		draw_circle(Hex.center(tc), 6.0, col)
 	draw_circle(from, 8.0, col)
 
 
-## The pulsing extension arrows, the connectors and the big EXTEND / BUILD STATION text.
+## The pulsing platform arrows, the connectors and the big ADD PLATFORM text.
 func _draw_extend() -> void:
 	var targets := extend_targets()
 	var st := _panel_station()
@@ -949,7 +769,7 @@ func _draw_extend() -> void:
 		draw_line(p - d * size * 0.55 + d * k * size * 0.2, back, col, 6.0)
 		draw_colored_polygon(PackedVector2Array([tip, back + side, back - side]), col)
 	# Big text under the arrows (the town label sits above the town), scaled like the town labels.
-	var text := "EXTEND STATION" if st != null else "BUILD STATION"
+	var text := "ADD PLATFORM"
 	var font := ThemeDB.fallback_font
 	var fs := UiKit.size(26)
 	var zs := clampf(0.8 / main.camera.zoom.x, 1.0, 4.0) if main.camera else 1.0
@@ -958,6 +778,40 @@ func _draw_extend() -> void:
 	draw_set_transform(at, 0.0, Vector2.ONE * zs)
 	draw_string_outline(font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 8, Color.BLACK)
 	draw_string(font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, STATION_OUTLINE)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Whether the mouse is over screen UI (a hovered control under a CanvasLayer: the Hud, dialogs);
+## world-space controls such as TownLabel don't count.
+func _over_screen_ui() -> bool:
+	var n: Node = get_viewport().gui_get_hovered_control()
+	while n != null:
+		if n is CanvasLayer:
+			return true
+		n = n.get_parent()
+	return false
+
+
+## "Right-click to finish": a dark rounded pill just below-right of the cursor, drawn in world space
+## but scaled by UiKit.ui_scale() / camera zoom so it keeps the HUD's size on screen.
+func _draw_finish_tag() -> void:
+	var font := ThemeDB.fallback_font
+	var fs := UiKit.size(FINISH_TAG_FONT)
+	var zoom: float = main.camera.zoom.x if main.camera else 1.0
+	var s := UiKit.ui_scale() / maxf(zoom, 0.01)
+	var text_size := font.get_string_size(FINISH_TAG, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var pad := Vector2(UiKit.gap(8), UiKit.gap(4))
+	var box := Rect2(FINISH_TAG_OFFSET, text_size + pad * 2.0)
+	if _tag_box == null:
+		_tag_box = StyleBoxFlat.new()
+		_tag_box.bg_color = Color(0.08, 0.1, 0.14, 0.9)
+		_tag_box.border_color = Color(ModeHint.CONFIRM_COLOR, 0.9)
+		_tag_box.set_border_width_all(1)
+		_tag_box.set_corner_radius_all(999)
+	draw_set_transform(get_global_mouse_position(), 0.0, Vector2.ONE * s)
+	draw_style_box(_tag_box, box)
+	var base := box.position + Vector2(pad.x, pad.y + font.get_ascent(fs))
+	draw_string(font, base, FINISH_TAG, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.85, 1.0, 0.85))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -981,19 +835,24 @@ func _draw() -> void:
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.004)
 		_draw_station_tiles(panel_tiles, Color(STATION_OUTLINE, lerpf(0.65, 1.0, pulse)))
 	_draw_extend()
-	_draw_add_stop_hint()
+	if _tag_shown:
+		_draw_finish_tag()
 	if not Hex.in_bounds(hover):
 		return
 	var center := Hex.center(hover)
-	if tool == Tool.SELECT:
+	if tool == Tool.SELECT or (tool == Tool.STATION and extend_targets().has(hover)):
 		var targets := extend_targets()
 		if targets.has(hover):
-			# An extension arrow: its cost; a click builds the station tile here.
-			var ok: bool = main.economy.money >= main.station_cost(hover)
+			# A platform arrow: its cost; a click adds the platform here.
+			var cost: int = main.platform_cost(hover)
+			var ok: bool = main.economy.money >= cost
 			var hc := Color(0.3, 1.0, 0.4) if ok else Color(1.0, 0.3, 0.3)
 			draw_colored_polygon(Hex.corners(center, 0.94), Color(hc, 0.22))
 			draw_polyline(_closed(Hex.corners(center, 0.94)), hc, 3.0)
-			var t := ("Extend station " if _panel_station() != null else "Build station ") + station_cost_text(hover)
+			var t := "Add platform " + ("(free)" if cost <= 0 else "$%d" % cost)
+			var joins: Town = main.platform_new_town(_panel_station(), hover)
+			if joins != null:
+				t += " · serves " + joins.name  # this platform connects the depot to the town
 			var p := center + Vector2(-60, -52)
 			draw_string_outline(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), 6, Color.BLACK)
 			draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, UiKit.size(22), Color.WHITE)
@@ -1022,28 +881,30 @@ func _draw() -> void:
 		Tool.STATION:
 			if valid:
 				text = station_cost_text(hover)
-				var ext: Station = main.station_extend_target(hover)
-				var town: Town = ext.town if ext else main.world.town_near(hover)
+				var town: Town = main.world.town_near(hover)
 				if town:
+					text += " · serves " + town.name
 					for tc in town.tiles:
 						draw_polyline(_closed(Hex.corners(Hex.center(tc), 0.9)), Color(0.4, 0.9, 1.0), 3.0)
-				if ext:
-					text = "Extending " + text
-					# Every tile of the station it joins (a town station's tiles need not touch),
-					# with connectors to the new tile.
-					_draw_station_tiles(ext.tiles, STATION_OUTLINE)
-					_draw_connectors(ext, Color(STATION_OUTLINE, 0.8))
-					draw_dashed_line(Hex.center(ext.label_tile()), center, Color(0.3, 1.0, 0.4, 0.9), 4.0, 14.0)
-		Tool.LINE:
-			if valid:
-				if redraw_target == null:
-					text = "First stop" if line_cells.is_empty() else ("" if hover == line_cells[0] else "Create line")
-				elif line_cells.size() >= 2 and hover == line_cells[0]:
-					text = "Finish (loops back to stop 1)"
 				else:
-					text = "Add stop %d" % (line_cells.size() + 1)
+					text += " · depot"
 			else:
-				text = "Needs track" if not main.network.has(hover) else "Not connected"
+				text = main.station_problem(hover)
+		Tool.LINE:
+			var p: Vector2i = main.line_point_for(hover, line_cells.back() if not line_cells.is_empty() else NO_CELL)
+			if valid:
+				if line_cells.is_empty():
+					text = "First point"
+				elif line_cells.size() >= 2 and (p == line_cells[0] or hover == line_cells[0]):
+					text = "Finish (loops back to point 1)"
+				elif p == line_cells.back():
+					text = ""
+				else:
+					text = "Add point %d" % (line_cells.size() + 1)
+			elif main.station_buildings.has(hover):
+				text = "No platforms yet"
+			else:
+				text = "Needs track" if p == NO_CELL else "Not connected"
 		Tool.BULLDOZE:
 			text = bulldoze_text(hover)
 	if text != "":
@@ -1065,19 +926,20 @@ func _joins(c: Vector2i) -> bool:
 		and not main.network.has_edge(from, c)
 
 
-## Station hover cost: "$Y" on track, "Track $X + Station $Y = $Z" on a bare tile.
-func station_cost_text(c: Vector2i) -> String:
-	var st := Config.integer("costs.station")
-	if main.network.has(c):
-		return "$%d" % st
-	var tr: int = main.world.track_cost(c)
-	return "Track $%d + Station $%d = $%d" % [tr, st, tr + st]
+## Station tool hover cost: "Station $Y" (a building has no track, v0.2.10).
+func station_cost_text(_c: Vector2i) -> String:
+	return "Station $%d" % Config.integer("costs.station")
 
 
 ## What bulldozing c would do, in the order Main.bulldoze removes things.
 func bulldoze_text(c: Vector2i) -> String:
-	if main.stations.has(c):
+	if main.station_buildings.has(c):
 		return "Remove station +%s" % GameData.format_money(main._refund_of("costs.station"))
+	if main.stations.has(c):
+		for t in main.trains:
+			if t.cell == c or t.next_cell == c:
+				return "A train is on this track"
+		return "Remove platform and track +%s" % GameData.format_money(main.track_refund(c))
 	if main.network.has(c):
 		for t in main.trains:
 			if t.cell == c or t.next_cell == c:

@@ -95,8 +95,10 @@ static func _rivers(map: WorldMap) -> void:
 ## One river's cells from `src` to the water or river cell it ends in (included), or [] when it
 ## gets stuck or runs past rivers.max_length steps. The river meanders: its target heading is its
 ## slow flow direction (smoothed by rivers.meander_flow_smoothing) rotated by meander_amplitude_deg × meander_factor ×
-## sin(phase + 2π·step / wavelength), with the wavelength rolled from rivers.meander_wavelength
-## and a random phase per river. Each step picks, among the neighbours within
+## sin(phase), the phase starting random and growing by 2π / wavelength each step. Both the swing and
+## meander_strength are scaled per step by a meander amount; the amount and the wavelength vary along
+## the river: random-length sections (rivers.meander_section_length steps), each with a random amount
+## (rivers.meander_amount) and wavelength (rivers.meander_wavelength), smoothstep-blended into the next. Each step picks, among the neighbours within
 ## rivers.max_turn_deg of the previous step's direction, the lowest elevation - straightness × cos(turn)
 ## - meander_strength × cos(angle to the target) + random wiggle; cells closer than
 ## rivers.no_fold_distance to the river's own earlier cells
@@ -111,10 +113,20 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 	var amp := deg_to_rad(Config.num("mapgen.rivers.meander_amplitude_deg")) \
 		* clampf(Config.num("mapgen.rivers.meander_factor"), 0.0, 1.0)
 	var wl_span: Array = Config.value("mapgen.rivers.meander_wavelength")
-	var wavelength := maxf(1.0, randf_range(float(wl_span[0]), float(wl_span[1])))
-	var phase := randf() * TAU
+	var phase := randf() * TAU  # accumulated each step by TAU / the blended wavelength
 	var meander_w := Config.num("mapgen.rivers.meander_strength")
 	var flow_smoothing := clampf(Config.num("mapgen.rivers.meander_flow_smoothing"), 0.0, 1.0)
+	# Meander amount and wavelength by section: random-length sections (meander_section_length steps),
+	# each with a random amount (meander_amount) and wavelength (meander_wavelength), blended smoothly
+	# from one section's values to the next.
+	var sec_span: Array = Config.value("mapgen.rivers.meander_section_length")
+	var amt_span: Array = Config.value("mapgen.rivers.meander_amount")
+	var sec_start := 0
+	var sec_end := maxi(1, randi_range(int(sec_span[0]), int(sec_span[1])))
+	var amt_from := randf_range(float(amt_span[0]), float(amt_span[1]))
+	var amt_to := randf_range(float(amt_span[0]), float(amt_span[1]))
+	var wl_from := maxf(1.0, randf_range(float(wl_span[0]), float(wl_span[1])))
+	var wl_to := maxf(1.0, randf_range(float(wl_span[0]), float(wl_span[1])))
 	var path: Array[Vector2i] = [src]
 	# Start towards the lowest neighbour.
 	var heading := Vector2.ZERO
@@ -134,7 +146,17 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 		var best := Vector2i(-1, -1)
 		var best_score := INF
 		var best_dir := Vector2.ZERO
-		var target := flow.rotated(amp * sin(phase + TAU * step / wavelength))
+		if step >= sec_end:
+			sec_start = sec_end
+			sec_end += maxi(1, randi_range(int(sec_span[0]), int(sec_span[1])))
+			amt_from = amt_to
+			amt_to = randf_range(float(amt_span[0]), float(amt_span[1]))
+			wl_from = wl_to
+			wl_to = maxf(1.0, randf_range(float(wl_span[0]), float(wl_span[1])))
+		var blend := smoothstep(0.0, 1.0, float(step - sec_start) / float(sec_end - sec_start))
+		var amount := lerpf(amt_from, amt_to, blend)
+		var target := flow.rotated(amp * amount * sin(phase))
+		phase += TAU / lerpf(wl_from, wl_to, blend)  # accumulated, so a changing wavelength never jumps
 		for n in Hex.neighbors(c):
 			if not Hex.in_bounds(n) or map.terrain_at(n) == T.MOUNTAIN:
 				continue
@@ -149,7 +171,7 @@ static func _river_path(map: WorldMap, src: Vector2i) -> Array[Vector2i]:
 			if folds:
 				continue
 			var score := map.elevation[Hex.id(n)] - straight * dir.dot(heading) \
-				- meander_w * dir.dot(target) + randf() * wiggle
+				- meander_w * amount * dir.dot(target) + randf() * wiggle
 			if score < best_score:
 				best_score = score
 				best = n

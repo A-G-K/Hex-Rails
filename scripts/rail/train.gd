@@ -320,6 +320,7 @@ func _process(real_delta: float) -> void:
 					_turning = false
 					_advance_stop()
 					state = State.MOVING
+					_whistle()
 		State.WAITING:
 			speed = 0.0
 			if delta > 0.0:
@@ -355,6 +356,29 @@ func _process(real_delta: float) -> void:
 	_animate(delta)
 	_refresh_badge()
 	_update_off_line_tint()
+
+
+## Real time (ms) of the last whistle of any train (audio.whistle_cooldown_seconds between them).
+static var _last_whistle_ms := -1000000
+
+
+## Leaving a station stop: whistle (sfx "whistle"), only when the game runs, this train is on
+## screen (inside the camera's visible rect) and no train whistled in the last
+## audio.whistle_cooldown_seconds of real time.
+func _whistle() -> void:
+	if world == null or world.sfx == null or world.is_sim_paused() or not is_inside_tree():
+		return
+	var now := Time.get_ticks_msec()
+	if now - _last_whistle_ms < int(Config.num("audio.whistle_cooldown_seconds") * 1000.0):
+		return
+	var vp := get_viewport()
+	var view := vp.get_canvas_transform().affine_inverse() * vp.get_visible_rect()
+	if not view.has_point(global_position):
+		return
+	_last_whistle_ms = now
+	world.sfx.play_burst("whistle", Config.num("audio.whistle_start"), Config.num("audio.whistle_seconds"),
+		Config.num("audio.whistle_fade_seconds"), Config.num("audio.whistle_pitch"),
+		Config.num("audio.whistle_fade_in_seconds"))
 
 
 func _advance_stop() -> void:
@@ -448,7 +472,20 @@ func heading() -> Vector2i:
 ## Whether the train is at its current stop: on a tile of the stop's station, or on the waypoint.
 func _at_stop(idx: int) -> bool:
 	var st: Station = stops[idx]["station"]
-	return st.has_tile(cell) if st != null else cell == line.waypoints[idx]
+	if st == null or _same_station_leg(idx):
+		return cell == line.waypoints[idx]  # a plain waypoint, or exactly this platform (same-station leg)
+	return st.has_tile(cell)
+
+
+## Whether the leg into stop idx runs between two different platforms of one station (the stop
+## before it is the same station on another cell, v0.2.10): the train then drives to stop idx's own
+## platform instead of any free one (_target_cell, _at_stop).
+func _same_station_leg(idx: int) -> bool:
+	if line == null or stops.size() < 2 or idx < 0 or idx >= stops.size():
+		return false
+	var st: Station = stops[idx]["station"]
+	var prev := (idx - 1 + stops.size()) % stops.size()
+	return st != null and stops[prev]["station"] == st and line.waypoints[prev] != line.waypoints[idx]
 
 
 ## The cells this train may plan over: its line's routes (TrainLine.covered_cells).
@@ -476,6 +513,9 @@ func _target_cell(idx: int, from: Vector2i) -> Vector2i:
 	var st: Station = stops[idx]["station"]
 	if st == null:
 		return line.waypoints[idx]
+	if _same_station_leg(idx):
+		_split_wait_tile = NO_CELL
+		return line.waypoints[idx]  # this platform exactly (platform -> platform in one station)
 	var best := NO_CELL
 	var best_free := false
 	var best_len := 1 << 30
@@ -1114,8 +1154,11 @@ func _collide(b: Train) -> void:
 		return
 	_collide_t = 0.0
 	bounce()
-	if tr and tr.note_collision(self, b) and world.sfx != null:
-		world.sfx.play("clank" if randi() % 2 == 0 else "clank2")
+	if tr and tr.note_collision(self, b):
+		if world.sfx != null:
+			world.sfx.play("clank" if randi() % 2 == 0 else "clank2")
+		if world.has_method("on_trains_collided"):
+			world.on_trains_collided(self, b)
 	if stop_b:
 		b._collide(self)
 

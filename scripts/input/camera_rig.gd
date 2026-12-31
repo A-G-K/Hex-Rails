@@ -62,12 +62,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		clamp_to_map()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed:
-		if get_viewport().gui_get_hovered_control() != null:
+		if _over_screen_ui():
 			return  # the wheel over a panel or dialog (e.g. a scroll list at its end) never zooms the map
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			zoom_at(1.12)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			zoom_at(1.0 / 1.12)
+
+
+## Whether the mouse is over screen UI: a hovered control under a CanvasLayer (the Hud, dialogs).
+## World-space controls such as TownLabel (no CanvasLayer above them) don't block the zoom.
+func _over_screen_ui() -> bool:
+	var n: Node = get_viewport().gui_get_hovered_control()
+	while n != null:
+		if n is CanvasLayer:
+			return true
+		n = n.get_parent()
+	return false
 
 
 func zoom_at(f: float) -> void:

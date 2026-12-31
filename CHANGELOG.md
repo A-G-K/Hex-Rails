@@ -3,6 +3,31 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.10 (2026-12-31)
+
+- **Stations with platforms:** a station is now a building; once placed it stays selected and pulsing arrows add
+  platforms (concrete slabs with a yellow edge, track cost only, up to 6 tiles away). Trains only stop on platforms
+  and pick a free one themselves. Platforms of one station never link to each other, take at most two track links
+  (straight or a gentle bend) and reorient to fit new track; bulldozing a platform removes its track too. A platform
+  next to a town connects the station to it.
+- **Several stations per town:** stations on different sides of a town share its goods and are named by direction
+  (North, East, South, West; finer names only when two share a side).
+- **Drawing lines:** keep clicking points until you click the first one again, right-click ("Right-click to
+  finish"), press Enter or the big ✓ Confirm line button (shown from 2 points). Backspace undoes a point. A dotted
+  preview shows exactly the line you'll get, following the track with branches to every platform, with a stretchy
+  tick as it grows; unreachable legs show as far as they can go, then "No route". The same preview is used when
+  redrawing a line and when adding a stop from the Line panel. A line may stop at several platforms of one station.
+  The hover "add stop" hint is gone.
+- **No line without train money:** the Line tool is dimmed and refused until you can afford the line's first train.
+- **Cargo:** the "picked up but never dropped off" warning shows straight away, and a stop can't pick up and drop off
+  the same good.
+- **Towns:** the tooltip shows makes and wants as fractions of the year's total; click it to select the town, or its
+  level up to open the level-up. A sound plays when a town is ready to level up and another when it levels; the
+  level bar needs twice as many goods. The Growth upgrade no longer lists "Makes".
+- **Notification bar** for level-ups, train collisions and critical must-haves.
+- **Trains whistle** softly when leaving a station. No terrain slow-down any more.
+- **Must-haves** are met at 95%. Rivers now meander in varied sections.
+
 ## v0.2.9 (2026-12-31)
 
 - **Trains never pass through each other:** track is split into sections, and a train books the track ahead up to

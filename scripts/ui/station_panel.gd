@@ -10,7 +10,9 @@ extends VBoxContainer
 ## Town level (v0.2.9): under the title a gold level bar (TownLevelBar, "Level N · x / y goods" =
 ## TownLevel: wanted goods bought fill it), the upgrades taken (TownUpgrades), and once the bar is
 ## full a bright-yellow pulsing LEVEL UP! button (TownLevelUp, Main.open_level_up) right under the
-## title. A station hint reminds that the map shows where the station can be extended.
+## title. Stations (v0.2.10): a station shows "Platforms: N" (Platforms; PlatformWarning while it has
+## none) and a hint to click the yellow arrows on the map to add platforms; a town-only panel lists
+## the town's stations (TownStations, buttons TownStation<i> opening each one).
 
 var main
 var town: Town
@@ -29,6 +31,10 @@ var _year: Label
 var _lines_box: VBoxContainer
 var _lines_key := ""
 var _storage: VBoxContainer
+var _platforms: Label          # "Platforms: N" (station panels)
+var _platform_warn: Label      # "No platforms yet" while the station has none
+var _stations_box: VBoxContainer   # a town-only panel: its stations
+var _stations_key := ""
 
 
 func _init(m, t: Town, st: Station) -> void:
@@ -64,11 +70,24 @@ func _init(m, t: Town, st: Station) -> void:
 		_year = UiKit.label("", 14, Color(0.8, 0.9, 0.6))
 		_year.name = "TownYear"
 		add_child(_year)
-	if st or t:
-		var ext_hint := UiKit.hint("The yellow arrows on the map show where this station can be extended: click one to build a tile there." if st != null or _town_has_station()
-			else "This town has no station yet: the arrows on the map show where one can be built. Click one to build it.")
+	if st:
+		# Platforms (v0.2.10): the track tiles trains stop on; the yellow arrows on the map add more.
+		_platforms = UiKit.label("", 16, UiKit.TEXT)
+		_platforms.name = "Platforms"
+		add_child(_platforms)
+		_platform_warn = UiKit.label("No platforms yet: trains can't stop here.", 15, UiKit.WARN_COLOR)
+		_platform_warn.name = "PlatformWarning"
+		add_child(_platform_warn)
+		var ext_hint := UiKit.hint("Click a yellow arrow on the map to add a platform there (it costs only the track). Trains stop, load and unload on platforms and pick one themselves.")
 		ext_hint.name = "ExtendHint"
 		add_child(ext_hint)
+	elif t:
+		# A town's panel lists its stations (several stations of one town act as separate stops).
+		add_child(UiKit.section("Stations"))
+		_stations_box = VBoxContainer.new()
+		_stations_box.name = "TownStations"
+		add_child(_stations_box)
+	if st or t:
 		add_child(UiKit.section("Lines"))
 		_lines_box = VBoxContainer.new()
 		_lines_box.name = "StationLines"
@@ -94,6 +113,15 @@ func refresh() -> bool:
 		_year.text = "This year: imported %d · exported %d · profit %s" % [town.year_imported, town.year_exported, GameData.format_money(town.year_profit)]
 	if _lines_box:
 		_refresh_lines()
+	if _platforms:
+		var n := station.tiles.size()
+		_platforms.text = "Platforms: %d" % n
+		if _platform_warn.visible != (n == 0):
+			_platform_warn.visible = n == 0
+			if main.hud:
+				main.hud.relayout_info()
+	if _stations_box:
+		_refresh_stations()
 	if station:
 		UiKit.clear(_storage)
 		var stored := Cargo.summary(station.storage)
@@ -125,13 +153,29 @@ func _refresh_lines() -> void:
 	_lines_box.add_child(flow)
 
 
-func _town_has_station() -> bool:
-	if town == null:
-		return false
+## The town's stations as buttons (TownStation<i>) that open each station's panel, rebuilt only when
+## their set or names change. "No station yet" with a hint to use the Station tool otherwise.
+func _refresh_stations() -> void:
+	var sts: Array = []
 	for s in main.station_list():
 		if s.town == town:
-			return true
-	return false
+			sts.append(s)
+	var key := ",".join(PackedStringArray(sts.map(func(s: Station) -> String: return "%d:%s:%d" % [s.get_instance_id(), s.display_name, s.tiles.size()])))
+	if key == _stations_key:
+		return
+	_stations_key = key
+	UiKit.clear(_stations_box)
+	if sts.is_empty():
+		_stations_box.add_child(UiKit.hint("No station yet: build one next to the town with the Station tool, then add platforms."))
+	for i in sts.size():
+		var s: Station = sts[i]
+		var b := UiKit.button("%s · %d platform%s" % [s.display_name, s.tiles.size(), "" if s.tiles.size() == 1 else "s"],
+			func(): main.select_station_or_town(town, s))
+		b.name = "TownStation%d" % i
+		b.tooltip_text = UiKit.tip("Open %s." % s.display_name)
+		_stations_box.add_child(b)
+	if main.hud:
+		main.hud.relayout_info()
 
 
 ## The level block under the title: LEVEL UP! (hidden until ready), "Level N · x / y goods", the gold

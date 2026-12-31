@@ -1,8 +1,8 @@
 class_name TownLabel
 extends PanelContainer
 ## Floating panel over a town: flag, name, role (Consumer/Producer), level stars, and each
-## resource it makes or wants with a live number (units waiting / units wanted) next to the
-## icon, plus a "Has" row with the goods in its shared inventory, and a "Must have" line (red; green with ✓ once met)
+## resource it makes or wants with a live fraction next to the icon (makes: "in stock / made per
+## year", wants: "still wanted / wanted per year"), plus a "Has" row with the goods in its shared inventory, and a "Must have" line (red; green with ✓ once met)
 ## while the town has a must-have quota (Quotas; tooltip explains it). Towns that
 ## appeared at the last year end carry a gold "NEW" tag next to the name (set_new). While the town's
 ## level bar is full (Town.can_level_up) a big solid-gold "▲ LEVEL UP" pill (LevelUpTag, dark text) sits
@@ -32,11 +32,19 @@ var _scale := 1.0
 var _level_tag: Label   # the "▲ LEVEL UP" tag while a level-up is ready, else null
 var _level_tag_shown := false
 var _pulse_t := 0.0
+## Click hooks set by Main._add_town_label (v0.2.10): a press on the label selects the town
+## (on_select), on the LEVEL UP pill opens the level-up choice (on_level_up), only while
+## can_click returns true (no tool or mode active, input not locked).
+var on_select: Callable
+var on_level_up: Callable
+var can_click: Callable
 
 
 func _init(t: Town) -> void:
 	town = t
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# PASS: _gui_input sees presses (on_select / on_level_up) and children's tooltips still work;
+	# a press it doesn't take falls through to the map.
+	mouse_filter = Control.MOUSE_FILTER_PASS
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, 0.78)
 	sb.set_corner_radius_all(8)
@@ -202,8 +210,10 @@ func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxCon
 	for r in res_list:
 		hb.add_child(GameData.make_icon(r, 20))
 		var n := Label.new()
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		n.add_theme_font_size_override("font_size", UiKit.size(13))
 		n.custom_minimum_size.x = 18 + ICON_GAP  # +2 px before the next good's icon
+		n.text = "0/0 "  # sized by its "now/per year" text (refresh); the trailing space parts it from the next icon
 		if GameData.tier(r) > 1:
 			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 		hb.add_child(n)
@@ -231,14 +241,15 @@ func refresh() -> void:
 			h.text = str(stored.get(r, 0))
 	if _has_row_node != null:
 		_has_row_node.tooltip_text = UiKit.tip("Money made from selling this town's inventory: %s" % GameData.format_money(town.inventory_earned))
+	# Fractions (v0.2.10): makes "in stock / made per year", wants "still wanted / wanted per year".
 	for r in town.production:
 		var l: Label = _numbers.get("make:%d" % r)
 		if l:
-			l.text = str(int(town.stock[r]))
+			_set_number(l, "%d/%d " % [int(town.stock.get(r, 0)), int(town.production[r])])
 	for r in town.demand:
 		var l: Label = _numbers.get("want:%d" % r)
 		if l:
-			l.text = str(town.wanted(r))
+			_set_number(l, "%d/%d " % [town.wanted(r), int(town.demand_cap.get(r, town.wanted(r)))])
 	if _quota_label != null:
 		var need := mini(town.quota_need, town.demand.size())
 		var met := town.wants_satisfied()
@@ -253,6 +264,46 @@ func refresh() -> void:
 			_quota_label.tooltip_text = UiKit.tip(("Must-have quota: satisfy %d of this town's %d wants before the year ends, or you lose. "
 				+ "A want counts once the town has bought %d%% of its yearly amount.") % [
 				need, town.demand.size(), roundi(Config.num("quota.want_fill_share") * 100.0)])
+
+
+## Set a number label's text; a change in length re-centres the label over the town.
+func _set_number(l: Label, t: String) -> void:
+	if l.text == t:
+		return
+	var relayout := l.text.length() != t.length()
+	l.text = t
+	if relayout:
+		_place.call_deferred()
+
+
+## A left press on the label (v0.2.10): when can_click allows it (no tool, no line mode, input not
+## locked) the press is taken: on the LevelUpTag it calls on_level_up, elsewhere on_select. Otherwise
+## it is left alone, so it reaches the map (_unhandled_input) like a click on the town.
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var ok := _clickable()
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if ok else Control.CURSOR_ARROW
+		return
+	if not (event is InputEventMouseButton):
+		return
+	var mb := event as InputEventMouseButton
+	if mb.button_index != MOUSE_BUTTON_LEFT or not mb.pressed or not _clickable():
+		return
+	accept_event()
+	if _level_tag != null and is_instance_valid(_level_tag) and on_level_up.is_valid() and _on_level_tag(get_global_mouse_position()):
+		on_level_up.call()
+	elif on_select.is_valid():
+		on_select.call()
+
+
+func _clickable() -> bool:
+	return can_click.is_valid() and bool(can_click.call())
+
+
+## Whether world point p is on the LevelUpTag (its pulse and the label's zoom scale included).
+func _on_level_tag(p: Vector2) -> bool:
+	var local := _level_tag.get_global_transform().affine_inverse() * p
+	return Rect2(Vector2.ZERO, _level_tag.size).grow(UiKit.gap(2)).has_point(local)
 
 
 ## The LEVEL UP tag pulses (real time, ui.level_up_pulse_seconds per pulse): brightness up to

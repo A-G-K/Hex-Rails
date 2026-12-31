@@ -1939,3 +1939,50 @@ Asked: always use Opus at medium effort when implementing.
 - Open: N8loop (the loop set-up recommended for double track) forced 1–3 close collisions near W in 2 of 5 runs
   (a train coming in off the bottom track vs one leaving W for the top track); kept as INFO, not investigated.
 - Docs: IMPLEMENTATION.md test table, `/test` reference (rail/ → traffic.sh), CLAUDE.md layout.
+
+## 2026-12-31 [v0.2.10]: implementation: station buildings + platforms, continuous lines with projection, notifications, sounds
+- Stations (Req 2, 10): the Station tool places a building (costs.station, dry land, no track; selected at once); "ADD PLATFORM" arrows add platforms (track tiles next to the building/platforms, cost = track, free on track). `Main.stations` now = platform tiles only, so Traffic/TrainLine/Train are unchanged; new `Station.building`, `Main.station_buildings`, `station_at`, `station_problem`, `platform_targets`, `platform_cost`, `place_platform`, `line_point_for`. Several stations per town (shared inventory), named "<Town> <Direction>" (+ B, C) once a town has 2+. `TrackNetwork.can_link` / `unlink`: same-station platforms never link. Removed `station_extend_target`, `Station.can_extend_with`, town-panel BUILD STATION arrows. Platforms drawn in code on `PlatformLayer` (concrete edges + yellow line). Upkeep counts buildings.
+- Lines (Req 1, 3, 4): hover "+ Add stop" hint deleted (ui.add_stop_hint_* / add_stop_hold_seconds removed). Create mode continuous until point 1 / Enter / big green "✓ Confirm line" (2+ points). Dotted projection along find_path (LineOverlay.preview_tail_*), stretch tick pitched by length.
+- Cargo (Req 6, 7): live pick-up warning in the setup screen; same good can't be pick-up and drop-off at one stop (greyed + refused in Main).
+- Config (Req 8, 9): quota.want_fill_share 1.0 → 0.95 (config + all presets); train.terrain_speed {sand .6, marsh .45, river .7, water .7} → {}.
+- Town label (Req 11, 12): "now/per year" fractions; clickable (select town, LEVEL UP pill → open_level_up) with no tool; CameraRig only blocks wheel zoom over CanvasLayer UI.
+- Sounds (Req 5, 13): whistle on leaving a station (on screen, 1.5 s global cooldown), levelup_done on choosing an upgrade. Downloaded (user-approved): Kenney Interface Sounds tick_004.ogg, confirmation_002.ogg; OpenGameArt "Steam whistle" by bart (CC0) steamwhistle_0.wav + assets/licenses/steam-whistle.txt. Sfx entries may carry an extension; Sfx.play_pitched.
+- Notifications (Req 14): new ui/notification_bar.gd, Hud.notify(text, kind, where): level-up ready (info), collisions (warn, Main.on_trains_collided), must-have at risk (critical, replaces the toast).
+- Split: two Paseo agents (layer:rail owned main.gd/config; layer:ui). Tests not updated (see IMPLEMENTATION.md v0.2.10 note).
+
+## 2026-12-31 [v0.2.10] follow-up 1: river meander sections, right-click finishes lines, projection to all platforms
+- Rivers: meander amount varies per random-length section (new mapgen `rivers.meander_section_length` [8, 24], `rivers.meander_amount` [0.1, 1.0]), smoothstep-blended, scaling amplitude and meander_strength (world_gen.gd).
+- Line tool: right-click with 2+ points finishes (1 point: removes it; 0: tool away); Backspace undoes the last point (was right-click); "Right-click to finish" pill follows the mouse (BuildController._draw). Hint, Confirm and Line tool tooltips updated.
+- Projection: `Main.projection_paths(last, p)` → {trunk, branches}; arrival-branch rule extracted to static `TrainLine.arrival_branches` (shared with line routes, no behaviour change); `LineOverlay.preview_tail_branches` drawn dotted.
+
+## 2026-12-31 [v0.2.10] follow-up 2: per-section bend length, Station tool switches off, platform range, platform bulldoze removes track
+- Rivers: each meander section rolls its own wavelength (meander_wavelength [8, 14], now per section) blended like the amount; phase accumulated per step so bends never jump (world_gen.gd).
+- Station tool: after a successful place_station the tool returns to SELECT; the new station stays selected with its ADD PLATFORM arrows (build_controller.gd).
+- Platforms only within new config `station.platform_max_distance` 6 hex tiles of the building (platform_targets, place_platform refusal).
+- Bulldozing a platform removes its track too (refund track_refund; was: plain track, no refund); new refusals: train on/entering it, a line dropping below 2 stops. Hover text "Remove platform and track +$X".
+- (follow-up 2, part 2) Whistle: short subtle burst, `Sfx.play_burst` (new audio.whistle_start 0.25, whistle_seconds 0.3, whistle_fade_seconds 0.1, whistle_pitch 1.15; whistle_volume_db -6 -> -16). Platforms: at most 2 links, second straight or gentle bend (d+3, d+2/d+4), a misfit link reorients the platform (`TrackNetwork.platform_rule`, `_make_room`, `reorient_platform`, `mask_after_link` for the ghost). Level-ready sound bong_001@1.6 -> Kenney glass_001.ogg (copied unmodified from the approved Interface Sounds pack). `town_level.goods_base` 100 -> 200 (bars 200, 320, 512...).
+
+## 2026-12-31 [v0.2.10] follow-up 3: platforms connect towns, 4-way station names, lone platform axis, smoother whistle, unreachable legs drawn
+- Station town: building's town first, else nearest town next to any platform (`_station_town_for`, `_update_station_town` after platform add/remove); depot goods move into town storage up to the cap (`Station.set_town`), excess dropped. Gap: town growth next to an existing platform isn't rechecked.
+- Names: North/East/South/West when unique among the town's stations, else 8-way, then B, C.
+- Unlinked platforms: rails + slabs on one snapped straight hex axis (`TrackTile.lone_axis`, plain track E–W unchanged).
+- Whistle: `play_burst` fade-in + linear-loudness ease-out fades; audio.whistle_fade_in_seconds 0.08 (new), whistle_start 0.25 -> 0.2, whistle_seconds 0.3 -> 0.25, whistle_fade_seconds 0.1 -> 0.25, whistle_pitch 1.15 -> 1.05.
+- Unreachable legs: drawn to `TrackNetwork.closest_reachable_path`, then dotted to the stop with a red "No route" tag (LineOverlay, draw-only).
+- (follow-up 3) audio.whistle_volume_db -16 -> -22 (softer, in two small steps).
+
+## 2026-12-31 [v0.2.10] follow-up 4: exact line preview with all platforms, growth card without "Makes"
+- Preview built from a temporary TrainLine (`Main.preview_legs(cells)` -> its legs incl. loop-back), so departure + arrival platform branches match the finished line; LineOverlay `preview_legs` / `preview_dotted_from` (picked legs solid, leg into the hovered point + loop-back dotted). Removed `projection_paths`, `preview_tail_cells`, `preview_tail_branches`. Add-stop mode preview unchanged.
+- ChoicePanel.level_card: Growth card shows only "Wants:".
+
+## 2026-12-31 [v0.2.10] follow-up 5: repeat stops, shared LinePreview, no line without train money
+- Repeat stops: a line may stop at different platforms of one station back to back (A1 → A2, A1 → B → A2). `Main._waypoints_problem` counts cells, not stations; the same cell twice in a row is still refused. On a same-station leg the train drives to the clicked platform (`Train._same_station_leg`, `_target_cell`, `_at_stop`) and `TrainLine.legs` gives it no branches. Known limit: `redraw_line` maps a twice-visited station's cargo lists/train targets to its first stop only.
+- `LinePreview` (`scripts/input/line_preview.gd`, new, user asked for a reusable component): one exact-preview component used by the Line tool, Redraw and Line panel "+ Add stop" (add-stop previously used the old straight preview). The legs touching the hovered point are dotted via `LineOverlay.preview_dotted: Array[int]` (replaces `preview_dotted_from`).
+- No money for the first train: `Main.new_line_problem()`; `BuildController.toggle_tool` refuses the Line tool (toast + error; Redraw not blocked), and the Hud dims `Tool_Line` with the reason in its tooltip. `create_line` keeps the check as a safety net.
+- Files: main.gd, rail/train.gd, rail/train_line.gd, rail/line_overlay.gd, input/line_preview.gd (new), input/build_controller.gd, ui/hud.gd. Config: none.
+
+## 2026-12-31 [v0.2.10] finished: build /home/agk/Gamestudio/hex-rails/builds/v0.2.10-dirty/HexRails-v0.2.10-dirty.exe, branch feature/v0.2.10
+- Hover add-stop removed (build_controller); stations = building + platforms (main.gd, rail/station.gd, track_network.gd, train.gd, station_panel, build_ghost); direction names (Station.direction_name, G2).
+- Dotted exact projection (LinePreview, Main.preview_legs, LineOverlay); continuous line mode, right-click/Confirm (mode_hint), stretch tick (Sfx).
+- Whistle on departure (Train._whistle, Sfx.play_burst); cargo warning immediate and opposite toggle greyed (route_cargo_dialog, cargo_icon_toggle, line_panel).
+- want_fill_share 0.95; terrain_speed {}; platforms never link (TrackNetwork.can_link); town tooltip fractions + clicks (town_label); level-up sounds (glass_001, confirmation_002); NotificationBar (ui/notification_bar.gd).
+- Follow-ups 1–5: river meander sections, platform rules (≤6 tiles, ≤2 links, reorient), platform–town link, No route partial legs, repeat stops at one station, no line without train money.

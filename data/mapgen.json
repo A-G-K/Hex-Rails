@@ -70,7 +70,8 @@
 			"count: the most rivers a map gets. Sources are land cells (not mountain) with raw elevation above source_elevation AND terrain.hydration_field's 0..1 value above source_hydration, at least min_spacing hexes from every river cell so far.",
 			"A river flows with momentum: it keeps a smoothed heading (heading_smoothing: how much each step turns the heading towards the step taken, 0..1). Each step it picks a neighbour within max_turn_deg of its previous step's direction, scoring the neighbour's elevation minus straightness x (how straight the step is, -1..1) plus a random 0..wiggle; lowest score wins.",
 			"no_fold_distance: a step may not land closer than this many hexes to any of the river's own earlier cells except the one it steps from (2 = never next to its own earlier cells), so it can't fold back.",
-			"Meander: the river aims for its flow direction (a slow average of its steps: each step turns it meander_flow_smoothing of the way, 0..1, lower = steadier) rotated by meander_amplitude_deg x meander_factor x sin(phase + 2 pi x step / wavelength), and each step's score also subtracts meander_strength x cos(angle between the step and that target) (higher = the river follows the S-bends more and the terrain less; 0 = no meander); each river rolls its wavelength (steps per full S-bend) from meander_wavelength [min, max] and a random phase. meander_factor 0 = no meander, 1 = full. Steps are still limited to max_turn_deg off the previous step (60 = one hex direction per step), and the no_fold rule still applies.",
+			"Meander: the river aims for its flow direction (a slow average of its steps: each step turns it meander_flow_smoothing of the way, 0..1, lower = steadier) rotated by meander_amplitude_deg x meander_factor x sin(phase), and each step's score also subtracts meander_strength x cos(angle between the step and that target) (higher = the river follows the S-bends more and the terrain less; 0 = no meander); the phase starts random and grows by 2 pi / wavelength each step (wavelength = steps per full S-bend, rolled per meander section from meander_wavelength [min, max], see below), so it stays continuous when the wavelength changes. meander_factor 0 = no meander, 1 = full. Steps are still limited to max_turn_deg off the previous step (60 = one hex direction per step), and the no_fold rule still applies.",
+			"Meander sections (v0.2.10): each river is split into sections of meander_section_length [min, max] steps (random per section), each with a random meander amount from meander_amount [min, max]; the amount is blended smoothly (smoothstep) from one section's value to the next and multiplies both the swing (meander_amplitude_deg x meander_factor) and meander_strength for that step. So some stretches swing in wide S-bends and others run nearly straight. [1, 1] = the old uniform meander. Each section also rolls its own wavelength from meander_wavelength, blended into the next section's the same way, so a river mixes long lazy loops with tight bends.",
 			"A river ends when it reaches water or another river. Rivers shorter than min_length cells, or that get stuck or run past max_length steps, are dropped."
 		],
 		"count": 12,
@@ -84,6 +85,8 @@
 		"meander_flow_smoothing": 0.03,
 		"meander_amplitude_deg": 85,
 		"meander_wavelength": [8, 14],
+		"meander_section_length": [8, 24],
+		"meander_amount": [0.1, 1.0],
 		"straightness": 0.02,
 		"wiggle": 0.03,
 		"no_fold_distance": 2,

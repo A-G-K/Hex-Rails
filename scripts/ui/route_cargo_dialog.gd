@@ -13,8 +13,10 @@ extends PanelContainer
 ## (MoreGoods_<kind>_<stop>) that expands the flow to every good ("Show less" folds it again).
 ## Clicking an icon toggles it (Main.toggle_stop_resource) and stays here. Stops are not edited
 ## here: use the line panel's Redraw and stop arrows. "Done ✓" (SetupDone) ends
-## setup. No pickup warning here while you edit: the line panel and line list show it once this
-## screen is closed (LinePickupWarning, PickupWarning). Opening it pauses the game (Main.open_line_setup); counts refresh live and include the
+## setup. The amber SetupPickupWarning at the top lists goods picked up but never dropped off
+## (TrainLine.undropped_pickups), updated on every toggle. A good can't be both picked up and
+## dropped off at one stop: ticking one kind greys out (disables) the other kind's toggle there.
+## Opening it pauses the game (Main.open_line_setup); counts refresh live and include the
 ## town's shared stock. The Hud centres it and hides the line panel while it is open.
 
 const STATION_WIDTH := 190.0
@@ -36,6 +38,7 @@ var _key := ""
 var _rebuild_queued := false
 var _width := 900.0
 var _expanded := {}      # "<station instance id>_<kind>" -> true: that flow shows every good
+var _pickup_warn: PanelContainer   # SetupPickupWarning: TrainLine.undropped_pickups, live
 
 
 func _init(m, l: TrainLine) -> void:
@@ -58,6 +61,9 @@ func _init(m, l: TrainLine) -> void:
 	vb.add_child(title)
 	var hint := UiKit.label("Click a good: green ↑ picks it up at that stop, orange ↓ drops it off there.", 14, UiKit.TEXT_2)
 	vb.add_child(hint)
+	# Amber warning (v0.2.10): goods some stop picks up that no stop drops off, live on every toggle.
+	_pickup_warn = UiKit.pickup_warning_box("SetupPickupWarning")
+	vb.add_child(_pickup_warn)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(_scroll)
@@ -300,6 +306,7 @@ func _toggle(kind: String, i: int, r: int) -> void:
 		return
 	main.toggle_stop_resource(line, i, kind, r)
 	refresh()
+	main.hud.relayout_cargo_setup()  # the warning box may have grown or shrunk
 
 
 ## Done: say how the line looks and close (setup ends, the game resumes).
@@ -380,6 +387,8 @@ func refresh() -> bool:
 	if _layout_key() != _key:
 		_queue_rebuild()
 		return true
+	if UiKit.set_pickup_warning(_pickup_warn, line.undropped_pickups()):
+		main.hud.relayout_cargo_setup()
 	var roles := {}  # stop index -> Station.goods_roles
 	var rel := line_relevance()
 	for key in _toggles:
@@ -392,6 +401,10 @@ func refresh() -> bool:
 			roles[i] = _flows_at(st)
 		var role: Dictionary = roles[i].get(b.res, {})
 		b.set_pressed_no_signal(b.res in line.stop_resources(i, b.kind))
+		# The other kind already has this good at this stop: greyed out (Main refuses it too).
+		var other := TrainLine.DROPOFF if b.kind == TrainLine.PICKUP else TrainLine.PICKUP
+		var blocked: bool = not b.button_pressed and b.res in line.stop_resources(i, other)
+		b.set_blocked(blocked)
 		# Always shown next to the "(wanted)" / count badge, never instead of it.
 		var notes := PackedStringArray()
 		if role.get("imported", false):
@@ -411,4 +424,7 @@ func refresh() -> bool:
 			b.set_badge("(wanted)" if w else "")
 			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s%s. Click to drop it off at this stop." % [GameData.res_name(b.res),
 				(": the town wants it (%d left this year)" % st.town.wanted(b.res)) if w else ""]))
+		if blocked:
+			b.tooltip_text = UiKit.tip("%s: %s. A stop can't pick up and drop off the same good." % [GameData.res_name(b.res),
+				"Already dropped off here" if b.kind == TrainLine.PICKUP else "Already picked up here"])
 	return true
