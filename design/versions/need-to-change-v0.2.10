@@ -31,10 +31,15 @@ Requirements:
 10. it should not be possible for adjcent tran station tiles (now called train platform) to have tracks connecting to each other, when extending train station
 11. "makes" and "wants" should show as a fraction (current / total per year) in town tooltip
 12. pressing town tooltip should select town and pressing level up in town tooltip should allow players to level up
+13. level up should have a sfx
+  - like a subtle ding or level up sound
+14. need to add notification bar
+  - notifications like level up, train collision, critical "must" requirement
+  - keep notification concise, critical events need to be exaggurated
 
 
 Thoughts for later:
 1. maybe we can add some basic tutorial text, at least something simple for now
 2. need a better way to fine-tune how town spawns and goods work?
 3. maybe towns can be reworked into several different sectors
-4. maybe try mechanic whereby there is a full production chain, as players transition out of early game
+4. maybe try mechanic whereby there is a full production chain, as players transition out of early game, could this be from town level up?
