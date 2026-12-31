@@ -1,0 +1,54 @@
+
+v0.2.11
+
+Requirements:
+1. make town city tooltip look better, right now its a bit congested
+  - maybe add more space / padding to text
+  - not too big that it covers up entire screen
+2. space towns further apart, towns need to be at least 12 tiles apart minimum
+  - this needs to be configurable in config file
+3. can we maybe split config files more so that its easier to find things?
+4. need to make it more obvious for new player that upon placing a station, they need to click on the tile to build train platform
+  - can we look into having an icon or just some text?
+5. when creating a train line, left clicking on same tile / same stop also finilises the train line
+6. towns rework, no more consumer and producer towns, more specialised towns draft
+  - towns are instead split into the following archetypes: 
+    - agriculture: e.g wheat, apples
+    - "forester": e.g wood
+    - "mining": e.g for oil, crystals, stone, iron
+    - "dense": towns that always have 2 wants, and tendency to have high quantity of wants
+    - "trading": towns 1 wants, but they sell for 50% more profit, has higher tendency bias to want tier 2 goods and higher
+    - "outpost": only spawns far away, only 1 wants, and very little wants
+    - "factory": no wants or makes, only "process" one product into another product. ONLY has chance to spawn for year 2 and onwards
+    - "normal": no biases, can have any wants or makes
+    - all archetypes need to be configurable
+  - initially towns start small, the either make 2 different products, 1 products, or want 1 product, and as they level up they will have either 1 more wants or 1 more makes
+  - new town upgrade "processing", which would convert 1 of the town wants into a new tier 2 product, and then shown as "process" and shown with arrow (e.g process wheat -> bread)
+  - any town with "process" will convert that processed 
+  - e.g scenario: player may choose to upgrade a town that wants wheat with a "processing" upgrade, which turns any wheat sent by trains into bread inside town inventory, 
+    which towns can pick up
+  - tier 3 products require 2 different tier 2 products
+  - starting towns cannot want a tier 2 product, however from year 2 onwards, it may spawn with a tier 2 product as "wants" if exists a town that can upgrade to tier 2
+  - for tier 3 products and onwards, wants can only generate if there is sufficient towns in the previous tier (e.g previous tier 2)
+  - with this rework, more tier 1 and tier 2 products need to be added. and this means we need more associated tier 2 products for all the existing tier 1 products, 
+    though not every product needs tier 2 for ones that are less obvious to have a tier 2 (e.g apples)
+7. try new train pathfinding forced collision constraint
+  - train pathfinding needs to calculate ahead of time whether it is possible to, with waits, to get to their destination without colliding with another train line
+  - if its not then we can set to do a forced collision, which notifies the player that they need to fix their train line
+  - otherwise, train can have the slow passthrough mechanic instead
+  - config flag still toggles on/off train collision logic
+8. when multiple train platforms are adjacent and facing the same direction which would mean facing same line, trains should prefer furthest platform, so that the other train can use the second furthest and so on
+9. new town upgrades:
+  - "all tracks lead to here": trains load/unload 80% faster
+  - "local produce": produce locally here, 2% per minute of this town's "wants"
+  - all town upgrades should be configurable
+10. increase cost of infrastructure
+  - trains now cost 1000
+  - stations cost 500
+  - train platforms cost 100 
+  - tracks cost 40
+
+
+Thoughts for later:
+1. maybe we can add some basic tutorial text, at least something simple for now
+2. need a better way to fine-tune how town spawns and goods work?
