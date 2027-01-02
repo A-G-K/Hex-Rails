@@ -63,7 +63,8 @@ carry the requirements text, never the file path. To implement a version the use
 ## Layout
 
 ```
-data/config.json     every tunable number + the resource list (read by Config)
+data/config/*.json   every tunable number + the resource list, split by topic (economy, towns, upgrades, resources,
+                     trains, ui, audio; read by Config, merged by top-level key, so paths stay "a.b")
 data/difficulty.json casual / normal / challenging presets: config keys each overrides (Config.set_difficulty)
 data/mapgen.json     map generation (Config "mapgen.*"): terrain, marsh, rivers, per-good product gradient maps
 design/versions/     the user's need(s)-to-change-vX.Y.Z files (see "Version files" above)
@@ -144,7 +145,7 @@ easy to break:
 
 ## Rules
 
-1. **Gameplay numbers go in `data/config.json`** (map generation numbers in `data/mapgen.json`, read as `mapgen.*`),
+1. **Gameplay numbers go in `data/config/*.json`** (the topic file holding their section) (map generation numbers in `data/mapgen.json`, read as `mapgen.*`),
    read with `Config.num/integer/value("a.b")`. Add the key before reading it, because a missing key errors and
    returns `null`. Don't copy the pre-existing hard-coded values: town random ranges, `world_gen.gd` constants,
    `CameraRig` pan and zoom, `Train.CARRIAGE_GAP`.
@@ -192,7 +193,7 @@ easy to break:
 | Rail (`layer:rail`) | `scripts/rail/` |
 | UI/input (`layer:ui`) | `scripts/ui/`, `scripts/input/`, `scripts/fx/` |
 
-- **Shared files:** `main.gd`, `config.json`, `test_util.gd`, `test_input.gd`, `IMPLEMENTATION.md` and `WORK.md`
+- **Shared files:** `main.gd`, `data/config/*.json`, `test_util.gd`, `test_input.gd`, `IMPLEMENTATION.md` and `WORK.md`
   each have **one owner at a time**; use `isolation: "worktree"` or strictly non-overlapping file sets, because uncommitted work in shared
   files can't be recovered. The owner edits the file; any other agent returns its changes as a ready-to-paste
   snippet, which the main agent applies after the owner finishes.

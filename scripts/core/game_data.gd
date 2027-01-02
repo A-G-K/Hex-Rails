@@ -42,22 +42,52 @@ static func pick_weighted_resource(exclude: Array, of_tier: int = 1) -> int:
 
 
 ## Random resource out of `pool` (resource indices), weighted by rarity, skipping `exclude`.
+## `high_tier_bias` multiplies the weight of tier 2 and 3 goods (a trading town's tier2_want_bias).
 ## Returns -1 when nothing is left to pick (an empty pool is empty, not "any resource").
-static func pick_weighted_from(pool: Array, exclude: Array = []) -> int:
+static func pick_weighted_from(pool: Array, exclude: Array = [], high_tier_bias := 1.0) -> int:
 	var total := 0.0
 	for i: int in pool:
 		if i not in exclude:
-			total += Config.resources[i]["rarity"]
+			total += _pick_weight(i, high_tier_bias)
 	if total <= 0.0:
 		return -1
 	var roll := randf() * total
 	for i: int in pool:
 		if i in exclude:
 			continue
-		roll -= Config.resources[i]["rarity"]
+		roll -= _pick_weight(i, high_tier_bias)
 		if roll < 0.0:
 			return i
 	return -1
+
+
+static func _pick_weight(r: int, high_tier_bias: float) -> float:
+	return float(Config.resources[r]["rarity"]) * (high_tier_bias if tier(r) >= 2 else 1.0)
+
+
+## The resource index of id ("grain"), or -1.
+static func res_index(id: String) -> int:
+	for i in res_count():
+		if Config.resources[i]["id"] == id:
+			return i
+	return -1
+
+
+## Recipe (v0.2.11, config resources[].inputs): the goods r is processed from (one tier 1 good for a
+## tier 2 good, two different tier 2 goods for a tier 3 good); [] for tier 1.
+static func inputs(r: int) -> Array[int]:
+	var out: Array[int] = []
+	out.assign(Config.resources[r].get("inputs", []))
+	return out
+
+
+## The goods whose recipe uses r as an input (e.g. grain -> [bread]).
+static func outputs_from(r: int) -> Array[int]:
+	var out: Array[int] = []
+	for i in res_count():
+		if r in Config.resources[i].get("inputs", []):
+			out.append(i)
+	return out
 
 
 static func tax_for_year(year: int) -> int:

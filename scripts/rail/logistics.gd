@@ -13,7 +13,9 @@ extends RefCounted
 ##    town's stock if it came from here, otherwise into storage) so it can't clog.
 ## 3. Pick up: resources on this stop's pick-up list are loaded if a later stop will
 ##    take them, from station storage first (at a town only what exceeds the town's
-##    remaining demand, which is reserved for selling), then the town's production.
+##    remaining demand and process room (Town.takes), reserved for selling), then the town's production.
+## Towns buy from their inventory in town_consume: wants via Town.accept, process inputs via
+## Town.process_accept (the output good then waits in the inventory for pick-up).
 ## Profit uses the distance from where goods were first picked up (lot origin).
 
 ## A town's inventory changed (drop-off or sale); Main refreshes its label.
@@ -91,12 +93,12 @@ func town_consume(town: Town, delta := 0.0) -> void:
 	var kinds: Array[int] = []
 	for lot in town.storage:
 		var r: int = lot["res"]
-		if r not in kinds and town.wanted(r) > 0:
+		if r not in kinds and town.takes(r) > 0:
 			kinds.append(r)
 	kinds.sort_custom(func(a: int, b: int) -> bool: return GameData.price(a) > GameData.price(b))
 	var sold := 0
 	for r in kinds:
-		for i in consume_amount(town.storage_count(r), town.wanted(r)):
+		for i in consume_amount(town.storage_count(r), town.takes(r)):
 			if not _sell_unit(town, r):
 				break
 			sold += 1
@@ -107,12 +109,13 @@ func town_consume(town: Town, delta := 0.0) -> void:
 		town_storage_changed.emit(town)
 
 
-## The best-paid resource in the town's storage that the town still wants, or -1.
+## The best-paid resource in the town's storage that the town still takes (wants, or a process
+## input with room left this year), or -1.
 func _best_sellable(town: Town) -> int:
 	var best := -1
 	for lot in town.storage:
 		var r: int = lot["res"]
-		if town.wanted(r) > 0 and (best < 0 or GameData.price(r) > GameData.price(best)):
+		if town.takes(r) > 0 and (best < 0 or GameData.price(r) > GameData.price(best)):
 			best = r
 	return best
 
@@ -136,14 +139,17 @@ func storage_room(st: Station, r: int) -> int:
 	return maxi(Config.integer("trade.inventory_cap_per_resource") - Cargo.total(st.storage, r), 0)
 
 
-## Sells one unit of r from the town's storage, if the town still wants it. False if none sold.
+## Sells one unit of r from the town's storage, if the town still takes it: a want (Town.accept)
+## first, else one of its processes (Town.process_accept turns it into the output good in the town's
+## inventory). Paid the same either way. False if none sold.
 func _sell_unit(town: Town, best: int) -> bool:
-	if town.wanted(best) <= 0:
+	var as_want := town.wanted(best) > 0
+	if not as_want and town.process_room(best) <= 0:
 		return false
 	var lots := Cargo.take(town.storage, best, 1)
 	if lots.is_empty():
 		return false
-	var n := town.accept(best, 1)
+	var n: int = town.accept(best, 1) if as_want else town.process_accept(best, 1)
 	if n <= 0:
 		Cargo.add_lots(town.storage, lots)
 		return false
@@ -292,6 +298,9 @@ func _stash_unwanted(t: Train, st: Station, only := -1) -> bool:
 		t.cargo.erase(lot)
 		if st.town and st.town.stock.has(r) and lot["origin"] == st.cell:
 			st.town.stock[r] += lot["n"]  # its own goods going back to the town stock
+			if Config.value("town_level.fill_from_pickups") == true:
+				# Town.take filled the level bar when these were picked up: undo it, they never left.
+				st.town.level_progress = maxi(0, st.town.level_progress - int(lot["n"]))
 		else:
 			Cargo.add(st.storage, r, mini(lot["n"], maxi(st.storage_space(r), 0)), lot["origin"], t.line)
 		moved = true
@@ -312,10 +321,11 @@ func _pick_up(t: Train, st: Station, idx: int, only := -1) -> bool:
 		if want <= 0:
 			continue
 		# Goods waiting in storage keep their original pickup point.
-		# At a town, goods it still wants are reserved for selling; only the excess is loadable.
+		# At a town, goods it still takes (wants or process inputs) are reserved for selling; only the
+		# excess is loadable.
 		var avail := Cargo.total(st.storage, r)
 		if st.town:
-			avail = maxi(avail - st.town.wanted(r), 0)
+			avail = maxi(avail - st.town.takes(r), 0)
 		var from_storage := Cargo.take(st.storage, r, mini(want, avail))
 		Cargo.add_lots(t.cargo, from_storage)
 		var n := Cargo.total(from_storage)

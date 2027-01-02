@@ -72,6 +72,8 @@ var _lookahead := 2                    # tiles of the plan checked for corners
 var _terrain_factor := {}              # GameData.Terrain value -> speed factor
 var _waiting_on: Train                 # the train a WAITING train waits for
 var _split_wait_tile := NO_CELL       # all station tiles held, we wait on the split for this one
+var _far_pick := NO_CELL              # platform _target_cell picked for stop _far_pick_stop (prefer_far_platform)
+var _far_pick_stop := -1
 var _conflict_with: Train              # the train conflict_distance found nearest (passing)
 var _blocked_for := 0.0                # game seconds spent WAITING for the current block
 var _detour_cd := 0.0                  # game seconds until the next detour search while waiting
@@ -83,6 +85,8 @@ var _history: Array[Vector2i] = []     # recent tiles we drove over, oldest firs
 var _stuck_for := 0.0                  # game seconds NO_ROUTE / IDLE without moving (stuck for good)
 var _collided_with: Train              # the train we collided with (State.COLLIDED, see _collide)
 var _collide_t := 0.0                  # game seconds since that collision
+var _adapting := false                 # adapt window after a feasible line edit (begin_adapt)
+var _adapt_left := 0.0                 # game seconds left of it
 var _turning := false                  # extra turnaround time is being served (status text)
 var _turned := false                   # the turnaround for this stop is already done
 var _anim_t := 0.0
@@ -295,6 +299,10 @@ func _process(real_delta: float) -> void:
 	# Game time (scaled by the speed bar, 0 while paused); see Main.sim_delta.
 	var delta: float = world.sim_delta(real_delta)
 	_smoke.speed_scale = maxf(world.speed, 0.001)
+	if _adapting:
+		_adapt_left -= delta
+		if _adapt_left <= 0.0:
+			_adapting = false
 	match state:
 		State.UNLOADING:
 			speed = 0.0
@@ -382,6 +390,8 @@ func _whistle() -> void:
 
 
 func _advance_stop() -> void:
+	_far_pick = NO_CELL
+	_far_pick_stop = -1
 	if not stops.is_empty():
 		stop_index = (stop_index + 1) % stops.size()
 
@@ -505,8 +515,10 @@ func _find(a: Vector2i, b: Vector2i, avoid := {}) -> Array[Vector2i]:
 	return p
 
 
-## Where to head for waypoint idx: the waypoint's cell, or for a station the nearest of its tiles
-## on the line's routes (covered_cells) that no other train holds. If all are held: the split cell, the last
+## Where to head for waypoint idx: the waypoint's cell, or for a station the free tile on the
+## line's routes (covered_cells) with the longest path (station.prefer_far_platform; false: the
+## nearest), so platforms in a row fill from the far end. A tile is free when no other train holds it
+## nor (far mode) another platform of the station on the way to it. If all are held: the split cell, the last
 ## cell the routes to all of them share, so the train waits there rather than on one branch (the
 ## nearest tile itself when we already stand on the split or past it). NO_CELL: no route.
 func _target_cell(idx: int, from: Vector2i) -> Vector2i:
@@ -519,9 +531,12 @@ func _target_cell(idx: int, from: Vector2i) -> Vector2i:
 	var best := NO_CELL
 	var best_free := false
 	var best_len := 1 << 30
+	var best_key := 0.0
 	var common: Array[Vector2i] = []
 	var any := false
 	var allowed := _allowed()
+	var far: bool = Config.value("station.prefer_far_platform") == true
+	var keep_far := false  # the platform picked earlier for this stop is still free: stay with it
 	for tc in st.tiles:
 		# Only tiles the line's routes reach (TrainLine drops branches to far tiles of the station,
 		# station.branch_max_extra); the waypoint tile is always covered.
@@ -539,10 +554,31 @@ func _target_cell(idx: int, from: Vector2i) -> Vector2i:
 				k += 1
 			common.resize(k)
 		var free := not _tile_busy(tc)
-		if best == NO_CELL or (free and not best_free) or (free == best_free and p.size() < best_len):
+		if far and free:
+			# A platform only counts as free if no other platform of this station on the way to it is taken.
+			for c in p:
+				if c != tc and c != from and st.has_tile(c) and _tile_busy(c):
+					free = false
+					break
+		if far and free and tc == _far_pick and _far_pick_stop == idx:
+			keep_far = true
+		# Among free platforms: the furthest (station.prefer_far_platform; ties: the one further away
+		# in a straight line) or the nearest; among held ones always the nearest (where we wait).
+		var key := p.size() + 0.001 * Hex.center(tc).distance_to(Hex.center(from))
+		var better := key > best_key if far and free else p.size() < best_len
+		if best == NO_CELL or (free and not best_free) or (free == best_free and better):
 			best = tc
 			best_free = free
 			best_len = p.size()
+			best_key = key
+	if far:
+		# Once picked, a free platform stays the target while we drive to it (path lengths change on
+		# the way, which must not make us switch); a held one is picked afresh.
+		if keep_far:
+			best = _far_pick
+			best_free = true
+		_far_pick = best if best_free else NO_CELL
+		_far_pick_stop = idx
 	_split_wait_tile = NO_CELL
 	# With blocks (passthrough off) we head for the held tile itself: its block can't be reserved, so
 	# we wait before the junction instead of on the split.
@@ -634,6 +670,8 @@ func _move(delta: float) -> void:
 	# Forced on into a deadlocked train (Traffic.force_pair): drive at it until our locomotive is
 	# train.collision_contact_distance from its nearest part, then both stop (_collide).
 	var partner: Train = traffic.forced_partner(self) if traffic != null and not _passthrough() else null
+	if partner != null and traffic.soft_forced(self, partner):
+		partner = null  # adapt window: we pass through it slowly (conflict_distance), no collision
 	if partner != null and _approaching(partner):
 		# Nose to the partner's nearest part: its locomotive head-on, a carriage on a side or rear hit.
 		var nearest := INF
@@ -1233,6 +1271,13 @@ func _end_back_off() -> void:
 ## through the normal block rules. A train working a station (unloading, loading) finishes there
 ## and plans when it leaves.
 func line_changed() -> void:
+	# Main ran LineConflicts.check for the line first: feasible -> adapt (deadlocks in the window are
+	# passed through slowly); infeasible -> the normal rules (forced collisions), and Main warns.
+	var lc = world.get("line_conflicts") if world != null else null
+	if lc != null and line != null and lc.conflicts_of(line).is_empty():
+		begin_adapt()
+	else:
+		_adapting = false
 	var tr := _traffic()
 	if tr != null:
 		tr.release_ahead(self)
@@ -1264,6 +1309,19 @@ func line_changed() -> void:
 	var plan: Array[Vector2i] = [cell, next_cell]
 	_plan = plan
 	_tiles_left = 1  # finish this tile, then _pick_next plans the new route
+
+
+## Start the adapt window (after a line edit LineConflicts found feasible): until we reach a stop
+## (train.adapt_until_stop) or for train.adapt_seconds of game time, a forced pair with us
+## (Traffic.force_pair) passes through slowly instead of colliding. Only with train.passthrough false.
+func begin_adapt() -> void:
+	_adapting = true
+	_adapt_left = Config.num("train.adapt_seconds")
+
+
+## Whether the adapt window (begin_adapt) is running.
+func is_adapting() -> bool:
+	return _adapting
 
 
 ## Record that we reached tile c (the way we came, for backing off). While backing off we drive
@@ -1693,6 +1751,8 @@ func _build_speed_tables() -> void:
 func _arrive() -> void:
 	state = State.UNLOADING  # then LOADING: see _process
 	speed = 0.0
+	if _adapting and Config.value("train.adapt_until_stop") == true:
+		_adapting = false  # reached a stop of the new route: settled, normal rules again
 	_wait = _unload_time
 	_turned = false
 	_turning = false
@@ -1723,7 +1783,7 @@ func _next_unload_step() -> bool:
 	while not _steps.is_empty():
 		var r: int = _steps.pop_front()
 		if line and stop_index < stops.size() and world.logistics.unload_cargo(self, stop_index, r):
-			_wait = _unload_time
+			_wait = _unload_time * _stop_time_factor()
 			update_cars()
 			return true
 	return false
@@ -1744,10 +1804,17 @@ func _next_load_step() -> bool:
 	while not _steps.is_empty():
 		var r: int = _steps.pop_front()
 		if world.logistics.load_cargo(self, stop_index, r):
-			_wait = _load_time
+			_wait = _load_time * _stop_time_factor()
 			update_cars()
 			return true
 	return false
+
+
+## Factor on load and unload times at the current stop: its town's Town.load_multiplier() (the
+## "all tracks lead to here" upgrade), 1 at a townless station or a plain waypoint.
+func _stop_time_factor() -> float:
+	var st := current_station()
+	return st.town.load_multiplier() if st != null and st.town != null else 1.0
 
 
 ## Total units on board (all lots).

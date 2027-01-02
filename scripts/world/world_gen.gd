@@ -221,12 +221,296 @@ static func _marsh(map: WorldMap) -> void:
 			map.set_terrain(c, T.MARSH)
 
 
+## How the last _start_towns went (for checks and the log): economy rolls tried in all, whether it
+## fell back to the best candidate, and the starter route it settled on (_starter_route).
+static var last_start_attempts := 0
+static var last_start_fallback := false
+static var last_starter_route := {}
+
+const _INF := 1 << 30
+
+
 ## The starting towns: towns.start_count of them within towns.start_radius of the map centre
-## (the radius widens if the centre is mostly water), with at least one trade pair.
+## (_pick_start_sites), with a starter route (_starter_route: a make/want pair cheap enough to
+## connect and worth enough in a year; v0.2.11 follow-up 1). Without one the archetypes and
+## economies are re-rolled (towns.start_economy_attempts), then new sites are picked
+## (towns.start_site_attempts); if nothing passes, the best candidate found is rebuilt and kept,
+## with a warning.
 static func _start_towns(map: WorldMap) -> void:
-	var mid := Vector2i(Hex.W / 2, Hex.H / 2)
 	var count := Config.integer("towns.start_count")
-	var spacing := Config.integer("map.town_min_spacing")
+	var econ_tries := maxi(1, Config.integer("towns.start_economy_attempts"))
+	var site_tries := maxi(1, Config.integer("towns.start_site_attempts"))
+	var ensure := bool(Config.value("town.ensure_makes_wanted"))
+	var old_terrain := map.terrain.duplicate()
+	var best := {}  # {route, tiles: [Array[Vector2i] per town], econ: [snapshot per town]}
+	var made: Array[Town] = []
+	last_start_attempts = 0
+	last_start_fallback = false
+	for site_try in site_tries:
+		for t in made:
+			map.remove_town(t, old_terrain)
+		made.clear()
+		for c in _pick_start_sites(map, count):
+			made.append(_make_town(map, c))
+		var costs := _pair_costs(map, made)  # once per site set: economies don't change the track
+		for econ_try in econ_tries:
+			last_start_attempts += 1
+			_roll_start_economy(map, made)
+			var route := _starter_route(made, costs)
+			if route.get("ok", false) and (not ensure or map.unmet_makes().is_empty()):
+				last_starter_route = route
+				return
+			if best.is_empty() or _better_route(route, best["route"]):
+				var tiles := []
+				var econ := []
+				for t in made:
+					tiles.append(t.tiles.duplicate())
+					econ.append(_econ_snapshot(t))
+				best = {"route": route, "tiles": tiles, "econ": econ}
+	# Nothing passed: rebuild the best candidate (same tiles and goods; names and flags re-rolled).
+	last_start_fallback = true
+	last_starter_route = best.get("route", {})
+	push_warning("WorldGen: no starter route passed after %d economy rolls; keeping the best candidate %s" % [
+		last_start_attempts, str(last_starter_route)])
+	for t in made:
+		map.remove_town(t, old_terrain)
+	made.clear()
+	for i in best["tiles"].size():
+		var tiles: Array = best["tiles"][i]
+		var t := _make_town(map, tiles[0], tiles)
+		_econ_restore(t, best["econ"][i])
+		made.append(t)
+
+
+## Archetypes (start_allowed ones) and economies for the starting towns, then
+## WorldMap.ensure_makes_wanted.
+static func _roll_start_economy(map: WorldMap, made: Array[Town]) -> void:
+	var archs := []
+	for t in made:
+		archs.append(pick_archetype(map, t, true))
+	_roll_economies(map, made, archs)
+	map.ensure_makes_wanted()
+
+
+## The best starter route among `towns` (costs from _pair_costs): for every pair where town a
+## makes r (or turns it out of a process) and town b wants r (or processes it): {ok, cheap, a, b,
+## res, cost, tiles, value, need}. cost = track (cheapest path) + 2 × costs.station + 2 ×
+## costs.platform + costs.train; cheap = cost <= towns.start_budget_share × the smallest start
+## money (config and difficulty presets). value = min(a's yearly batch, b's yearly want) × price
+## (smallest trade.price_multiplier) × distance bonus × b's sale multiplier; need =
+## towns.start_min_income_factor × (the highest year 1 tax + the route's year 1 upkeep). ok = cheap
+## and value >= need. {} when no pair trades at all.
+static func _starter_route(towns: Array[Town], costs: Dictionary) -> Dictionary:
+	var budget: float = Config.num("towns.start_budget_share") * float(_preset_values("start_money").min())
+	var fixed := 2 * Config.integer("costs.station") + 2 * Config.integer("costs.platform") + Config.integer("costs.train")
+	var tax: float = _preset_values("tax.base").max()
+	var price_mult: float = _preset_values("trade.price_multiplier").min()
+	var factor := Config.num("towns.start_min_income_factor")
+	var best := {}
+	for i in towns.size():
+		var a := towns[i]
+		var makes := _yearly_makes(a)
+		for j in towns.size():
+			if i == j:
+				continue
+			var b := towns[j]
+			var wants := _yearly_wants(b)
+			var pc: Dictionary = costs.get(Vector2i(mini(i, j), maxi(i, j)), {"cost": _INF, "tiles": 0})
+			for r: int in makes:
+				if not wants.has(r):
+					continue
+				var reachable: bool = int(pc["cost"]) < _INF
+				var cost: int = int(pc["cost"]) + fixed if reachable else _INF
+				var upkeep := Config.num("upkeep.train") + 2 * Config.num("upkeep.station") \
+						+ int(pc["tiles"]) * Config.num("upkeep.track_tile")
+				var value := mini(int(makes[r]), int(wants[r])) * float(Config.resources[r]["price"]) * price_mult \
+						* GameData.distance_bonus(a.center, b.center) * b.income_multiplier()
+				var need := factor * (tax + upkeep)
+				var cheap: bool = reachable and cost <= budget
+				var route := {"ok": cheap and value >= need, "cheap": cheap, "a": a.name, "b": b.name,
+					"res": GameData.res_name(r), "cost": cost, "tiles": int(pc["tiles"]),
+					"value": roundi(value), "need": roundi(need), "budget": roundi(budget)}
+				if best.is_empty() or _better_route(route, best):
+					best = route
+	return best
+
+
+## Whether starter route x beats y: passing first, then cheap enough, then more value per cost.
+static func _better_route(x: Dictionary, y: Dictionary) -> bool:
+	if x.is_empty():
+		return false
+	if y.is_empty():
+		return true
+	for key in ["ok", "cheap"]:
+		if bool(x.get(key, false)) != bool(y.get(key, false)):
+			return bool(x.get(key, false))
+	return float(x["value"]) / maxf(1.0, float(x["cost"])) > float(y["value"]) / maxf(1.0, float(y["cost"]))
+
+
+## res -> units per year the town makes (products and process outputs).
+static func _yearly_makes(t: Town) -> Dictionary:
+	var out := t.production.duplicate()
+	for p: Dictionary in t.processes:
+		out[int(p["output"])] = int(out.get(int(p["output"]), 0)) + int(p["per_year"])
+	return out
+
+
+## res -> units per year the town takes (yearly wants and process inputs).
+static func _yearly_wants(t: Town) -> Dictionary:
+	var out := t.demand_cap.duplicate()
+	for p: Dictionary in t.processes:
+		for r: int in p["inputs"]:
+			out[r] = int(out.get(r, 0)) + int(p["per_year"])
+	return out
+
+
+## The values of config key `key` in the config files (as loaded now) and in every difficulty preset
+## that overrides it.
+static func _preset_values(key: String) -> Array:
+	var out := [Config.num(key)]
+	var presets: Dictionary = Config.difficulty_data().get("presets", {})
+	for p: Dictionary in presets.values():
+		var ov: Dictionary = p.get("overrides", {})
+		if ov.has(key):
+			out.append(float(ov[key]))
+	return out
+
+
+## Cheapest buildable track between every pair of `towns`: Vector2i(i, j) (i < j) -> {cost (sum of
+## WorldMap.track_cost over the path; _INF when unreachable), tiles (path length)}, from a tile next
+## to town i to a tile next to town j (_town_edge). One Dijkstra per town, cut off at the track
+## budget of a starter route (_starter_route: budget minus stations, platforms and train), so pairs
+## farther than that count as unreachable.
+static func _pair_costs(map: WorldMap, towns: Array[Town]) -> Dictionary:
+	var out := {}
+	var budget: float = Config.num("towns.start_budget_share") * float(_preset_values("start_money").min())
+	var max_track := int(budget) - 2 * Config.integer("costs.station") - 2 * Config.integer("costs.platform") \
+			- Config.integer("costs.train")
+	for i in towns.size() - 1:
+		var d := _track_dijkstra(map, towns[i], maxi(0, max_track))
+		var dist: PackedInt32Array = d["dist"]
+		var steps: PackedInt32Array = d["steps"]
+		for j in range(i + 1, towns.size()):
+			var best := {"cost": _INF, "tiles": 0}
+			for c in _town_edge(map, towns[j]):
+				var id := Hex.id(c)
+				if dist[id] < int(best["cost"]):
+					best = {"cost": dist[id], "tiles": steps[id]}
+			out[Vector2i(i, j)] = best
+	return out
+
+
+## Land tiles next to town t that can hold track (where its station and first track would go).
+static func _town_edge(map: WorldMap, t: Town) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for tc in t.tiles:
+		for n in Hex.neighbors(tc):
+			if n not in out and Hex.in_bounds(n) and not map.town_at.has(n) and map.is_land(n) and map.can_hold_track(n):
+				out.append(n)
+	return out
+
+
+## Dijkstra over every tile that can hold track, starting on the tiles next to `src` (_town_edge),
+## a tile costing WorldMap.track_cost: {dist: PackedInt32Array (cell id -> path cost, _INF if
+## unreachable), steps: PackedInt32Array (tiles on that path)}. Stops once paths cost more than
+## `max_cost` (farther cells stay _INF, i.e. too expensive for a starter route).
+static func _track_dijkstra(map: WorldMap, src: Town, max_cost := _INF) -> Dictionary:
+	var n := Hex.W * Hex.H
+	var dist := PackedInt32Array()
+	dist.resize(n)
+	dist.fill(_INF)
+	var steps := PackedInt32Array()
+	steps.resize(n)
+	var heap: Array[Vector2i] = []  # (cost, cell id), a binary min-heap on x
+	for c in _town_edge(map, src):
+		var id := Hex.id(c)
+		var w := map.track_cost(c)
+		if w < dist[id]:
+			dist[id] = w
+			steps[id] = 1
+			_heap_push(heap, Vector2i(w, id))
+	while not heap.is_empty():
+		var top := _heap_pop(heap)
+		if top.x > max_cost:
+			break  # everything left costs more than any route that could pass
+		if top.x > dist[top.y]:
+			continue
+		for nb in Hex.neighbors(Hex.cell(top.y)):
+			if not map.can_hold_track(nb):
+				continue
+			var nid := Hex.id(nb)
+			var nd := top.x + map.track_cost(nb)
+			if nd < dist[nid]:
+				dist[nid] = nd
+				steps[nid] = steps[top.y] + 1
+				_heap_push(heap, Vector2i(nd, nid))
+	return {"dist": dist, "steps": steps}
+
+
+static func _heap_push(heap: Array[Vector2i], v: Vector2i) -> void:
+	heap.append(v)
+	var i := heap.size() - 1
+	while i > 0:
+		var p := (i - 1) >> 1
+		if heap[p].x <= heap[i].x:
+			break
+		var tmp := heap[p]
+		heap[p] = heap[i]
+		heap[i] = tmp
+		i = p
+
+
+static func _heap_pop(heap: Array[Vector2i]) -> Vector2i:
+	var top := heap[0]
+	var last: Vector2i = heap.pop_back()
+	if heap.is_empty():
+		return top
+	heap[0] = last
+	var i := 0
+	var size := heap.size()
+	while true:
+		var l := 2 * i + 1
+		var r := l + 1
+		var m := i
+		if l < size and heap[l].x < heap[m].x:
+			m = l
+		if r < size and heap[r].x < heap[m].x:
+			m = r
+		if m == i:
+			break
+		var tmp := heap[m]
+		heap[m] = heap[i]
+		heap[i] = tmp
+		i = m
+	return top
+
+
+## A copy of the town's rolled economy (archetype, shape, goods, processes) for _econ_restore.
+static func _econ_snapshot(t: Town) -> Dictionary:
+	return {"archetype": t.archetype, "shape": t.shape, "production": t.production.duplicate(),
+		"stock": t.stock.duplicate(), "demand": t.demand.duplicate(), "demand_year": t.demand_year.duplicate(),
+		"demand_cap": t.demand_cap.duplicate(), "permanent": t.permanent.duplicate(),
+		"base_production": t.base_production.duplicate(), "processes": t.processes.duplicate(true)}
+
+
+static func _econ_restore(t: Town, s: Dictionary) -> void:
+	t.archetype = s["archetype"]
+	t.shape = s["shape"]
+	t.production = s["production"]
+	t.stock = s["stock"]
+	t.demand = s["demand"]
+	t.demand_year = s["demand_year"]
+	t.demand_cap = s["demand_cap"]
+	t.permanent = s["permanent"]
+	t.base_production = s["base_production"]
+	t.processes = s["processes"]
+
+
+## count town sites within towns.start_radius of the map centre (the radius widens if the centre is
+## mostly water), at least towns.min_spacing apart (random: each call may give other sites).
+static func _pick_start_sites(map: WorldMap, count: int) -> Array[Vector2i]:
+	var mid := Vector2i(Hex.W / 2, Hex.H / 2)
+	var spacing := Config.integer("towns.min_spacing")
 	var picked: Array[Vector2i] = []
 	var radius := Config.integer("towns.start_radius")
 	while radius <= maxi(Hex.W, Hex.H):
@@ -250,38 +534,51 @@ static func _start_towns(map: WorldMap) -> void:
 		if picked.size() >= count:
 			break
 		radius += 4
-	# Roles: rolled per town, but the start always has at least one consumer and one producer.
-	var roles: Array[int] = []
-	for c in picked:
-		roles.append(Town.Role.PRODUCER if randf() < Config.num("town.producer_chance") else Town.Role.CONSUMER)
-	if roles.size() >= 2:
-		if roles.all(func(r: int) -> bool: return r == roles[0]):
-			var flip := randi() % roles.size()
-			roles[flip] = Town.Role.CONSUMER if roles[0] == Town.Role.PRODUCER else Town.Role.PRODUCER
-	var made: Array[Town] = []
-	for i in picked.size():
-		made.append(_make_town(map, picked[i]))
-	# Re-roll the whole batch until every made good is wanted by another town.
-	for attempt in 30:
-		_roll_economies(map, made, roles)
-		map.ensure_makes_wanted()
-		if map.unmet_makes().is_empty() or not Config.value("town.ensure_makes_wanted"):
-			break
-	map.ensure_makes_wanted()
+	return picked
 
 
-## Two-pass economy roll for a batch of freshly placed towns. Pass 1 rolls every town's
-## products (roles[i], or a random role if roles[i] < 0). Pass 2 rolls the wants from the goods
-## that exist (map.wantable_goods); `forced_want` goes to the first town only. Retries the batch
-## (same roles) up to 10 times until every town has at least one want, then accepts.
-static func _roll_economies(map: WorldMap, towns: Array[Town], roles: Array, forced_want := -1, new_towns := false) -> void:
+## An archetype id for `town` (config town_archetypes), drawn by weight among the enabled ones it
+## qualifies for: min_year <= map.year, start_allowed when `start`, the nearest other town at least
+## spawn_min_distance hexes away, and for a factory (shape "process") a recipe it could run
+## (Town.factory_options). "normal" when none qualifies.
+static func pick_archetype(map: WorldMap, town: Town, start := false) -> String:
+	var ids: Array[String] = []
+	var weights: Array[float] = []
+	var near := map.nearest_town(town.center, town)
+	var near_d := Hex.distance(near.center, town.center) if near != null else 1 << 20
+	for id in Town.archetype_ids():
+		var c := Town.archetype_cfg(id)
+		if not bool(c.get("enabled", true)) or float(c.get("weight", 1.0)) <= 0.0:
+			continue
+		if map.year < int(c.get("min_year", 1)) or (start and not bool(c.get("start_allowed", true))):
+			continue
+		if near_d < int(c.get("spawn_min_distance", 0)):
+			continue
+		if str(c.get("shape", "any")) == "process" and Town.factory_options(map).is_empty():
+			continue
+		ids.append(id)
+		weights.append(float(c.get("weight", 1.0)))
+	if ids.is_empty():
+		return "normal"
+	return ids[Upgrades._pick(weights)]
+
+
+## Two-pass economy roll for a batch of freshly placed towns. Pass 1 rolls every town's start shape
+## and products for its archetype (archs[i]; "" keeps the town's current one), and a factory's
+## process (a factory with no recipe left becomes "normal"). Pass 2 rolls the wants from the goods
+## that may be wanted (map.wantable_goods); `forced_want` goes to the first town only. Retries the
+## batch up to 10 times until every town whose shape has wants got at least one, then accepts.
+static func _roll_economies(map: WorldMap, towns: Array[Town], archs: Array, forced_want := -1, new_towns := false) -> void:
 	for attempt in 10:
 		for i in towns.size():
-			towns[i].roll_makes(int(roles[i]) if i < roles.size() else -1)
+			towns[i].roll_makes(str(archs[i]) if i < archs.size() else "")
+		for t in towns:
+			if t.is_factory() and not t.roll_process(Town.factory_options(map)):
+				t.roll_makes("normal")
 		var available := map.wantable_goods()
 		for i in towns.size():
 			towns[i].roll_wants(available, forced_want if i == 0 else -1, new_towns)
-		if new_towns or towns.all(func(t: Town) -> bool: return not t.demand.is_empty()):
+		if towns.all(func(t: Town) -> bool: return t.base_wants() == 0 or not t.demand.is_empty()):
 			break
 
 
@@ -295,14 +592,18 @@ static func has_trade_pair(towns: Array) -> bool:
 
 
 ## Adds up to n towns, each about GameData.town_distance hexes from its nearest town (usually
-## close), at least map.town_min_spacing from every town and towns.station_clearance from the
-## given station cells, never on track or stations. Returns the towns made (fewer than n if the
-## map has no room left).
-static func add_towns(map: WorldMap, n: int, stations: Array = []) -> Array[Town]:
+## close), at least towns.min_spacing from every town and towns.station_clearance from the
+## given station cells, never on track or stations. `year` (> 0) is the game year the towns appear
+## in (stored in map.year; it decides the archetypes and wantable goods). Each gets an archetype
+## (pick_archetype: outposts only where the nearest town is far, factories from their min_year).
+## Returns the towns made (fewer than n if the map has no room left).
+static func add_towns(map: WorldMap, n: int, stations: Array = [], year := -1) -> Array[Town]:
 	var made: Array[Town] = []
+	if year > 0:
+		map.year = year
 	if n <= 0:
 		return made
-	var spacing := Config.integer("map.town_min_spacing")
+	var spacing := Config.integer("towns.min_spacing")
 	var clearance := Config.integer("towns.station_clearance")
 	var sites: Array[Vector2i] = []
 	var near := PackedInt32Array()  # distance from each site to its nearest town centre
@@ -333,8 +634,11 @@ static func add_towns(map: WorldMap, n: int, stations: Array = []) -> Array[Town
 		for i in sites.size():
 			near[i] = mini(near[i], Hex.distance(sites[i], chosen))
 	if not made.is_empty():
+		var archs := []
+		for t in made:
+			archs.append(pick_archetype(map, t))
 		# The first new town must want the product the first tier 2 town gained (kept if no site fits).
-		_roll_economies(map, made, [], map.pending_want, true)
+		_roll_economies(map, made, archs, map.pending_want, true)
 		map.pending_want = -1
 		map.ensure_makes_wanted(made)
 	return made
@@ -354,23 +658,27 @@ static func _site_ok(map: WorldMap, c: Vector2i) -> bool:
 	return land >= 5
 
 
-## Builds a town on c plus 2-4 free land neighbours and rolls its flag. The economy is rolled
-## afterwards for the whole batch (_roll_economies).
-static func _make_town(map: WorldMap, c: Vector2i) -> Town:
+## Builds a town on c plus 2-4 free land neighbours (or exactly `given` tiles, c first, when set:
+## rebuilding a kept candidate) and rolls its flag. The economy is rolled afterwards for the whole
+## batch (_roll_economies).
+static func _make_town(map: WorldMap, c: Vector2i, given: Array = []) -> Town:
 	var town := Town.new()
 	town.center = c
 	town.name = _unique_name(map.used_names)
 	town.flag = TownFlag.roll(map.used_flags)
 	var tiles: Array[Vector2i] = [c]
-	var ns := Hex.neighbors(c)
-	ns.shuffle()
-	var extra := 2 + randi() % 3
-	for nb in ns:
-		if extra == 0:
-			break
-		if map.is_land(nb) and not map.town_at.has(nb) and map.is_tile_free.call(nb):
-			tiles.append(nb)
-			extra -= 1
+	if not given.is_empty():
+		tiles.assign(given)
+	else:
+		var ns := Hex.neighbors(c)
+		ns.shuffle()
+		var extra := 2 + randi() % 3
+		for nb in ns:
+			if extra == 0:
+				break
+			if map.is_land(nb) and not map.town_at.has(nb) and map.is_tile_free.call(nb):
+				tiles.append(nb)
+				extra -= 1
 	map.add_town(town, tiles, WorldMap.SRC_TOWN_CENTER.pick_random())
 	return town
 

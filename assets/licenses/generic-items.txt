@@ -19,3 +19,6 @@
 
 	Follow on Twitter for updates:
 	@KenneyWings
+
+	Also used (v0.2.11, in assets/icons/, unmodified, from PNG/Colored/):
+	genericItem_color_118.png (glass)

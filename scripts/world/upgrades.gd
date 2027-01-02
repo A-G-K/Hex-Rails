@@ -3,18 +3,23 @@ extends RefCounted
 ## Town level-up upgrades (v0.2.9). When a town's level bar is full (Town.can_level_up), the
 ## player levels it up and picks one of `town_upgrades.choices` different upgrades drawn from the
 ## pool in config `town_upgrades` (weighted, each with enabled / repeatable / min_level / value):
-## factories, growth, taxation, efficient_transport, stock_exchange, streamline, luxury. The effects
-## are multipliers on Town (production / want / income / fill) plus, for luxury, a new tier 2 (or
-## tier 3) product for the town itself (nearby towns then want it, WorldMap.ensure_makes_wanted).
+## factories, growth, taxation, efficient_transport, stock_exchange, streamline, luxury (off since
+## v0.2.11), processing, all_tracks, local_produce. The effects are multipliers on Town (production /
+## want / income / fill / load times), local produce (Town.tick), a want turned into a process
+## (processing: Town.convert_to_process; nearby towns then want the output,
+## WorldMap.ensure_makes_wanted) plus, for luxury, a new tier 2 (or tier 3) product for the town
+## itself. Every level-up also adds a make or a want (Town.add_level_good, v0.2.11).
 ## Main holds one (`Main.upgrades`).
 
-const IDS: Array[String] = ["factories", "growth", "taxation", "efficient_transport", "stock_exchange", "streamline", "luxury"]
+const IDS: Array[String] = ["factories", "growth", "taxation", "efficient_transport", "stock_exchange", "streamline",
+	"luxury", "processing", "all_tracks", "local_produce"]
 
 
 ## The offers for `town`'s pending level: town.level_offers when already rolled (so reopening the
 ## panel shows the same ones), else up to `n` different eligible upgrades drawn by weight, stored
 ## in town.level_offers and returned. Offer: {id, town, title, text} plus {res} (the good it will
-## make) for luxury and {makes: Array[int]} (the goods the player may keep) for streamline. [] when the town can't
+## make) for luxury, {makes: Array[int]} (the goods the player may keep) for streamline and
+## {options: Array of {inputs: Array[int], output}} (Town.processing_options) for processing. [] when the town can't
 ## level up or nothing is eligible.
 func roll_level_offers(town: Town, map: WorldMap, n: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -59,11 +64,22 @@ func _make_offer(id: String, town: Town, map: WorldMap) -> Dictionary:
 		"factories":
 			if town.production.is_empty():
 				return {}
-		"growth", "efficient_transport":
+		"growth":
+			if town.demand.is_empty() and town.processes.is_empty():
+				return {}
+		"efficient_transport":
+			if town.demand.is_empty() and town.processes.is_empty():
+				return {}
+		"local_produce":
 			if town.demand.is_empty():
 				return {}
-		"taxation", "stock_exchange":
+		"taxation", "stock_exchange", "all_tracks":
 			pass
+		"processing":
+			var options := town.processing_options()
+			if options.is_empty():
+				return {}
+			o["options"] = options
 		"streamline":
 			if town.upgrade_count("streamline") > 0 \
 					or town.production.size() < Config.integer("town_upgrades.streamline.min_makes"):
@@ -87,10 +103,11 @@ func _make_offer(id: String, town: Town, map: WorldMap) -> Dictionary:
 
 ## Applies a picked level-up offer: false (nothing changes) if the town can't level up or the
 ## offer is invalid (streamline needs `keep_res` in offer.makes; luxury needs room for the product
-## and a good the town doesn't make or want yet). Else the bar pays for the level
+## and a good the town doesn't make or want yet; processing needs `keep_res` = the chosen option's
+## output, or -1 when it has only one option). Else the bar pays for the level
 ## (level_progress −= level_needed()), the level rises, the effect applies, the id joins
-## upgrades_taken, level_offers clears, and town.grew(step) (houses, ensure_makes_wanted) and
-## town.changed fire.
+## upgrades_taken, the town gains a make or a want (Town.add_level_good, see town.last_level_gain),
+## level_offers clears, and town.grew(step) (houses, ensure_makes_wanted) and town.changed fire.
 func apply_level(offer: Dictionary, keep_res := -1) -> bool:
 	var town: Town = offer.get("town")
 	if town == null or not is_instance_valid(town) or not town.can_level_up():
@@ -100,7 +117,15 @@ func apply_level(offer: Dictionary, keep_res := -1) -> bool:
 		return false
 	var map: WorldMap = town.map
 	var lux_res := -1
+	var process := {}
 	match id:
+		"processing":
+			var options: Array = offer.get("options", [])
+			for opt: Dictionary in options:
+				if int(opt["output"]) == keep_res or (keep_res < 0 and options.size() == 1):
+					process = opt
+			if process.is_empty() or not process["inputs"].all(func(i: int) -> bool: return town.demand.has(i)):
+				return false
 		"streamline":
 			if keep_res not in offer.get("makes", []) or not town.production.has(keep_res):
 				return false
@@ -125,6 +150,10 @@ func apply_level(offer: Dictionary, keep_res := -1) -> bool:
 			if map != null and GameData.tier(lux_res) == 2:
 				map.claim_first_tier2()  # keep the flag consistent
 			# town.grew below runs WorldMap.ensure_makes_wanted: nearby towns start wanting it.
+		"processing":
+			town.convert_to_process(process["inputs"], int(process["output"]))
+			# town.grew below runs WorldMap.ensure_makes_wanted: nearby towns start wanting the output.
+	town.add_level_good()
 	town.level_offers.clear()
 	town.grew.emit(_growth_step(town.level))
 	town.changed.emit()
@@ -149,6 +178,9 @@ static func title(id: String) -> String:
 		"stock_exchange": return "Stock exchange"
 		"streamline": return "Streamline production"
 		"luxury": return "Luxury products"
+		"processing": return "Processing"
+		"all_tracks": return "All tracks lead to here"
+		"local_produce": return "Local produce"
 	return id.capitalize()
 
 
@@ -175,7 +207,29 @@ static func describe(offer: Dictionary) -> String:
 			if r < 0:
 				return "Starts making a new rare good. Nearby towns will want it."
 			return "Starts making %s (tier %d). Nearby towns will want it." % [GameData.res_name(r), GameData.tier(r)]
+		"processing":
+			var options: Array = offer.get("options", [])
+			if options.size() == 1:
+				var opt: Dictionary = options[0]
+				return "Turns its %s into %s for pick-up (still paid for). Nearby towns will want it." % [
+					_names(opt["inputs"]), GameData.res_name(int(opt["output"]))]
+			return "Turns one of its wants into a new good for pick-up (you pick; still paid for). Nearby towns will want it."
+		"all_tracks":
+			return "Trains load and unload here %d%% faster." % roundi(Config.num("town_upgrades.all_tracks.value") * 100)
+		"local_produce":
+			var secs := Config.num("town_upgrades.local_produce.seconds")
+			var per := "minute" if is_equal_approx(secs, 60.0) else "%ds" % roundi(secs)
+			return "Makes %s%% of each want itself every %s (fills the level bar, earns nothing)." % [
+				_num_text(Config.num("town_upgrades.local_produce.value") * 100), per]
 	return ""
+
+
+## "Grain" or "Glass + Tools".
+static func _names(res_list: Array) -> String:
+	var parts := PackedStringArray()
+	for r in res_list:
+		parts.append(GameData.res_name(int(r)))
+	return " + ".join(parts)
 
 
 static func _num_text(v: float) -> String:

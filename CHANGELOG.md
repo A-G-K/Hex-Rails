@@ -3,6 +3,27 @@
 Player-facing summary per version. The detailed log (files, old → new values) is in `WORK.md`; the design spec is
 `IMPLEMENTATION.md`.
 
+## v0.2.11 (2027-01-02)
+
+- **Towns have types:** agriculture, forester, mining, dense, trading, outpost, normal, and factory towns from year 2.
+  Towns start small (they make 2 goods, make 1, or want 1), and each level-up adds something they make or want.
+  Picking goods up from a town now fills its level bar too.
+- **Processing upgrade:** a town turns a good it wants into a finished one (wheat into bread, iron into tools) and
+  keeps it in its own stock to sell. Tier 2 wants only appear from year 2, once some town can process them; tier 3
+  needs two different tier 2 goods and enough tier 2 towns. New goods: stone, bread, bricks and glass (bread has a
+  temporary icon).
+- **New upgrades:** "All tracks lead to here" makes loading and unloading 80% faster; "Local produce" makes 2% of
+  the town's wants every minute and fills its level bar.
+- **Safer starts:** every new game has at least one pair of towns where one makes what the other wants, close enough
+  to connect with the starting money and pay the first year's tax.
+- **Line edits:** after you edit a line, its trains adapt and slowly pass each other instead of crashing. If the line
+  can't run without collisions, a warning says where, and the line shows a "!".
+- **Stations:** after placing a station, hint pills show where to click to add a platform. Trains use the furthest
+  free platform of a station.
+- **Drawing lines:** clicking the last point again finishes the line.
+- **Town tooltip:** more padding, less crowded, and it no longer grows to cover the screen.
+- Towns are at least 12 tiles apart. Costs: track 40, station 500, platform 100, train 1000.
+
 ## v0.2.10 (2026-12-31)
 
 - **Stations with platforms:** a station is now a building; once placed it stays selected and pulsing arrows add

@@ -2,7 +2,8 @@ class_name NewTownBanner
 extends PanelContainer
 ## A year-start showcase banner (Hud.show_new_town_banner, driven by Main). By default the new-town
 ## banner (node NewTownBanner): a big gold "A NEW TOWN APPEARED" title, the town's flag and name, and
-## small Makes (green) / Wants (orange) icon rows. `opts` turns it into another town banner:
+## its archetype ("Factory town", v0.2.11), small Makes (green) / Wants (orange) icon rows and a
+## "Process [in] → [out]" row per process (factory towns). `opts` turns it into another town banner:
 ## {name, title, color, body (a line under the name), change_lines ([{res, color, text}]: one icon +
 ## coloured text row each, instead of the Makes / Wants rows)}.
 ## `changes_banner(entry, cb)` builds the year-start town-changes one (TownChangeBanner), and
@@ -70,8 +71,18 @@ func _init(t: Town, on_done: Callable, opts := {}) -> void:
 	elif opts.get("wants_only", false):
 		_goods_row(col, "Wants", t.demand_cap.keys(), UiKit.DROPOFF_COLOR)
 	else:
+		# The new-town banner: its archetype ("Mining town"), then makes / wants / processes.
+		var kind := UiKit.label("%s town" % t.archetype_name(), 18, accent.lightened(0.3))
+		kind.name = "Archetype"
+		kind.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(kind)
 		_goods_row(col, "Makes", t.production.keys(), UiKit.PICKUP_COLOR)
 		_goods_row(col, "Wants", t.demand.keys(), UiKit.DROPOFF_COLOR)
+		for p: Dictionary in t.processes:
+			var row := UiKit.process_row(p, "")
+			row.name = "ProcessRow"
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			col.add_child(row)
 	_ignore_mouse(col)
 	modulate.a = 0.0
 

@@ -41,6 +41,8 @@ extends Node
 ## has a tile in the block or still heads for its entry tile. Two trains each waiting for the other
 ## with no way out are forced on (force_pair): they ignore each other's tiles and blocks until their
 ## locomotives meet, then collide (Train._collide; note_collision plays the clank once per pair).
+## In the adapt window after a feasible line edit (v0.2.11, Train.begin_adapt, LineConflicts) such a
+## pair is soft: the two pass through each other slowly instead (soft_forced, passing).
 
 const NO_CELL := Vector2i(-1, -1)
 
@@ -136,6 +138,12 @@ func update(delta := 0.0) -> void:
 			_forced.erase(k)
 			continue
 		f["age"] += delta
+		if f.get("soft", false) and _shares(occ[fa], occ[fb]) and not f.get("slowed", false):
+			# Adapt-window pass: like a pass pair, both keep passing speed for passing_min_seconds.
+			f["slowed"] = true
+			var secs := Config.num("train.passing_min_seconds")
+			_slow[fa] = maxf(_slow.get(fa, 0.0), secs)
+			_slow[fb] = maxf(_slow.get(fb, 0.0), secs)
 		# Dropped once the two no longer touch or head into each other (e.g. one got away).
 		if f["age"] > 1.0 and not _shares(occ[fa], occ[fb]) \
 				and not fa.heads_for_any(occ[fb]) and not fb.heads_for_any(occ[fa]):
@@ -278,9 +286,10 @@ func _key(a: Train, b: Train) -> String:
 	return "%d_%d" % [mini(x, y), maxi(x, y)]
 
 
-## Trains a and b are passing through each other: the one-train-per-tile rule is lifted between them.
+## Trains a and b are passing through each other: the one-train-per-tile rule is lifted between them
+## (a pass pair, or a soft forced pair in the adapt window, see force_pair).
 func passing(a: Train, b: Train) -> bool:
-	return _pairs.has(_key(a, b))
+	return _pairs.has(_key(a, b)) or soft_forced(a, b)
 
 
 ## `same_way`: the pass breaks an all-same-way deadlock (a follower passing the train ahead), so
@@ -499,10 +508,13 @@ func _has_tile_in_block(tiles: Dictionary, id: int) -> bool:
 
 ## Trains a and b are deadlocked with no way out: both drive on, ignoring each other's tiles and
 ## blocks (only each other's), until their locomotives meet (Train._move) and they collide.
+## Adapt window (v0.2.11): when a or b is adapting after a feasible line edit (Train.is_adapting),
+## the pair is "soft": it ignores each other the same way, but passes through slowly (passing() is
+## true, Train._move doesn't collide) instead of colliding. The flag is fixed when the pair forms.
 func force_pair(a: Train, b: Train) -> bool:
 	var k := _key(a, b)
 	if not _forced.has(k):
-		_forced[k] = {"a": a, "b": b, "age": 0.0}
+		_forced[k] = {"a": a, "b": b, "age": 0.0, "soft": a.is_adapting() or b.is_adapting()}
 	_waits.erase(a)
 	if _waits.get(b) == a:
 		_waits.erase(b)
@@ -511,6 +523,14 @@ func force_pair(a: Train, b: Train) -> bool:
 
 func forced(a: Train, b: Train) -> bool:
 	return not _forced.is_empty() and _forced.has(_key(a, b))
+
+
+## Whether a and b are a soft forced pair (force_pair in the adapt window): they pass, not collide.
+func soft_forced(a: Train, b: Train) -> bool:
+	if _forced.is_empty():
+		return false
+	var f: Dictionary = _forced.get(_key(a, b), {})
+	return f.get("soft", false)
 
 
 ## The train t is forced on with (force_pair), or null.

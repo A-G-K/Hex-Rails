@@ -1,0 +1,136 @@
+{
+	"_notes": "Towns: map size and town spacing, new-town spawning, town behaviour (wants, makes, consumption), levels, archetypes and must-have contracts (quota).",
+
+	"map": {
+		"width": 96,
+		"height": 96,
+		"_notes": "town_count is the most towns the map can hold; the game starts with towns.start_count and adds more each year.",
+		"town_count": 30,
+		"_notes_terrain": "Terrain, rivers and product gradient maps are generated from data/mapgen.json (read as Config 'mapgen.*')."
+	},
+
+	"towns": {
+		"_notes": [
+			"The game starts with start_count towns within start_radius hexes of the map centre (with a starter route, see below).",
+			"New towns appear at each paid year end, earned by goods SOLD to towns (units, all game). The n-th new town needs a cumulative",
+			"goods_threshold_base * (goods_threshold_growth^n - 1) / (goods_threshold_growth - 1) units sold: with 100 and 1.5 that is 100, 250, 475, 813, ...",
+			"A year end adds every town earned so far that has not appeared yet, up to max_per_year, and never beyond map.town_count (fewer when no site fits).",
+			"Each new town sits about d hexes from its nearest town: d = min_distance + (max_distance - min_distance) * random^near_bias,",
+			"so a higher near_bias means closer towns. New town centres stay at least station_clearance hexes from stations (more than trade.station_town_radius + 1, so no existing station ends up in a new town's catchment).",
+			"min_spacing (v0.2.11, was map.town_min_spacing 9): town centres (starting and new towns) are at least this many hexes apart. Keep min_distance >= min_spacing and start_radius big enough for start_count towns that far apart.",
+			"Starter route (v0.2.11 follow-up 1): the starting towns must include a pair (town A makes a good, town B wants it; processes count) whose route (1) costs at most start_budget_share x the smallest start_money of the config and every difficulty preset: the cheapest buildable track between a tile next to A and a tile next to B (costs.track + terrain extras per tile) + 2 stations + 2 platforms + 1 train; and (2) earns in a year at least start_min_income_factor x (the highest year 1 tax of config and presets + the route's year 1 upkeep: 1 train, 2 stations, its track tiles). A year's earning = min(A's yearly batch, B's yearly want) x price (the smallest trade.price_multiplier) x distance bonus x B's sale multiplier.",
+			"If no pair passes, the archetypes and economies are re-rolled up to start_economy_attempts times, then new sites are picked (up to start_site_attempts times, each with its own economy re-rolls). If nothing ever passes, the best candidate found is kept (cheap enough first, then the most income per cost) and a warning is printed."
+		],
+		"min_spacing": 12,
+		"start_budget_share": 0.8,
+		"start_min_income_factor": 1.0,
+		"start_economy_attempts": 15,
+		"start_site_attempts": 10,
+		"start_count": 3,
+		"start_radius": 16,
+		"goods_threshold_base": 100,
+		"goods_threshold_growth": 1.5,
+		"max_per_year": 3,
+		"min_distance": 12,
+		"max_distance": 28,
+		"near_bias": 2.5,
+		"station_clearance": 5
+	},
+
+	"town": {
+		"_notes": [
+			"v0.2.11: every town has an archetype (town_archetypes) instead of consumer / producer. start_shapes: a new town (starting or later) starts small with one of these shapes, drawn by weight: makes_2 (makes 2 goods, no wants), makes_1 (makes 1 good), wants_1 (wants 1 good). The archetype's 'shape' may restrict or replace it (see town_archetypes).",
+			"level_up_make_chance: every level-up (on top of the picked upgrade) also gives the town 1 more good: a make with this chance (drawn from its archetype's makes_pool), else a want (from the goods that may be wanted); the other kind when the first has no room or no good left. Factory towns gain nothing.",
+			"tier3_min_tier2_towns: a tier 3 good may be wanted only once at least this many towns make or process tier 2 goods, including both of its inputs. Tier 2 goods may be wanted from year 2, when some town processes them or wants their input (could process it). Starting towns want tier 1 goods only.",
+			"A town's yearly demand quota for a resource is rolled from that resource's production_per_year range times 0.6-1.1 (whole units, at least 1) times its archetype's want_amount_factor; demand is refilled to the quota at year end and does not regrow in between. Produced stock is the town's yearly batch, refilled at year end (see Town.refill_demand).",
+			"consume_batch_seconds: every this many seconds of game time a town buys from its shared inventory, best-paid good first. EACH stored good it still wants sells n = min(stored, wanted, max(consume_min, round(stored * share))), where share = lerp(0, consume_max_share, clamp((wanted - consume_want_low) / (consume_want_high - consume_want_low), 0, 1)) and wanted = what is left of the town's yearly want. So 64 stored with 128+ wanted sells 32 at a time; a small want sells consume_min.",
+			"amount_step: yearly production and demand quotas, and the stock batch, are whole multiples of this many units (quotas at least one step).",
+			"Towns stay constant: at year end every want and product refills to the same yearly amount (no growth). New wants and products get a fresh roll. The inventory carries over.",
+			"growth: houses built per level (v0.2.9: levels come from the level bar, see town_level / town_upgrades).",
+			"growth_far_want_chance: when an upgrade gives a town a new product, the chance that a town in the farthest third (from the producer) that neither makes nor wants it gets a permanent want for it; otherwise ensure_makes_wanted picks the nearest town.",
+			"ensure_makes_wanted: when true, every resource some town makes is wanted by at least one other town (WorldMap.ensure_makes_wanted adds a permanent want to a town that neither makes nor wants it; run after generation, after each new town and after growth).",
+			"makes_wanted_min: per tier (\"1\", \"2\", \"3\"), how many other towns must want each good some town makes; ensure_makes_wanted adds permanent wants until it holds (only while ensure_makes_wanted is true). Tier 2 goods: 2 wanting towns.",
+			"wants_only_existing: when true, a town only ever wants goods some town makes (generation rolls every town's products first, then its wants from the goods that exist; growth wants and new towns follow the same rule). When false, wants are rolled from all tier 1 goods as before.",
+			"max_makes / max_wants / max_goods: caps on a town's goods: at most max_makes products, max_wants wants and max_goods of both together. Rolls, upgrades (only offered to towns with room for a product), ensure_makes_wanted, far wants and the next-new-town want all respect them.",
+			"OBSOLETE (kept until the code that reads them is updated): demand_change_seconds, demand_changes."
+		],
+		"start_shapes": { "makes_2": 1.0, "makes_1": 1.0, "wants_1": 1.0 },
+		"level_up_make_chance": 0.5,
+		"tier3_min_tier2_towns": 2,
+		"amount_step": 20,
+		"consume_batch_seconds": 5,
+		"consume_min": 4,
+		"consume_max_share": 0.5,
+		"consume_want_low": 32,
+		"consume_want_high": 128,
+		"ensure_makes_wanted": true,
+		"makes_wanted_min": { "1": 1, "2": 2, "3": 1 },
+		"wants_only_existing": true,
+		"growth_far_want_chance": 0.5,
+		"max_makes": 3,
+		"max_wants": 3,
+		"max_goods": 5,
+		"demand_change_seconds": [90, 200],
+		"demand_changes": false,
+		"initial_products": [1, 3],
+		"initial_demands": [2, 3],
+		"growth": [
+			{ "level": 2, "new_buildings": 2 },
+			{ "level": 3, "new_buildings": 2 },
+			{ "level": 4, "new_buildings": 3 },
+			{ "level": 5, "new_buildings": 3 },
+			{ "level": 6, "new_buildings": 3 }
+		]
+	},
+
+	"town_level": {
+		"_notes": [
+			"v0.2.9 town levels: every unit a town buys from its wants fills its level bar (efficient transport counts each unit as its fill multiplier). The bar from level L to L+1 needs round(goods_base * goods_growth^(L-1)) units (200, 320, 512, ...); extra units carry over. max_level: no bar past it. When the bar is full the town panel shows LEVEL UP!, and the player picks one of town_upgrades.choices upgrades.",
+			"v0.2.11: units a town's processes take fill the bar like wants; units of local produce fill it too. fill_from_pickups: units trains pick up from the town's own products (its yearly stock) also fill its bar (so towns that only make can level up)."
+		],
+		"fill_from_pickups": true,
+		"goods_base": 200,
+		"goods_growth": 1.6,
+		"max_level": 6
+	},
+
+	"town_archetypes": {
+		"_notes": [
+			"v0.2.11 town archetypes. Every town gets one when it appears, drawn by weight among the enabled ones it qualifies for. Keys:",
+			"enabled; weight (draw weight); label (the word shown on the town label and panel); min_year: only towns appearing in this year or later (factory 2: never a starting town); start_allowed: may be one of the starting towns.",
+			"shape: 'any' = one of town.start_shapes (makes 2 / makes 1 / wants 1); 'makes' = only the makes shapes of town.start_shapes; 'wants' = exactly 'wants' wants and no makes; 'process' = no makes or wants, only a process (one good into another: tier 1 -> its tier 2, or two tier 2 -> their tier 3 once those goods exist), taking a yearly amount rolled from the input's production_per_year range.",
+			"makes_pool: resource ids the town may make (start and level-ups); [] = any tier 1 good. want_amount_factor: x on every yearly want amount (and a factory's process amount). sell_multiplier: x on every sale in this town (stacks with taxation). tier2_want_bias: x on the draw weight of tier 2 and 3 goods when rolling its wants. spawn_min_distance: only appears where the nearest town is at least this many hexes away (0 = no limit).",
+			"Starting towns still include a trade pair (some town makes a good another wants); at least one of them makes goods."
+		],
+		"normal":      { "enabled": true, "weight": 3.0, "label": "Normal",      "min_year": 1, "start_allowed": true,  "shape": "any",     "wants": 0, "makes_pool": [], "want_amount_factor": 1.0, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 0 },
+		"agriculture": { "enabled": true, "weight": 2.0, "label": "Agriculture", "min_year": 1, "start_allowed": true,  "shape": "makes",   "wants": 0, "makes_pool": ["grain", "fruit"], "want_amount_factor": 1.0, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 0 },
+		"forester":    { "enabled": true, "weight": 1.0, "label": "Forester",    "min_year": 1, "start_allowed": true,  "shape": "makes",   "wants": 0, "makes_pool": ["wood"], "want_amount_factor": 1.0, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 0 },
+		"mining":      { "enabled": true, "weight": 1.5, "label": "Mining",      "min_year": 1, "start_allowed": true,  "shape": "makes",   "wants": 0, "makes_pool": ["oil", "crystals", "stone", "iron"], "want_amount_factor": 1.0, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 0 },
+		"dense":       { "enabled": true, "weight": 1.0, "label": "Dense",       "min_year": 1, "start_allowed": true,  "shape": "wants",   "wants": 2, "makes_pool": [], "want_amount_factor": 1.5, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 0 },
+		"trading":     { "enabled": true, "weight": 1.0, "label": "Trading",     "min_year": 1, "start_allowed": true,  "shape": "wants",   "wants": 1, "makes_pool": [], "want_amount_factor": 1.0, "sell_multiplier": 1.5, "tier2_want_bias": 3.0, "spawn_min_distance": 0 },
+		"outpost":     { "enabled": true, "weight": 1.0, "label": "Outpost",     "min_year": 1, "start_allowed": false, "shape": "wants",   "wants": 1, "makes_pool": [], "want_amount_factor": 0.4, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 20 },
+		"factory":     { "enabled": true, "weight": 1.0, "label": "Factory",     "min_year": 2, "start_allowed": false, "shape": "process", "wants": 0, "makes_pool": [], "want_amount_factor": 1.0, "sell_multiplier": 1.0, "tier2_want_bias": 1.0, "spawn_min_distance": 0 }
+	},
+
+	"quota": {
+		"_notes": [
+			"Contracts (must-have quotas): from year start_year, each year start offers 'choices' contracts, each a different town with at least one want and no active contract, that must have 'wants' [min, max] (rolled, clamped to its number of wants) of its wants satisfied before the year ends, or the game is lost. Every offer is feasible together with the active contracts. The player accepts picks_per_year of them.",
+			"A want counts as satisfied once the town has bought want_fill_share of its yearly amount of it this year (rounded up; 1.0 = the whole yearly amount; 0.95 since v0.2.10, a little tolerance for a few missed goods).",
+			"tick_seconds / tick_volume_db: while the red quota warning shows, a clock ticks (sfx 'tick' and 'tock' alternately) every tick_seconds of game time (faster at 2x/4x, silent while paused), at tick_volume_db.",
+			"additive: true keeps last year's contracts and adds the new pick; false replaces the list every year. Contracts never grow.",
+			"warn_seconds: a red banner lists the towns still short of their quota in the last this many seconds of the year.",
+			"choose (v0.2.9): false = contracts are assigned automatically each year start (picks_per_year of the rolled offers, at random) and shown in a banner per town; true = the player picks them in the CHOOSE A CONTRACT panel.",
+			"Every key here can be overridden per difficulty in data/difficulty.json."
+		],
+		"start_year": 3,
+		"choose": false,
+		"choices": 3,
+		"picks_per_year": 1,
+		"additive": true,
+		"wants": [1, 2],
+		"want_fill_share": 0.95,
+		"warn_seconds": 60,
+		"tick_seconds": 1.0,
+		"tick_volume_db": -4
+	}
+}

@@ -9,7 +9,8 @@ extends VBoxContainer
 ## name, and its body rows (text with resource icons); clicking it glides the camera to the town and
 ## rings it (on_focus, Main.focus_choice), and it shows lit. Each card has a big Accept button
 ## (ChoiceAccept<i>, on_accept(i)), or one button per good (ChoiceKeep<i>_<res>, on_accept(i, res):
-## Streamline's "Keep Planks"). Hide collapses the strip to a single "Show choices" button
+## Streamline's "Keep Planks"), or one per process option (ChoiceProcess<i>_<res>, on_accept(i, res):
+## Processing's "Make Bread", v0.2.11; a single option keeps Accept, which passes accept_res). Hide collapses the strip to a single "Show choices" button
 ## (ChoiceShow) so the player can look round the map (Main.set_choices_hidden; map input works while hidden).
 
 const CARD_WIDTH := 310.0
@@ -39,9 +40,11 @@ var _card_nodes: Array[Button] = []
 
 ## title: the header text; col: the accent colour; card_list: [{town: Town, heading (optional: shown
 ## instead of the town's name), tag (optional short note right of the name), keep (optional [res]:
-## one "Keep <good>" button each instead of Accept), rows: [{label (optional caption before the icons), icons: [res], town (optional
+## one "Keep <good>" button each instead of Accept), process (optional [{inputs, output}]: one "Make <good>"
+## button each), accept_res (optional res: Accept calls on_accept(i, res)), rows: [{label (optional caption before the icons), icons: [res], town (optional
 ## Town: its flag and name after the icons), text, color, font (optional design size), label2 /
-## icons2 / color2 (optional second caption and icons after the text, on the same line)}]}];
+## icons2 / color2 (optional second caption and icons after the text, on the same line), text2 (optional
+## text after icons2)}]}];
 ## on_accept(i) (or on_accept(i, res) for a keep button) / on_focus(i) run for card i; on_hide(hidden)
 ## for Hide and Show; on_later (optional) adds a Later button that closes the choice (and drops Hide).
 func _init(title: String, col: Color, card_list: Array, hint: String, on_accept: Callable, on_focus: Callable,
@@ -182,8 +185,25 @@ func _make_card(i: int, data: Dictionary) -> Button:
 	inner.add_child(spacer)
 	var action_buttons: Array = []
 	var keep: Array = data.get("keep", [])
-	if keep.is_empty():
-		var accept := UiKit.big_button("Accept", accent.darkened(0.3), func(): _on_accept.call(i), ACCEPT_HEIGHT)
+	var procs: Array = data.get("process", [])
+	if not procs.is_empty():
+		# One button per process the player may pick (Processing with several options): "Make Bread".
+		for opt: Dictionary in procs:
+			var out := int(opt.get("output", -1))
+			var pb := UiKit.big_button("Make " + GameData.res_name(out), accent.darkened(0.3), func(): _on_accept.call(i, out), ACCEPT_HEIGHT)
+			pb.name = "ChoiceProcess%d_%d" % [i, out]
+			pb.tooltip_text = UiKit.tip("Turn %s delivered here into %s." % [_res_list(opt.get("inputs", [])), GameData.res_name(out)])
+			pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			inner.add_child(pb)
+			action_buttons.append(pb)
+	elif keep.is_empty():
+		var accept_res := int(data.get("accept_res", -1))
+		var on_press := func():
+			if accept_res < 0:
+				_on_accept.call(i)
+			else:
+				_on_accept.call(i, accept_res)  # Processing with one option: keep_res = its output
+		var accept := UiKit.big_button("Accept", accent.darkened(0.3), on_press, ACCEPT_HEIGHT)
 		accept.name = "ChoiceAccept%d" % i
 		accept.tooltip_text = UiKit.tip("Choose this one.")
 		accept.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -265,6 +285,10 @@ func _body_row(r: Dictionary) -> Control:
 			var icon2 := GameData.make_icon(int(res), ICON_SIZE)
 			icon2.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			hb.add_child(icon2)
+	if str(r.get("text2", "")) != "":
+		var l2 := UiKit.label(str(r["text2"]), font, r.get("color2", col))
+		l2.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(l2)
 	return hb
 
 
@@ -290,7 +314,9 @@ func _style_card(b: Button, lit: bool) -> void:
 ## A level-up card for offer {id, town, title, text, res (luxury), makes (streamline)}
 ## (Upgrades.roll_level_offers): the upgrade's name as the heading, "→ Level N" by it, its description
 ## (Upgrades.describe), then for Luxury "Makes <icon> Tools" (the town starts making it), and
-## for Streamline one "Keep <good>" button per good it makes (keep) and its icons.
+## for Streamline one "Keep <good>" button per good it makes (keep) and its icons; for Processing
+## (offer.options) one "Process [in] → [out]" row per option and Accept (one option) or one "Make
+## <good>" button per option. Other cards show the town's makes / wants and its processes.
 static func level_card(offer: Dictionary) -> Dictionary:
 	var t: Town = offer["town"]
 	var id := str(offer.get("id", ""))
@@ -303,6 +329,16 @@ static func level_card(offer: Dictionary) -> Dictionary:
 		var makes: Array = offer.get("makes", [])
 		rows.append({"label": "Pick the good to keep:", "icons": makes, "color": UiKit.PICKUP_COLOR})
 		card["keep"] = makes
+	elif id == "processing":
+		# Each option: "Process [in] (+ [in]) → [out] Bread". One option: Accept passes its output
+		# (accept_res); several: one "Make <good>" button each (ChoiceProcess<i>_<res>).
+		var opts: Array = offer.get("options", [])
+		for opt: Dictionary in opts:
+			rows.append(process_card_row(opt))
+		if opts.size() == 1:
+			card["accept_res"] = int(opts[0].get("output", -1))
+		elif opts.size() > 1:
+			card["process"] = opts
 	else:
 		# What the town makes and wants now, on one line.
 		# Growth (+wants) shows only what the town wants.
@@ -316,8 +352,25 @@ static func level_card(offer: Dictionary) -> Dictionary:
 				now.merge({"label2": "Wants:", "icons2": t.demand_cap.keys(), "color2": UiKit.DROPOFF_COLOR})
 		if not now.is_empty():
 			rows.append(now)
+		for p: Dictionary in t.processes:
+			rows.append(process_card_row(p))
 	card["rows"] = rows
 	return card
+
+
+## A body row for a process or processing option {inputs, output}: "Process [in] → [out] Bread".
+static func process_card_row(p: Dictionary) -> Dictionary:
+	var out := int(p.get("output", -1))
+	return {"label": "Process", "icons": p.get("inputs", []), "label2": "→", "icons2": [out],
+		"text2": GameData.res_name(out), "color": UiKit.DROPOFF_COLOR, "color2": UiKit.PICKUP_COLOR, "font": 15}
+
+
+## "Wheat" / "Glass + Tools": a list of goods by name.
+static func _res_list(res: Array) -> String:
+	var names := PackedStringArray()
+	for r in res:
+		names.append(GameData.res_name(int(r)))
+	return " + ".join(names)
 
 
 ## A contract card for offer {town, need} (Quotas.roll_offers): "Satisfy N of its M wants before the

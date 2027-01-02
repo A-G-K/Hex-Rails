@@ -1,10 +1,10 @@
 {
 	"_notes": [
 		"Difficulty presets, chosen in the dialog at the start of a game (Main.set_difficulty -> Config.set_difficulty).",
-		"Each preset's 'overrides' maps a dotted data/config.json key to the value used instead of the one in config.json.",
-		"Any config.json value (number, true/false or list) may be overridden here; 'normal' repeats the config.json values, so it plays exactly as config.json says.",
+		"Each preset's 'overrides' maps a dotted config key (from the data/config/*.json files, e.g. 'tax.base' from economy.json) to the value used instead of the one in the config files.",
+		"Any config value (number, true/false or list) may be overridden here; 'normal' repeats the config values, so it plays exactly as the config files say.",
 		"tax.base and tax.growth_per_year set the yearly tax; upkeep.growth_per_year how fast upkeep rises; trade.price_multiplier scales every good's price (goods earned); start_money is the cash at the start; refund_rate is the share of a build cost bulldozing or selling pays back (refund_full_when_paused: full refund while paused); train_refund_rate is what selling a train pays back; goal.win_year is how many years must be survived to win.",
-		"quota.*: must-have quotas (see config.json 'quota')."
+		"quota.*: must-have quotas (see data/config/towns.json 'quota')."
 	],
 	"default": "normal",
 	"presets": {

@@ -398,6 +398,50 @@ static func resource_row(r: int, value_text: String) -> HBoxContainer:
 	return hb
 
 
+## A process's goods (v0.2.11): its input icons (tier 3: both, joined by "+") → its output icon.
+static func process_icons(inputs: Array, output: int, icon_size := 26) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", gap(2))
+	for i in inputs.size():
+		if i > 0:
+			hb.add_child(label("+", 15, TEXT_2))
+		hb.add_child(GameData.make_icon(int(inputs[i]), icon_size))
+	var arrow := label("→", 20, LEVEL_BAR_COLOR)
+	hb.add_child(arrow)
+	hb.add_child(GameData.make_icon(output, icon_size))
+	return hb
+
+
+## Units a town's process (Town.processes entry) has turned out this year: per_year minus the most
+## of any input still to take (tier 3 needs one of each input per output).
+static func process_done(p: Dictionary) -> int:
+	var n := int(p.get("per_year", 0))
+	var left: Dictionary = p.get("left", {})
+	var most := 0
+	for r in p.get("inputs", []):
+		most = maxi(most, int(left.get(r, 0)))
+	return maxi(0, n - most)
+
+
+## "Process [in] → [out]  Bread  value_text": one row for a town's process (StationPanel, banners).
+static func process_row(p: Dictionary, value_text: String) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", gap(4))
+	hb.add_child(label("Process", 15, LEVEL_BAR_COLOR))
+	hb.add_child(process_icons(p.get("inputs", []), int(p.get("output", 0))))
+	hb.add_child(label(GameData.res_name(int(p.get("output", 0))) + ("  " + value_text if value_text != "" else "")))
+	var names := PackedStringArray()
+	for r in p.get("inputs", []):
+		names.append(GameData.res_name(int(r)))
+	var out_name := GameData.res_name(int(p.get("output", 0)))
+	if names.size() > 1:
+		hb.tooltip_text = tip("Goods dropped off here (%s) are sold as usual, and one of each makes one %s in the town's stock, ready for trains to pick up." % [" + ".join(names), out_name])
+	else:
+		hb.tooltip_text = tip("Goods dropped off here (%s) are sold as usual, and each one sold turns into %s in the town's stock, ready for trains to pick up." % [" + ".join(names), out_name])
+	hb.mouse_filter = Control.MOUSE_FILTER_PASS
+	return hb
+
+
 static func clear(node: Node) -> void:
 	for ch in node.get_children():
 		node.remove_child(ch)

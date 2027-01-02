@@ -24,7 +24,7 @@ default (see "Container setup" in the global CLAUDE.md); `mkdir -p` the `SHOT` d
 
 | Changed | Run | Also |
 |---|---|---|
-| `core/`, `config.json` | `test_game` | all headless suites |
+| `core/`, `data/config/*.json` | `test_game` | all headless suites |
 | `world/` | `test_game` | `test_edge`, `test_all` |
 | `rail/` | `test_rail`, `test_edge`, `traffic.sh` | `test_all` |
 | `economy/` | `test_game`, `test_edge` | `test_all` |

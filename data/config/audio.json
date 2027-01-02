@@ -1,0 +1,22 @@
+{
+	"_notes": "Sound volumes and the train whistle.",
+
+	"audio": {
+		"_notes": "default_volume: master volume 0..1 until the player changes it in Settings. whistle_volume_db: a train's whistle as it leaves a station stop (only trains on screen, at most once per whistle_cooldown_seconds of real time, never while paused). The whistle is a short burst of the file: it starts whistle_start seconds in (past most of its swell), fades in over whistle_fade_in_seconds, holds for whistle_seconds, then fades out over whistle_fade_seconds (both fades in linear loudness with an ease-out curve), at pitch scale whistle_pitch. stretch_volume_db: the tape-measure tick each time the line tool's dotted projection grows or shrinks by a tile, at most once per stretch_min_interval seconds (real time), its pitch rising from stretch_pitch_min to stretch_pitch_max with the projection's length (20 tiles = max). levelup_done_volume_db: the sound when a level-up upgrade is picked.",
+		"default_volume": 1.0,
+		"clank_volume_db": -2,
+		"levelup_volume_db": -4,
+		"whistle_volume_db": -22,
+		"whistle_cooldown_seconds": 1.5,
+		"whistle_start": 0.2,
+		"whistle_fade_in_seconds": 0.08,
+		"whistle_seconds": 0.25,
+		"whistle_fade_seconds": 0.25,
+		"whistle_pitch": 1.05,
+		"stretch_volume_db": -10,
+		"stretch_min_interval": 0.05,
+		"stretch_pitch_min": 0.9,
+		"stretch_pitch_max": 1.6,
+		"levelup_done_volume_db": -4
+	}
+}

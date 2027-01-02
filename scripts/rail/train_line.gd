@@ -219,6 +219,12 @@ func leg_of(cell: Vector2i, network: TrackNetwork = null) -> int:
 	return -1
 
 
+## Bumped on every waypoint or stop-station change (with network.version and Station.tiles_stamp it
+## keys anything cached on the line's route, e.g. LineConflicts).
+func route_stamp() -> int:
+	return _route_stamp
+
+
 ## Force the routes to be rebuilt on next use (waypoints or their stations changed).
 func invalidate_routes() -> void:
 	_route_stamp += 1
@@ -408,7 +414,7 @@ func toggle_stop_resource(i: int, kind: String, r: int) -> void:
 		stop[kind][r] = true
 
 
-## Goods stop i can load: its town's products, goods stored at its station, goods any other stop
+## Goods stop i can load: its town's products (and process outputs), goods stored at its station, goods any other stop
 ## (of any line in `lines`) drops off at that station, plus whatever is already on its pick-up list.
 func pickup_options(i: int, lines: Array) -> Array:
 	var stop: Dictionary = stops[i]
@@ -417,6 +423,8 @@ func pickup_options(i: int, lines: Array) -> Array:
 	if st != null:
 		if st.town:
 			for r in st.town.production:
+				out[r] = true
+			for r in st.town.process_outputs():
 				out[r] = true
 		for lot in st.storage:
 			out[lot["res"]] = true
@@ -447,13 +455,15 @@ func dropoff_options(i: int) -> Array:
 	return _sorted_keys(out)
 
 
-## Goods a station "has": what its town makes or wants, and what is stored there.
+## Goods a station "has": what its town makes or wants (process inputs and outputs too), and what is stored there.
 static func station_goods(st: Station) -> Dictionary:
 	var out := {}
 	if st.town:
 		for r in st.town.production:
 			out[r] = true
 		for r in st.town.demand:
+			out[r] = true
+		for r in st.town.process_inputs() + st.town.process_outputs():
 			out[r] = true
 	for lot in st.storage:
 		out[lot["res"]] = true

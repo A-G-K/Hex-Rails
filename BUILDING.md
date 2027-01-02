@@ -12,7 +12,7 @@ godot --headless --path . --export-release "Windows Desktop" builds/windows/HexR
   `windows_*_x86_64*.exe` from the official `Godot_v4.7.2-stable_export_templates.tpz`). The preset points at
   them with `custom_template/release` and `custom_template/debug`, so nothing goes in `~/.local/share/godot`.
   `builds/` is git-ignored; ask the user before downloading them again (about 1.3 GB).
-- The preset includes `*.json` (for `data/config.json`) and excludes `tests/*`.
+- The preset includes `*.json` (for `data/config/*.json`, `data/mapgen.json`, `data/difficulty.json`) and excludes `tests/*`.
 - From Linux the .exe keeps Godot's default icon and version info (`application/modify_resources=false`;
   changing them needs rcedit on Windows).
 - Quick check without Windows: `godot --headless --main-pack builds/windows/HexRails.exe --quit-after 300`.

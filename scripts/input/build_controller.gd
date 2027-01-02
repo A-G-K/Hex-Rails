@@ -13,7 +13,8 @@ extends Node2D
 ## doesn't end the drag; a confirm question does).
 ## Line tool (create and redraw mode, v0.2.10: continuous): each click adds a routing point
 ## (Main.line_point_for: a track tile, a platform, or a station building = one of its platforms)
-## until the first point is clicked again (2+ points), Enter, or the mode hint's Confirm (shown from
+## until the first or the last point is clicked again (2+ points; v0.2.11 _is_last_point: the last
+## point's tile, the same platform or its station's building), Enter, or the mode hint's Confirm (shown from
 ## 2 points) finishes: Main.create_line (it loops back to point 1) or, in redraw mode (begin_redraw,
 ## redraw_target), Main.redraw_line. Right-click also finishes with 2+ points (1: removes it; none:
 ## puts the tool away); Backspace undoes the last point (undo_point). With 2+ points a small
@@ -36,6 +37,10 @@ extends Node2D
 ## building to each platform. Hovering an arrow shows its cost (Main.platform_cost); clicking it adds
 ## the platform (Main.place_platform). The Station tool places a building where Main.station_problem
 ## is "" (else the hover says why).
+## Platform hints (v0.2.11, _draw_platform_hints): while a station has no platform, the selected one
+## (its arrows showing) gets a pulsing pill above its building with the left-click icon and "Click a
+## yellow arrow to build a platform" (ui.platform_hint_pulse_seconds); every other one a small red
+## "No platform" pill. Each arrow carries a small left-click icon at its tail.
 
 ## SELECT means no build tool is active: clicks select trains, lines, stations and towns.
 ## It has no toolbar button; clicking the active tool's button (or key) returns to it.
@@ -89,7 +94,7 @@ var preview: LinePreview
 
 const CREATE_HINT := "Click stations or track to pick the line's routing points"
 const CREATE_HINT_2 := "Keep clicking to add points · Backspace to undo"
-const CREATE_HINT_3 := "Add more points · right-click, point 1 or Confirm to finish · Backspace to undo"
+const CREATE_HINT_3 := "Add more points · right-click, point 1, the last point again or Confirm to finish · Backspace to undo"
 ## The "Right-click to finish" tag that follows the mouse once 2+ points are picked: its text,
 ## design font size and offset below-right of the cursor (screen px).
 const FINISH_TAG := "Right-click to finish"
@@ -97,6 +102,14 @@ const FINISH_TAG_FONT := 15
 const FINISH_TAG_OFFSET := Vector2(18, 22)
 var _tag_box: StyleBoxFlat
 var _tag_shown := false
+## Platform hints (v0.2.11): the left-click icon on the "build a platform" pill and on each ADD
+## PLATFORM arrow (kept in a const: a texture loaded inside _draw would be freed).
+const LEFT_CLICK_ICON := preload("res://assets/icons/icons8/icons8_left_click.png")
+const PLATFORM_HINT := "Click a yellow arrow to build a platform"
+const NO_PLATFORM_TEXT := "No platform"
+const NO_PLATFORM_COLOR := Color(1.0, 0.3, 0.25)
+var _hint_box: StyleBoxFlat
+var _warn_box: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -230,7 +243,7 @@ func _sync_mode() -> void:
 		# Confirm shows only once 2+ points are picked (a line needs 2).
 		var done := Callable(self, "finish_line") if line_cells.size() >= 2 else Callable()
 		if redraw_target != null:
-			main.hud.show_mode_hint("Redraw %s: click its routing points · right-click, point 1 or Confirm to finish · Backspace to undo" % redraw_target.title(), cancel_mode, done)
+			main.hud.show_mode_hint("Redraw %s: click its routing points · right-click, point 1, the last point again or Confirm to finish · Backspace to undo" % redraw_target.title(), cancel_mode, done)
 		else:
 			var text := CREATE_HINT
 			if line_cells.size() == 1:
@@ -351,8 +364,8 @@ func _walks() -> bool:
 
 func _process(_delta: float) -> void:
 	if highlight_town != null or highlight_buyer != null or not _panel_station_tiles().is_empty() \
-			or not extend_targets().is_empty():
-		queue_redraw()  # the town glow and the extension arrows pulse; the station's tiles may change
+			or not extend_targets().is_empty() or not _no_platform_stations().is_empty():
+		queue_redraw()  # the town glow, the extension arrows and platform hints pulse; the station's tiles may change
 	if main.input_locked():
 		_lock_input()
 		return
@@ -556,7 +569,9 @@ func _drag_walk_to(to: Vector2) -> void:
 
 ## Line tool click on c: add the routing point Main.line_point_for(c, last) (exactly the projected
 ## target; refused with a toast when there is none or it isn't connected to the last point).
-## Clicking point 1 again with 2+ points finishes the line (create and redraw alike).
+## Clicking point 1 again with 2+ points finishes the line (create and redraw alike), and so does
+## clicking the last point again (its tile, the same platform or its station's building, v0.2.11);
+## a different platform of the same station still adds a repeat stop. With 1 point it does nothing.
 func _line_click(c: Vector2i) -> void:
 	if not Hex.in_bounds(c):
 		return
@@ -566,7 +581,7 @@ func _line_click(c: Vector2i) -> void:
 		main.hud.toast(_no_point_reason(c))
 		main.sfx.play("error")
 		return
-	if line_cells.size() >= 2 and (p == line_cells[0] or c == line_cells[0]):
+	if line_cells.size() >= 2 and (p == line_cells[0] or c == line_cells[0] or _is_last_point(c, p)):
 		finish_line()
 		return
 	if p == last:
@@ -579,6 +594,18 @@ func _line_click(c: Vector2i) -> void:
 	main.sfx.play("select")  # the snap of a placed point
 	_sync_mode()
 	queue_redraw()
+
+
+## Whether clicking c (mapped to routing point p) means the last picked point again: its own tile
+## (track or the same platform), or the building of the station that platform belongs to.
+func _is_last_point(c: Vector2i, p: Vector2i) -> bool:
+	if line_cells.is_empty():
+		return false
+	var last: Vector2i = line_cells.back()
+	if c == last or p == last:
+		return true
+	var st: Station = main.station_buildings.get(c)
+	return st != null and st == main.stations.get(last)
 
 
 ## Finish the picked points (needs 2+; the line loops back to point 1): create the line and open
@@ -768,6 +795,12 @@ func _draw_extend() -> void:
 		draw_colored_polygon(PackedVector2Array([tip + d * 2.5, back + side * 1.2 - d * 1.5, back - side * 1.2 - d * 1.5]), Color(0, 0, 0, 0.7))
 		draw_line(p - d * size * 0.55 + d * k * size * 0.2, back, col, 6.0)
 		draw_colored_polygon(PackedVector2Array([tip, back + side, back - side]), col)
+		# A small left-click icon at the arrow's tail: "click here".
+		var isz := size * 0.7
+		var ic := p - d * (size * 0.55 + isz * 0.45)
+		draw_circle(ic, isz * 0.62, Color(0, 0, 0, 0.7))
+		draw_circle(ic, isz * 0.56, Color(1, 1, 1, 0.95))  # the icon is black: a light disc behind it
+		draw_texture_rect(LEFT_CLICK_ICON, Rect2(ic - Vector2.ONE * isz * 0.5, Vector2.ONE * isz), false)
 	# Big text under the arrows (the town label sits above the town), scaled like the town labels.
 	var text := "ADD PLATFORM"
 	var font := ThemeDB.fallback_font
@@ -778,6 +811,74 @@ func _draw_extend() -> void:
 	draw_set_transform(at, 0.0, Vector2.ONE * zs)
 	draw_string_outline(font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 8, Color.BLACK)
 	draw_string(font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, STATION_OUTLINE)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Every station (unique, Main.station_list) with no platform yet.
+func _no_platform_stations() -> Array[Station]:
+	var out: Array[Station] = []
+	if main == null:
+		return out
+	for st in main.station_list():
+		if st.tiles.is_empty():
+			out.append(st)
+	return out
+
+
+## Platform hints (v0.2.11), while a station has no platform: the station whose ADD PLATFORM arrows
+## show gets a pulsing pill above its building (left-click icon + PLATFORM_HINT); every other one a
+## small red "No platform" pill. Scaled like the ADD PLATFORM text so they stay readable zoomed out.
+func _draw_platform_hints() -> void:
+	var list := _no_platform_stations()
+	if list.is_empty():
+		return
+	var selected: Station = _panel_station() if not extend_targets().is_empty() else null
+	var period := maxf(0.1, Config.num("ui.platform_hint_pulse_seconds"))
+	var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 / period * TAU)
+	var zs := clampf(0.8 / main.camera.zoom.x, 1.0, 4.0) if main.camera else 1.0
+	if _hint_box == null:
+		_hint_box = StyleBoxFlat.new()
+		_hint_box.bg_color = Color(0.08, 0.1, 0.14, 0.92)
+		_hint_box.set_border_width_all(3)
+		_hint_box.set_corner_radius_all(999)
+		_warn_box = StyleBoxFlat.new()
+		_warn_box.bg_color = Color(0.25, 0.04, 0.04, 0.88)
+		_warn_box.border_color = NO_PLATFORM_COLOR
+		_warn_box.set_border_width_all(2)
+		_warn_box.set_corner_radius_all(999)
+	for st in list:
+		var top := Hex.center(st.building) - Vector2(0, Hex.TILE_H * 0.5)
+		if st == selected:
+			_hint_box.border_color = STATION_OUTLINE.lightened(lerpf(0.0, 0.4, k))
+			# Pulse: the pill bobs up a little and grows slightly.
+			_draw_pill(top - Vector2(0, k * UiKit.gap(6)), PLATFORM_HINT, UiKit.size(20), Color.WHITE,
+				_hint_box, true, zs * lerpf(1.0, 1.06, k))
+		else:
+			_draw_pill(top, NO_PLATFORM_TEXT, UiKit.size(15), Color(1.0, 0.85, 0.82), _warn_box, false, zs)
+
+
+## A rounded pill whose bottom centre sits at `at` (world), drawn at scale s: optional left-click
+## icon (on a light disc, it is black) then the text.
+func _draw_pill(at: Vector2, text: String, fs: int, col: Color, box: StyleBox, icon: bool, s: float) -> void:
+	var font := ThemeDB.fallback_font
+	var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var pad := Vector2(UiKit.gap(10), UiKit.gap(5))
+	var isz := ts.y * 1.15 if icon else 0.0
+	var igap := float(UiKit.gap(6)) if icon else 0.0
+	var inner := Vector2(isz + igap + ts.x, maxf(ts.y, isz))
+	var size := inner + pad * 2.0
+	draw_set_transform(at, 0.0, Vector2.ONE * s)
+	var r := Rect2(Vector2(-size.x * 0.5, -size.y), size)
+	draw_style_box(box, r)
+	var x := r.position.x + pad.x
+	if icon:
+		var ic := Vector2(x + isz * 0.5, r.position.y + size.y * 0.5)
+		draw_circle(ic, isz * 0.55, Color(1, 1, 1, 0.95))
+		draw_texture_rect(LEFT_CLICK_ICON, Rect2(ic - Vector2.ONE * isz * 0.4, Vector2.ONE * isz * 0.8), false)
+		x += isz + igap
+	var base := Vector2(x, r.position.y + (size.y - ts.y) * 0.5 + font.get_ascent(fs))
+	draw_string_outline(font, base, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color.BLACK)
+	draw_string(font, base, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -835,6 +936,7 @@ func _draw() -> void:
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.004)
 		_draw_station_tiles(panel_tiles, Color(STATION_OUTLINE, lerpf(0.65, 1.0, pulse)))
 	_draw_extend()
+	_draw_platform_hints()
 	if _tag_shown:
 		_draw_finish_tag()
 	if not Hex.in_bounds(hover):
@@ -897,6 +999,8 @@ func _draw() -> void:
 					text = "First point"
 				elif line_cells.size() >= 2 and (p == line_cells[0] or hover == line_cells[0]):
 					text = "Finish (loops back to point 1)"
+				elif line_cells.size() >= 2 and _is_last_point(hover, p):
+					text = "Finish line"
 				elif p == line_cells.back():
 					text = ""
 				else:

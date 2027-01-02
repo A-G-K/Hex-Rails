@@ -1,0 +1,33 @@
+{
+	"_notes": [
+		"Every tunable value in Hex Rails lives in data/config/*.json (economy, towns, upgrades, resources, trains, ui, audio; Config merges them, a top-level key may appear in only one file). Edit and restart the game.",
+		"resources: rarity is a weight (higher = more towns produce/demand it); tier 1 is available from the start, tier 2 and 3 only appear when towns grow.",
+		"production_per_year is the [min, max] range of units a producing town makes per year: it rolls one number in the range, and the whole batch is delivered at once (at the start, and again at every year end, replacing what is left). A town also rolls its yearly demand quota for a resource from the same range.",
+		"tint is applied to white icons; use #ffffff for coloured icons.",
+		"inputs (v0.2.11 recipes): the goods a tier 2 or 3 good is processed from (resource ids). Tier 2 = one tier 1 good, tier 3 = two different tier 2 goods. A town with the 'processing' upgrade (or a factory town) turns its input into the output (town_upgrades.processing.ratio units per unit; tier 3 needs one of each input per output). Tier 1 goods have none.",
+		"Icons: stone = medievalEnvironment_08 and bricks = medievalEnvironment_16 (Kenney Medieval RTS), glass = genericItem_color_118 (Kenney Generic Items), all full colour with tint #ffffff; bread still uses resource_wheat tinted brown (no bread icon found)."
+	],
+
+	"resources": [
+		{ "id": "grain",       "name": "Grain",       "tier": 1, "rarity": 30, "price": 6,   "production_per_year": [120, 288], "icon": "res://assets/icons/resource_wheat.png",  "tint": "#ffd64d" },
+		{ "id": "fruit",       "name": "Fruit",       "tier": 1, "rarity": 24, "price": 9,   "production_per_year": [96, 240],  "icon": "res://assets/icons/resource_apple.png",  "tint": "#ff6659" },
+		{ "id": "wood",        "name": "Wood",        "tier": 1, "rarity": 20, "price": 12,  "production_per_year": [72, 192],  "icon": "res://assets/icons/resource_wood.png",   "tint": "#cc8c4d" },
+		{ "id": "goods",       "name": "Goods",       "tier": 1, "rarity": 12, "price": 18,  "production_per_year": [48, 144],  "icon": "res://assets/objects/pallet_full.png",   "tint": "#ffffff" },
+		{ "id": "iron",        "name": "Iron",        "tier": 1, "rarity": 8,  "price": 26,  "production_per_year": [36, 108],   "icon": "res://assets/icons/resource_iron.png",   "tint": "#b3ccf2" },
+		{ "id": "oil",         "name": "Oil",         "tier": 1, "rarity": 4,  "price": 38,  "production_per_year": [24, 84],   "icon": "res://assets/objects/oil.png",           "tint": "#ffffff" },
+		{ "id": "crystals",    "name": "Crystals",    "tier": 1, "rarity": 2,  "price": 70,  "production_per_year": [12, 48],   "icon": "res://assets/objects/crystals1.png",     "tint": "#ffffff" },
+		{ "id": "stone",       "name": "Stone",       "tier": 1, "rarity": 14, "price": 10,  "production_per_year": [72, 192],  "icon": "res://assets/icons/medievalEnvironment_08.png", "tint": "#ffffff" },
+
+		{ "id": "planks",      "name": "Planks",      "tier": 2, "rarity": 10, "price": 45,  "production_per_year": [48, 120],  "icon": "res://assets/icons/resource_planks.png", "tint": "#d9a066", "inputs": ["wood"] },
+		{ "id": "tools",       "name": "Tools",       "tier": 2, "rarity": 8,  "price": 55,  "production_per_year": [36, 96],   "icon": "res://assets/icons/tools.png",           "tint": "#ffffff", "inputs": ["iron"] },
+		{ "id": "chemicals",   "name": "Chemicals",   "tier": 2, "rarity": 8,  "price": 50,  "production_per_year": [36, 96],   "icon": "res://assets/icons/chemicals.png",       "tint": "#ffffff", "inputs": ["oil"] },
+		{ "id": "medicine",    "name": "Medicine",    "tier": 2, "rarity": 6,  "price": 60,  "production_per_year": [36, 84],   "icon": "res://assets/icons/medicine.png",        "tint": "#ffffff", "inputs": ["fruit"] },
+		{ "id": "bread",       "name": "Bread",       "tier": 2, "rarity": 10, "price": 25,  "production_per_year": [72, 168],  "icon": "res://assets/icons/resource_wheat.png",  "tint": "#d99a55", "inputs": ["grain"] },
+		{ "id": "bricks",      "name": "Bricks",      "tier": 2, "rarity": 8,  "price": 35,  "production_per_year": [48, 144],  "icon": "res://assets/icons/medievalEnvironment_16.png", "tint": "#ffffff", "inputs": ["stone"] },
+		{ "id": "glass",       "name": "Glass",       "tier": 2, "rarity": 4,  "price": 95,  "production_per_year": [12, 48],   "icon": "res://assets/icons/genericItem_color_118.png", "tint": "#ffffff", "inputs": ["crystals"] },
+
+		{ "id": "electronics", "name": "Electronics", "tier": 3, "rarity": 5,  "price": 120, "production_per_year": [24, 60],   "icon": "res://assets/icons/electronics.png",     "tint": "#ffffff", "inputs": ["chemicals", "glass"] },
+		{ "id": "machinery",   "name": "Machinery",   "tier": 3, "rarity": 4,  "price": 140, "production_per_year": [12, 48],   "icon": "res://assets/icons/machinery.png",       "tint": "#ffffff", "inputs": ["tools", "planks"] },
+		{ "id": "jewelry",     "name": "Jewelry",     "tier": 3, "rarity": 3,  "price": 160, "production_per_year": [12, 36],   "icon": "res://assets/icons/crown_a.png",         "tint": "#ffcf40", "inputs": ["glass", "tools"] }
+	]
+}

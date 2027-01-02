@@ -56,6 +56,10 @@ var used_flags := {}  # flag signature -> true, so every town's flag is unique (
 ## a new product; WorldGen.add_towns uses it and clears it). -1 = none.
 var pending_want := -1
 var first_tier2_claimed := false
+## The current game year (Main keeps it in step: WorldGen.add_towns sets it for the year the new
+## towns appear in, Main._finish_year after each year start). Decides which goods may be wanted
+## (wantable_goods) and which archetypes may appear (min_year).
+var year := 1
 var layer: TileMapLayer
 ## Set by the owner: returns false for tiles that hold track or a station (towns won't grow there).
 var is_tile_free: Callable = func(_c: Vector2i) -> bool: return true
@@ -220,6 +224,21 @@ func add_town(town: Town, tiles: Array[Vector2i], center_src: int) -> void:
 	town.grew.connect(_on_town_grew.bind(town))
 
 
+## Takes `town` off the map again (only during generation, before anything refers to it: WorldGen
+## re-picking the starting sites): its tiles get their terrain from `old_terrain` (a copy of
+## `terrain` taken before the town was added) and its name and flag become free again.
+func remove_town(town: Town, old_terrain: PackedByteArray) -> void:
+	for c in town.tiles:
+		town_at.erase(c)
+		set_terrain(c, old_terrain[Hex.id(c)])
+	towns.erase(town)
+	used_names.erase(town.name)
+	used_flags.erase(TownFlag.signature(town.flag))
+	for conn: Dictionary in town.grew.get_connections():
+		town.grew.disconnect(conn["callable"])
+	town.map = null
+
+
 ## A grown town builds new houses on free land next to it.
 func _on_town_grew(step: Dictionary, town: Town) -> void:
 	var wanted := int(step.get("new_buildings", 2))
@@ -240,20 +259,54 @@ func _on_town_grew(step: Dictionary, town: Town) -> void:
 		pending_want = -1
 
 
-## Goods a town may be given as a want. With config town.wants_only_existing on, only goods
-## some town makes right now; off, every good of the tier. `tier` > 0 restricts to that tier;
-## 0 means any tier (when the switch is off that is tier 1, the starting goods).
+## Goods some town makes or turns out of a process (each once, sorted).
+func supplied_goods() -> Array[int]:
+	var out: Array[int] = []
+	for t in towns:
+		for r: int in t.production.keys() + t.process_outputs():
+			if r not in out:
+				out.append(r)
+	out.sort()
+	return out
+
+
+## Goods a town may be given as a want (v0.2.11 rules). Tier 1: with config
+## town.wants_only_existing on, only goods some town makes right now; off, every tier 1 good.
+## From `year` 2 also tier 2 goods some town makes or processes, or could process (some town wants
+## its input); and tier 3 goods once at least town.tier3_min_tier2_towns towns make or process tier 2
+## goods and both of its inputs are supplied (made or processed). `tier` > 0 restricts to that tier;
+## 0 means any tier.
 func wantable_goods(tier := 0) -> Array[int]:
 	var out: Array[int] = []
+	var supplied := supplied_goods()
 	if Config.value("town.wants_only_existing"):
-		for t in towns:
-			for r: int in t.production:
-				if r not in out and (tier <= 0 or GameData.tier(r) == tier):
-					out.append(r)
-		out.sort()
+		for r in supplied:
+			if GameData.tier(r) == 1:
+				out.append(r)
 	else:
-		out = GameData.resources_of_tier(maxi(tier, 1))
-	return out
+		out = GameData.resources_of_tier(1)
+	if year >= 2:
+		var wanted_inputs := {}
+		var tier2_towns := 0
+		for t in towns:
+			for r: int in t.demand:
+				wanted_inputs[r] = true
+			if (t.production.keys() + t.process_outputs()).any(func(r: int) -> bool: return GameData.tier(r) == 2):
+				tier2_towns += 1
+		for g in GameData.resources_of_tier(2):
+			if g in supplied or GameData.inputs(g).any(func(i: int) -> bool: return wanted_inputs.has(i)):
+				out.append(g)
+		if tier2_towns >= Config.integer("town.tier3_min_tier2_towns"):
+			for g in GameData.resources_of_tier(3):
+				var ins := GameData.inputs(g)
+				if g in supplied or (not ins.is_empty() and ins.all(func(i: int) -> bool: return i in supplied)):
+					out.append(g)
+	var result: Array[int] = []
+	for r in out:
+		if tier <= 0 or GameData.tier(r) == tier:
+			result.append(r)
+	result.sort()
+	return result
 
 
 ## Growth gave `producer` the new product r: a town in the farthest third (by Hex.distance from
@@ -271,7 +324,7 @@ func add_far_want(r: int, producer: Town) -> bool:
 		return Hex.distance(a.center, producer.center) > Hex.distance(b.center, producer.center))
 	var far := others.slice(0, maxi(1, ceili(others.size() / 3.0)))
 	var cands := far.filter(func(t: Town) -> bool:
-		return not t.production.has(r) and not t.demand.has(r) and t.can_add_want())
+		return r not in t.own_goods() and t.can_add_want())
 	if cands.is_empty():
 		return false
 	return (cands.pick_random() as Town).add_demand(r, true)
@@ -295,7 +348,7 @@ func pick_buyer(r: int, producer: Town) -> Town:
 		if t.demand.has(r):
 			return t
 	var cands := others.filter(func(t: Town) -> bool:
-		return not t.production.has(r) and t.can_add_want())
+		return not _makes(t, r) and t.can_add_want())
 	if cands.is_empty():
 		return null
 	if randf() < Config.num("town.growth_far_want_chance"):
@@ -317,22 +370,27 @@ static func makes_wanted_min(r: int) -> int:
 	return maxi(1, int(mins.get(str(GameData.tier(r)), 1)))
 
 
-## How many towns want r without making it.
+## How many towns want r (or take it into a process) without making it (or turning it out of one).
 func wanted_by_count(r: int) -> int:
 	var n := 0
 	for t in towns:
-		if t.demand.has(r) and not t.production.has(r):
+		if (t.demand.has(r) or t.has_process_input(r)) and not _makes(t, r):
 			n += 1
 	return n
 
 
-## Resources some town makes that fewer than makes_wanted_min(r) other towns want.
+## Whether t makes r or turns it out of a process.
+static func _makes(t: Town, r: int) -> bool:
+	return t.production.has(r) or r in t.process_outputs()
+
+
+## Resources some town makes (or processes into) that fewer than makes_wanted_min(r) other towns
+## want (or process).
 func unmet_makes() -> Array[int]:
 	var out: Array[int] = []
-	for t in towns:
-		for r: int in t.production:
-			if r not in out and wanted_by_count(r) < makes_wanted_min(r):
-				out.append(r)
+	for r in supplied_goods():
+		if wanted_by_count(r) < makes_wanted_min(r):
+			out.append(r)
 	return out
 
 
@@ -362,9 +420,9 @@ func _add_one_want(r: int, prefer: Array) -> bool:
 	var producers: Array[Town] = []
 	var cands: Array[Town] = []
 	for t in towns:
-		if t.production.has(r):
+		if _makes(t, r):
 			producers.append(t)
-		elif not t.demand.has(r) and t.can_add_want():
+		elif r not in t.own_goods() and t.can_add_want():
 			cands.append(t)
 	if cands.is_empty():
 		push_warning("No town can take a want for resource %d" % r)

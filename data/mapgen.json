@@ -27,14 +27,18 @@
 		"workshops": { "kind": "mix", "inputs": [ { "field": "elevation", "weight": 0.4, "invert": true } ], "noise": { "weight": 0.5, "frequency": 0.06, "octaves": 2 } },
 		"iron_ore": { "kind": "mix", "label": "Iron ore", "inputs": [ { "field": "minerals", "weight": 1.0 } ], "noise": { "weight": 0.15, "frequency": 0.08, "octaves": 2 } },
 		"crystal_veins": { "kind": "mix", "label": "Crystal veins", "op": "multiply", "inputs": [ { "field": "minerals", "weight": 1.0 }, { "field": "elevation", "weight": 1.0 } ] },
+		"stone_quarries": { "kind": "mix", "label": "Stone quarries", "inputs": [ { "field": "minerals", "weight": 0.5 }, { "field": "elevation", "weight": 0.5 } ], "noise": { "weight": 0.2, "frequency": 0.08, "octaves": 2 } },
 
 		"planks_demand": { "kind": "wanted_near", "label": "Wood wanted nearby", "inputs": [ { "good": "wood", "weight": 1.0 } ], "radius": 12, "falloff": "linear", "op": "max" },
 		"tools_demand": { "kind": "wanted_near", "label": "Iron + wood wanted nearby", "inputs": [ { "good": "iron", "weight": 0.7 }, { "good": "wood", "weight": 0.5 } ], "radius": 12, "falloff": "linear", "op": "sum" },
 		"chemicals_demand": { "kind": "wanted_near", "label": "Oil + crystals wanted nearby", "inputs": [ { "good": "oil", "weight": 0.8 }, { "good": "crystals", "weight": 0.5 } ], "radius": 12, "falloff": "linear", "op": "sum" },
 		"medicine_demand": { "kind": "wanted_near", "label": "Fruit + grain wanted nearby", "inputs": [ { "good": "fruit", "weight": 0.6 }, { "good": "grain", "weight": 0.6 } ], "radius": 12, "falloff": "linear", "op": "sum" },
-		"electronics_demand": { "kind": "wanted_near", "label": "Chemicals + crystals wanted nearby", "inputs": [ { "good": "chemicals", "weight": 0.8 }, { "good": "crystals", "weight": 0.5 } ], "radius": 14, "falloff": "linear", "op": "sum" },
-		"machinery_demand": { "kind": "wanted_near", "label": "Tools + iron wanted nearby", "inputs": [ { "good": "tools", "weight": 0.8 }, { "good": "iron", "weight": 0.5 } ], "radius": 14, "falloff": "linear", "op": "sum" },
-		"jewelry_demand": { "kind": "wanted_near", "label": "Crystals + goods wanted nearby", "inputs": [ { "good": "crystals", "weight": 0.7 }, { "good": "goods", "weight": 0.6 } ], "radius": 14, "falloff": "linear", "op": "sum" }
+		"bread_demand": { "kind": "wanted_near", "label": "Grain wanted nearby", "inputs": [ { "good": "grain", "weight": 1.0 } ], "radius": 12, "falloff": "linear", "op": "max" },
+		"bricks_demand": { "kind": "wanted_near", "label": "Stone wanted nearby", "inputs": [ { "good": "stone", "weight": 1.0 } ], "radius": 12, "falloff": "linear", "op": "max" },
+		"glass_demand": { "kind": "wanted_near", "label": "Crystals wanted nearby", "inputs": [ { "good": "crystals", "weight": 1.0 } ], "radius": 12, "falloff": "linear", "op": "max" },
+		"electronics_demand": { "kind": "wanted_near", "label": "Chemicals + glass wanted nearby", "inputs": [ { "good": "chemicals", "weight": 0.8 }, { "good": "glass", "weight": 0.8 } ], "radius": 14, "falloff": "linear", "op": "sum" },
+		"machinery_demand": { "kind": "wanted_near", "label": "Tools + planks wanted nearby", "inputs": [ { "good": "tools", "weight": 0.8 }, { "good": "planks", "weight": 0.8 } ], "radius": 14, "falloff": "linear", "op": "sum" },
+		"jewelry_demand": { "kind": "wanted_near", "label": "Glass + tools wanted nearby", "inputs": [ { "good": "glass", "weight": 0.8 }, { "good": "tools", "weight": 0.8 } ], "radius": 14, "falloff": "linear", "op": "sum" }
 	},
 
 	"terrain": {
@@ -113,7 +117,11 @@
 			"iron": "iron_ore",
 			"oil": "oil_deposits",
 			"crystals": "crystal_veins",
+			"stone": "stone_quarries",
 			"planks": "planks_demand",
+			"bread": "bread_demand",
+			"bricks": "bricks_demand",
+			"glass": "glass_demand",
 			"tools": "tools_demand",
 			"chemicals": "chemicals_demand",
 			"medicine": "medicine_demand",

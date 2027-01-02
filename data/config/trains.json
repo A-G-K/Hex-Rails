@@ -1,0 +1,68 @@
+{
+	"_notes": "Trains, train lines and stations.",
+
+	"train": {
+		"_notes": [
+			"max_speed on straights; speed is cut for corners using the geometric turn angle (degrees) of the path through the next corner_lookahead_tiles tiles: corner_speed_factor maps an angle to a fraction of max_speed (linear in between).",
+			"terrain_speed: fraction of max_speed by terrain name (lowercase GameData.Terrain names, e.g. {\"sand\": 0.6}); the slower of the current and next tile applies; unlisted terrain = 1.0. Empty since v0.2.10: trains run at full speed everywhere (the slow-down wasn't obvious to players).",
+			"carriages * capacity_per_carriage is the train's total capacity; a train carries at most max_cargo_types different resources (one per carriage).",
+			"load_bob_seconds: how long a train bobs (hop and squash, locomotive then each carriage) when goods are loaded or unloaded.",
+			"load_seconds / unload_seconds: PER CARRIAGE: at each station stop a train unloads carriage by carriage (unload_seconds each), then loads carriage by carriage (load_seconds each); carriages with nothing to unload or load cost no time.",
+			"turnaround_seconds: extra stop time when a train leaves a STOP station back the way it came.",
+			"detour_factor: a train blocked by another train takes a detour around it when the detour is at most this many times the normal route's length. block_timeout: seconds a train waits for a blocker that can never move by itself (no route / no line) before passing through it slowly (passing_distance / passing_speed_factor). Trains never pass a train that can still move, except to break a deadlock (e.g. two trains meeting head-on on single track; a follower only when the whole cycle is followers packed around a loop).",
+			"passing_min_seconds: once two trains start passing through each other, both stay at passing speed for at least this many seconds of game time, even if they clear sooner.",
+			"wait_for_two_way: a train about to enter a stretch its own line drives both ways (the same tiles in both directions) waits at the entry while a train coming the other way is on that stretch, looking up to two_way_lookahead tiles ahead. false = the old behaviour (enter and pass through slowly).",
+			"passthrough (v0.2.9): false = trains never pass through each other. All track is blocks (each station tile, each junction cluster, each plain run between them; runs every line drives one way only are split tile by tile). A train reserves every block up to its next safe stop (at most block_lookahead tiles) or waits where it is. Trains only following each other never give up. A deadlock is predicted ahead of time (a train coming toward us that needs the block we would stop in, a wait cycle that closes, or a blocker stuck for good) and forces both on while they are still moving, so neither stops first; a cycle that forms some other way is forced once all of it has waited collision_retry_seconds: they drive into each other and stop nose to nose (collision_contact_distance), a metal clank plays, both stand still collision_pause_seconds, then both back off the way they came to the nearest junction or station and carry on by the block rules. block_timeout: how long a blocker must itself have had no route / no line before it counts as stuck for good. true = the v0.2.8 behaviour (passing_*, wait_for_two_way apply only then).",
+			"OBSOLETE (kept until the code that reads it is updated): capacity."
+		],
+		"max_speed": 260,
+		"acceleration": 180,
+		"braking": 300,
+		"corner_speed_factor": { "0": 1.0, "60": 0.45, "120": 0.2 },
+		"corner_lookahead_tiles": 4,
+		"terrain_speed": {},
+		"capacity": 30,
+		"load_seconds": 1,
+		"unload_seconds": 1,
+		"load_bob_seconds": 0.5,
+		"turnaround_seconds": 1.0,
+		"carriages": 3,
+		"capacity_per_carriage": 8,
+		"max_cargo_types": 3,
+		"passing_distance": 120,
+		"passing_speed_factor": 0.15,
+		"passing_min_seconds": 1.5,
+		"detour_factor": 2.0,
+		"block_timeout": 15,
+		"wait_for_two_way": true,
+		"two_way_lookahead": 40,
+		"passthrough": false,
+		"block_lookahead": 60,
+		"collision_pause_seconds": 5.0,
+		"collision_retry_seconds": 1.0,
+		"_notes_v029_followup1": "collision_contact_distance: world px between two colliding locomotives' centres when they stop nose to nose on one shared tile (about one locomotive length, so the sprites just touch). collision_pause_seconds: game seconds both collided trains stand still before backing off. block_lookahead is the longest block reservation chain in tiles.",
+		"collision_contact_distance": 68,
+		"_notes_v0211": "v0.2.11 line-edit check (LineConflicts): after a line edit, the edited line is checked against every line sharing track (and itself with 2+ trains): could one train of each keep running with perfect waiting? Feasible: the line's trains adapt; a deadlock involving one of them is passed through slowly instead of a forced collision, until it reaches a stop of its new route (adapt_until_stop) or adapt_seconds of game time pass. Infeasible: forced collisions as before, plus a 'fix the line' notification. conflict_train_tiles: train length in tiles in that check. conflict_max_states: above this many joint states a pair is taken as feasible (keeps the check near 100 ms per edit).",
+		"conflict_train_tiles": 2,
+		"adapt_until_stop": true,
+		"adapt_seconds": 60,
+		"conflict_max_states": 40000
+	},
+
+	"line": {
+		"_notes": "start_with_train: creating a line also buys its first train (the line is refused when the player can't afford costs.train). false = a new line starts with no trains.",
+		"start_with_train": true
+	},
+
+	"station": {
+		"_notes": [
+			"v0.2.10: a station is a building (costs.station, no track) plus any number of platforms (track tiles next to the building or another of its platforms; each costs costs.platform, which includes its track; v0.2.11). Trains stop only on platforms. A town may have several stations (all share its inventory); neighbouring platforms of one station never link.",
+			"platform_max_distance: a platform may only go within this many hexes (Hex.distance) of its station building (and next to the building or another of its platforms).",
+			"branch_max_extra: a line route branches to another tile of a destination station only if that branch is at most this many tiles longer than the trunk route, so trains don't drive round the town to a far tile.",
+			"prefer_far_platform (v0.2.11): a train heading for a station takes the free platform furthest along its route (a platform behind a taken one of the same station doesn't count as free), so platforms fill from the far end; false = the nearest free one."
+		],
+		"branch_max_extra": 6,
+		"platform_max_distance": 6,
+		"prefer_far_platform": true
+	}
+}

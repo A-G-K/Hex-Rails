@@ -103,7 +103,8 @@ static func row_goods(_l: TrainLine, _i: int, _kind: String) -> Array:
 
 
 ## The goods that matter somewhere on the line: r -> true when ANY station stop's town makes or
-## wants it (its yearly lists, production / demand_cap), or another line imports or exports it
+## wants it (its yearly lists, production / demand_cap; v0.2.11 also process inputs and outputs:
+## town_wants / town_makes), or another line imports or exports it
 ## at any of the line's stations (Station.goods_roles(main, line)). Such a good is relevant at
 ## EVERY station stop of the line.
 func line_relevance() -> Dictionary:
@@ -113,7 +114,7 @@ func line_relevance() -> Dictionary:
 		var roles: Dictionary = _flows_at(st)
 		for r in GameData.res_count():
 			var role: Dictionary = roles[r]
-			if role["imported"] or role["exported"] or (st.town != null and (st.town.production.has(r) or st.town.demand_cap.has(r))):
+			if role["imported"] or role["exported"] or town_makes(st.town, r) or town_wants(st.town, r):
 				out[r] = true
 	return out
 
@@ -172,10 +173,21 @@ static func pickup_count(l: TrainLine, i: int, r: int) -> int:
 	return n
 
 
-## Whether stop i's town wants r this year (its yearly list, so a fully delivered want still counts).
+## Whether stop i's town wants r this year (its yearly list, so a fully delivered want still counts),
+## or takes it into a process (v0.2.11: a process input counts as wanted).
 static func is_wanted(l: TrainLine, i: int, r: int) -> bool:
 	var st: Station = l.stops[i]["station"]
-	return st.town != null and st.town.demand_cap.has(r)
+	return town_wants(st.town, r)
+
+
+## Whether town t (null: none) wants r (its yearly list) or processes it (Town.has_process_input).
+static func town_wants(t: Town, r: int) -> bool:
+	return t != null and (t.demand_cap.has(r) or t.has_process_input(r))
+
+
+## Whether town t (null: none) makes r (its yearly production) or a process of it turns r out.
+static func town_makes(t: Town, r: int) -> bool:
+	return t != null and (t.production.has(r) or r in t.process_outputs())
 
 
 # ---------------------------------------------------------------- building
@@ -415,15 +427,23 @@ func refresh() -> bool:
 		b.set_relevant(rel.has(b.res))
 		if b.kind == TrainLine.PICKUP:
 			var n := pickup_count(line, i, b.res)
-			var makes: bool = st.town != null and st.town.production.has(b.res)
+			var makes := town_makes(st.town, b.res)
 			b.set_badge("%d (makes)" % n if makes else str(n))
-			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s: %d waiting here. Click to pick it up at this stop.%s" % [GameData.res_name(b.res), n,
-				(" This town makes %s." % Town.per_year_text(st.town.production[b.res])) if makes else ""]))
+			var made := ""
+			if makes and st.town.production.has(b.res):
+				made = " This town makes %s." % Town.per_year_text(st.town.production[b.res])
+			elif makes:
+				made = " This town processes goods into it."
+			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s: %d waiting here. Click to pick it up at this stop.%s" % [GameData.res_name(b.res), n, made]))
 		else:
 			var w := is_wanted(line, i, b.res)
 			b.set_badge("(wanted)" if w else "")
-			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s%s. Click to drop it off at this stop." % [GameData.res_name(b.res),
-				(": the town wants it (%d left this year)" % st.town.wanted(b.res)) if w else ""]))
+			var why := ""
+			if w and st.town.demand_cap.has(b.res):
+				why = ": the town wants it (%d left this year)" % st.town.takes(b.res)
+			elif w:
+				why = ": the town processes it (%d more this year)" % st.town.takes(b.res)
+			b.tooltip_text = UiKit.tip(UiKit.res_tooltip(b.res, "%s%s. Click to drop it off at this stop." % [GameData.res_name(b.res), why]))
 		if blocked:
 			b.tooltip_text = UiKit.tip("%s: %s. A stop can't pick up and drop off the same good." % [GameData.res_name(b.res),
 				"Already dropped off here" if b.kind == TrainLine.PICKUP else "Already picked up here"])

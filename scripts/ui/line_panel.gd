@@ -6,7 +6,8 @@ extends VBoxContainer
 ## applied when its popup closes, so the panel is never rebuilt under an open popup); "Line k of n
 ## here" when several lines share the clicked tile; the amber LinePickupWarning ("Grain is picked up
 ## but never dropped off", one row per good of TrainLine.undropped_pickups (also while the line's
-## cargo setup screen is open, v0.2.10); the ROUTING POINTS component (own darker background):
+## cargo setup screen is open, v0.2.10); the red LineConflictWarning (v0.2.11, conflict_texts: "⚠ Collides
+## with Line N: add a passing place or a second platform" per Main.line_conflicts_of entry); the ROUTING POINTS component (own darker background):
 ## rows "1 · <flag> Oakford" or "2 · Waypoint", each a clickable button LineStop<i> (pans to the
 ## point) with up / down buttons LineStopUp<i> / LineStopDown<i> (Main.reorder_waypoint); the TRAINS
 ## component (own background, collapsed by default, header toggle LineTrainsToggle "Trains (n) ▸/▾"
@@ -23,6 +24,9 @@ const ICON_SIZE := 20
 const PASS_COLOR := Color(0.6, 0.62, 0.66)
 const BOX_BG := Color(0.0, 0.0, 0.0, 0.25)
 const EXPENSE_COLOR := Color(1.0, 0.5, 0.45)
+## The line-conflict warning's text colour and tooltip (v0.2.11).
+const CONFLICT_COLOR := Color(1.0, 0.55, 0.5)
+const CONFLICT_TIP := "Trains of these lines can meet head-on with no place to pass, so they are forced to collide. Add a passing place (a second track beside the shared one) or a second platform at the station where they meet."
 
 var main
 var line: TrainLine
@@ -31,6 +35,8 @@ var _hint: Label
 var _warn: PanelContainer
 var _warn_buy: Button
 var _pickup_warn: PanelContainer
+var _conflict_warn: PanelContainer   # LineConflictWarning: one red row per conflict_texts entry
+var _conflict_key := ""
 var _stops_box: VBoxContainer
 var _trains_toggle: Button
 var _trains_box: VBoxContainer
@@ -109,6 +115,20 @@ func _init(m, l: TrainLine) -> void:
 	# Amber warning: goods some stop picks up that no stop drops off (TrainLine.undropped_pickups).
 	_pickup_warn = UiKit.pickup_warning_box("LinePickupWarning")
 	add_child(_pickup_warn)
+	# Red warning (v0.2.11): the line can't run without collisions (Main.line_conflicts_of).
+	_conflict_warn = PanelContainer.new()
+	_conflict_warn.name = "LineConflictWarning"
+	var csb := wsb.duplicate()
+	_conflict_warn.add_theme_stylebox_override("panel", csb)
+	_conflict_warn.mouse_filter = Control.MOUSE_FILTER_STOP  # shows the tooltip
+	_conflict_warn.tooltip_text = UiKit.tip(CONFLICT_TIP)
+	var cvb := VBoxContainer.new()
+	cvb.name = "Rows"
+	cvb.add_theme_constant_override("separation", UiKit.gap(-6))
+	cvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_conflict_warn.add_child(cvb)
+	_conflict_warn.visible = false
+	add_child(_conflict_warn)
 	# Routing points component.
 	var stops_card := _card()
 	var stops_vb: VBoxContainer = stops_card.get_child(0)
@@ -267,6 +287,49 @@ func _toggle_trains() -> void:
 	_relayout()
 
 
+## "⚠ Collides with Line N: add a passing place or a second platform", one per other line in
+## main.line_conflicts_of(l) (v0.2.11; untyped Main, [] until Main has it). A conflict of the line
+## with itself (2+ trains) reads "⚠ Its own trains collide: ...".
+static func conflict_texts(m, l: TrainLine) -> PackedStringArray:
+	var out := PackedStringArray()
+	if m == null or not m.has_method("line_conflicts_of"):
+		return out
+	var seen := {}
+	for c in m.line_conflicts_of(l):
+		if not (c is Dictionary):
+			continue
+		var other = c.get("other")
+		if c.get("line") != l and c.get("line") != null:
+			other = c.get("line")  # this line is the conflict's `other` side
+		if other == null or seen.has(other):
+			continue
+		seen[other] = true
+		if other == l:
+			out.append("⚠ Its own trains collide: add a passing place or a second platform")
+		else:
+			out.append("⚠ Collides with %s: add a passing place or a second platform" % other.title())
+	return out
+
+
+## Rebuild the red LineConflictWarning when its texts change; true when it changed.
+func _refresh_conflicts() -> bool:
+	var texts := conflict_texts(main, line)
+	var key := "|".join(texts)
+	if key == _conflict_key:
+		return false
+	_conflict_key = key
+	var vb: VBoxContainer = _conflict_warn.get_node("Rows")
+	UiKit.clear(vb)
+	for t in texts:
+		var l := UiKit.label(t, 13, CONFLICT_COLOR)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 300.0
+		vb.add_child(l)
+	_conflict_warn.visible = not texts.is_empty()
+	return true
+
+
 ## Shrink or grow the panel to its content and let the Hud re-place it (deferred), after a
 ## section was shown or hidden or rows were rebuilt.
 func _relayout() -> void:
@@ -291,6 +354,8 @@ func refresh() -> bool:
 	_refresh_hint()
 	var undropped: Array = line.undropped_pickups()
 	if UiKit.set_pickup_warning(_pickup_warn, undropped):
+		changed = true
+	if _refresh_conflicts():
 		changed = true
 	_refresh_stops()
 	_refresh_trains()

@@ -1,22 +1,34 @@
 class_name TownLabel
 extends PanelContainer
-## Floating panel over a town: flag, name, role (Consumer/Producer), level stars, and each
-## resource it makes or wants with a live fraction next to the icon (makes: "in stock / made per
-## year", wants: "still wanted / wanted per year"), plus a "Has" row with the goods in its shared inventory, and a "Must have" line (red; green with ✓ once met)
-## while the town has a must-have quota (Quotas; tooltip explains it). Towns that
+## Floating panel over a town: flag, name, archetype word (Town.archetype_name: "Mining", ...), level
+## stars, and each resource it makes or wants with a live fraction next to the icon (makes: "in
+## stock / made per year", wants: "still wanted / wanted per year"), a "Process [in] → [out] n/N"
+## row per process (n = input units still taken this year, N = per year), plus a "Has" row with the
+## goods in its shared inventory, and a "Must have" line (red; green with ✓ once met)
+## while the town has a must-have quota (Quotas; tooltip explains it). Spacing from config
+## ui.town_label_padding / row_gap / item_gap / icon_size (v0.2.11, all through UiKit.gap). Towns that
 ## appeared at the last year end carry a gold "NEW" tag next to the name (set_new). While the town's
 ## level bar is full (Town.can_level_up) a big solid-gold "▲ LEVEL UP" pill (LevelUpTag, dark text) sits
 ## on top, pulsing in brightness and size (config ui.level_up_tag_*; WorldMap also rings the town).
 
 const MAX_SHOWN := 5   # kinds of stored goods shown in the "Has" row
-const ICON_GAP := 2    # extra px between one good (icon + number) and the next
 const NEW_COLOR := Color(1.0, 0.82, 0.3)
+## Gap between a good's icon and its number (through UiKit.gap).
+const ICON_NUMBER_GAP := -6
 
 var town: Town
 ## Shows the "NEW" tag; Main sets it for the towns added at the last year end.
 var is_new := false
-const PRODUCER_COLOR := Color(0.6, 1.0, 0.6)
-const CONSUMER_COLOR := Color(1.0, 0.8, 0.45)
+const MAKES_COLOR := Color(0.6, 1.0, 0.6)
+const WANTS_COLOR := Color(1.0, 0.8, 0.45)
+const PROCESS_COLOR := Color(1.0, 0.78, 0.25)
+## The archetype word's colour (Town.archetype); others use ARCHETYPE_DEFAULT.
+const ARCHETYPE_COLORS := {
+	"agriculture": Color(0.75, 1.0, 0.5), "forester": Color(0.55, 0.9, 0.55), "mining": Color(0.8, 0.85, 0.95),
+	"dense": Color(1.0, 0.75, 0.55), "trading": Color(1.0, 0.85, 0.35), "outpost": Color(0.75, 0.8, 1.0),
+	"factory": Color(1.0, 0.65, 0.4),
+}
+const ARCHETYPE_DEFAULT := Color(0.85, 0.88, 0.95)
 const QUOTA_COLOR := Color(1.0, 0.35, 0.3)
 ## The "Must have" line once the quota is met for this year (green, with a tick).
 const QUOTA_MET_COLOR := Color(0.45, 0.9, 0.45)
@@ -48,11 +60,11 @@ func _init(t: Town) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.1, 0.14, 0.78)
 	sb.set_corner_radius_all(8)
-	sb.set_content_margin_all(UiKit.gap(1))
+	sb.set_content_margin_all(UiKit.gap(Config.num("ui.town_label_padding")))
 	add_theme_stylebox_override("panel", sb)
 	_box = VBoxContainer.new()
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_box.add_theme_constant_override("separation", UiKit.gap(-4))
+	_box.add_theme_constant_override("separation", UiKit.gap(Config.num("ui.town_label_row_gap")))
 	add_child(_box)
 	town.changed.connect(rebuild)
 	rebuild()
@@ -119,12 +131,16 @@ func rebuild() -> void:
 	head.add_child(title)
 	var role := Label.new()
 	role.name = "Role"
-	role.text = town.role_name()
+	role.text = town.archetype_name()
 	role.add_theme_font_size_override("font_size", UiKit.size(12))
-	role.add_theme_color_override("font_color", PRODUCER_COLOR if town.role == Town.Role.PRODUCER else CONSUMER_COLOR)
+	role.add_theme_color_override("font_color", ARCHETYPE_COLORS.get(town.archetype, ARCHETYPE_DEFAULT))
 	head.add_child(role)
-	_box.add_child(_row("Makes", "make", town.production.keys(), Color(0.6, 1.0, 0.6)))
-	_box.add_child(_row("Wants", "want", town.demand.keys(), Color(1.0, 0.8, 0.45)))
+	if not town.production.is_empty():
+		_box.add_child(_row("Makes", "make", town.production.keys(), MAKES_COLOR))
+	if not town.demand.is_empty():
+		_box.add_child(_row("Wants", "want", town.demand.keys(), WANTS_COLOR))
+	for i in town.processes.size():
+		_box.add_child(_process_row(i))
 	_box.add_child(_has_row())
 	_quota_label = null
 	if town.quota_need > 0:
@@ -146,27 +162,13 @@ func _has_row() -> HBoxContainer:
 	hb.name = "HasRow"
 	hb.mouse_filter = Control.MOUSE_FILTER_PASS  # needs the mouse to show its tooltip
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", UiKit.gap(-3))
-	var l := Label.new()
-	l.text = "Has"
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
-	l.add_theme_font_size_override("font_size", UiKit.size(12))
-	hb.add_child(l)
+	hb.add_theme_constant_override("separation", UiKit.gap(Config.num("ui.town_label_item_gap")))
+	hb.add_child(_caption("Has", Color(0.7, 0.85, 1.0)))
 	_has_keys = _stored_keys()
 	_has_hidden = _hidden_kinds()
 	_has_numbers.clear()
 	for r in _has_keys:
-		var icon := GameData.make_icon(r, 20)
-		hb.add_child(icon)
-		var n := Label.new()
-		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		n.add_theme_font_size_override("font_size", UiKit.size(13))
-		n.custom_minimum_size.x = 18 + ICON_GAP  # +2 px before the next good's icon
-		if GameData.tier(r) > 1:
-			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
-		hb.add_child(n)
-		_has_numbers[r] = n
+		_has_numbers[r] = _good(hb, r)
 	if _hidden_kinds() > 0:
 		var more := Label.new()
 		more.text = "+%d" % _hidden_kinds()
@@ -197,27 +199,79 @@ func _hidden_kinds() -> int:
 	return maxi(Cargo.summary(town.storage).size() - MAX_SHOWN, 0)
 
 
+## A row caption ("Makes", "Wants", "Process", "Has") in `col`.
+func _caption(text: String, col: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_font_size_override("font_size", UiKit.size(12))
+	return l
+
+
+## One good in a row: its icon (ui.town_label_icon_size) and number label, kept close together in
+## their own box (the row's separation, ui.town_label_item_gap, parts one good from the next).
+## Returns the number label.
+func _good(row: HBoxContainer, r: int) -> Label:
+	var item := HBoxContainer.new()
+	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item.add_theme_constant_override("separation", UiKit.gap(ICON_NUMBER_GAP))
+	item.add_child(GameData.make_icon(r, Config.integer("ui.town_label_icon_size")))
+	var n := _number(GameData.tier(r) > 1)
+	item.add_child(n)
+	row.add_child(item)
+	return n
+
+
+func _number(high_tier := false) -> Label:
+	var n := Label.new()
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	n.add_theme_font_size_override("font_size", UiKit.size(13))
+	if high_tier:
+		n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
+	return n
+
+
 func _row(caption: String, kind: String, res_list: Array, col: Color) -> HBoxContainer:
 	var hb := HBoxContainer.new()
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", UiKit.gap(-3))
-	var l := Label.new()
-	l.text = caption
-	l.add_theme_color_override("font_color", col)
-	l.add_theme_font_size_override("font_size", UiKit.size(12))
-	hb.add_child(l)
+	hb.add_theme_constant_override("separation", UiKit.gap(Config.num("ui.town_label_item_gap")))
+	hb.add_child(_caption(caption, col))
 	for r in res_list:
-		hb.add_child(GameData.make_icon(r, 20))
-		var n := Label.new()
-		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		n.add_theme_font_size_override("font_size", UiKit.size(13))
-		n.custom_minimum_size.x = 18 + ICON_GAP  # +2 px before the next good's icon
-		n.text = "0/0 "  # sized by its "now/per year" text (refresh); the trailing space parts it from the next icon
-		if GameData.tier(r) > 1:
-			n.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
-		hb.add_child(n)
+		var n := _good(hb, r)
+		n.text = "0/0"  # sized by its "now/per year" text (refresh)
 		_numbers["%s:%d" % [kind, r]] = n
+	return hb
+
+
+## "Process [in] (+ [in]) → [out] n/N" for town.processes[i] (n = input units still taken this year).
+func _process_row(i: int) -> HBoxContainer:
+	var p: Dictionary = town.processes[i]
+	var icon_px := Config.integer("ui.town_label_icon_size")
+	var hb := HBoxContainer.new()
+	hb.name = "ProcessRow%d" % i
+	hb.mouse_filter = Control.MOUSE_FILTER_PASS  # shows its tooltip
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", UiKit.gap(ICON_NUMBER_GAP))
+	hb.add_child(_caption("Process", PROCESS_COLOR))
+	var names := PackedStringArray()
+	var ins: Array = p["inputs"]
+	for k in ins.size():
+		if k > 0:
+			hb.add_child(_caption("+", PROCESS_COLOR))
+		hb.add_child(GameData.make_icon(int(ins[k]), icon_px))
+		names.append(GameData.res_name(int(ins[k])))
+	var arrow := _caption("→", PROCESS_COLOR)
+	arrow.add_theme_font_size_override("font_size", UiKit.size(16))
+	hb.add_child(arrow)
+	hb.add_child(GameData.make_icon(int(p["output"]), icon_px))
+	var n := _number(true)
+	n.text = "0/0"
+	hb.add_child(n)
+	_numbers["process:%d" % i] = n
+	hb.tooltip_text = UiKit.tip("Process: %s dropped off here is sold as usual and turned into %s, which trains can pick up here." % [
+		" + ".join(names), GameData.res_name(int(p["output"]))])
 	return hb
 
 
@@ -245,11 +299,19 @@ func refresh() -> void:
 	for r in town.production:
 		var l: Label = _numbers.get("make:%d" % r)
 		if l:
-			_set_number(l, "%d/%d " % [int(town.stock.get(r, 0)), int(town.production[r])])
+			_set_number(l, "%d/%d" % [int(town.stock.get(r, 0)), int(town.production[r])])
 	for r in town.demand:
 		var l: Label = _numbers.get("want:%d" % r)
 		if l:
-			_set_number(l, "%d/%d " % [town.wanted(r), int(town.demand_cap.get(r, town.wanted(r)))])
+			_set_number(l, "%d/%d" % [town.wanted(r), int(town.demand_cap.get(r, town.wanted(r)))])
+	for i in town.processes.size():
+		var l: Label = _numbers.get("process:%d" % i)
+		if l:
+			var p: Dictionary = town.processes[i]
+			var left := 0
+			for r in p["inputs"]:
+				left = maxi(left, int(p["left"].get(r, 0)))
+			_set_number(l, "%d/%d" % [left, int(p["per_year"])])
 	if _quota_label != null:
 		var need := mini(town.quota_need, town.demand.size())
 		var met := town.wants_satisfied()

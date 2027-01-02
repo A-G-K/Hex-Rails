@@ -320,12 +320,13 @@ func shown_contents() -> Dictionary:
 
 ## What every good does at this station, for the train setup screen: {res: {made, wanted,
 ## imported, exported}} (booleans, one entry per resource). made / wanted: the station's town
-## makes / wants it. imported: some line other than `exclude_line` drops it off here;
+## makes / wants it (a process output counts as made, a process input as wanted). imported: some line other than `exclude_line` drops it off here;
 ## exported: some other line picks it up here. `main` is Main (it knows the lines).
 func goods_roles(main, exclude_line: TrainLine = null) -> Dictionary:
 	var out := {}
 	for r in GameData.res_count():
-		out[r] = {"made": town != null and town.production.has(r), "wanted": town != null and (town.demand_cap.has(r) or town.demand_year.has(r)),
+		out[r] = {"made": town != null and (town.production.has(r) or r in town.process_outputs()),
+			"wanted": town != null and (town.demand_cap.has(r) or town.demand_year.has(r) or town.has_process_input(r)),
 			"imported": false, "exported": false}
 	for line: TrainLine in main.lines:
 		if line == exclude_line:

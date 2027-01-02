@@ -91,7 +91,7 @@ and the feedback rounds. Follow CLAUDE.md step 1, and:
   `grep -n '\[v0.2.8\]' WORK.md`); combine with `grep -n` for the area a requirement touches.
 - Understand every requirement before planning. No tests unless the user runs `/test`.
 - Group by layer (CLAUDE.md "Agents" table); one fork or N Paseo agents, and why; name the owner of each shared file
-  (`main.gd`, `config.json`, ...), since two agents editing one file lose work.
+  (`main.gd`, `data/config/*.json`, ...), since two agents editing one file lose work.
 - Requirements marked TODO, vague or open: list them as questions; don't invent the design, it's the user's.
 
 Save it to `<main>/design/cache/<ver>/<YYYY-MM-DD>_plan.md` in this shape, present it, and **STOP** for approval:
@@ -108,7 +108,7 @@ Save it to `<main>/design/cache/<ver>/<YYYY-MM-DD>_plan.md` in this shape, prese
 | Agent | Requirements | Files it owns |
 |---|---|---|
 | <fork, or layer:world / layer:rail / layer:ui> | 1, 3 | ... |
-Shared files: main.gd → <owner>; config.json → <owner>. Others return snippets.
+Shared files: main.gd → <owner>; data/config/*.json → <owner>. Others return snippets.
 ## Docs
 IMPLEMENTATION.md: <sections>; WORK.md: one `[<ver>]` entry.
 ```

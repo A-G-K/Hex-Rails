@@ -1,0 +1,27 @@
+{
+	"_notes": "Town level-up upgrades (the pool offered when a town's level bar is full).",
+
+	"town_upgrades": {
+		"_notes": [
+			"v0.2.9 level-up pool. Each entry: enabled, weight (draw weight among the eligible ones; 'choices' different upgrades are offered), repeatable (may be picked again at a later level), value (meaning per entry). Effects of repeat picks add up (two factories picks = production x2.0).",
+			"factories: production x(1 + value) (yearly batch; this year's remaining stock grows by the same share). growth: wants x(1 + value) (yearly amount and this year's remaining want). taxation: sales in this town earn x(1 + value). efficient_transport (was rationing): each unit bought fills 'value' units of want (and of the level bar); still paid per unit. stock_exchange: earns 'value' $ every 'seconds' of game time while the year clock runs. streamline: the town keeps one of its products (the player picks which) at x'value' and drops the others; only offered when the town makes at least min_makes goods. luxury: the town itself starts making a new good of 'tier' ('tier_after' when it already makes or wants a 'tier' good), drawn by the good's product field at the town; nearby towns then want it (town.makes_wanted_min). Only offered when the town has room for a product and isn't streamlined.",
+			"min_level: an upgrade is only offered when the town's current level is at least this (luxury 2: never on the first level-up, 1 -> 2).",
+			"Amounts are rounded to town.amount_step.",
+			"v0.2.11: luxury is off (enabled false): it made tier 2/3 goods out of nothing, which bypasses the recipes (code kept).",
+			"processing: one of the town's wants becomes a process (offered when the town wants a recipe input: a tier 1 good for its tier 2, or both tier 2 inputs of a tier 3 good; the player picks one when there are several). Goods dropped off there are still sold (paid, distance bonus, level bar, up to the same yearly amount), and each unit taken becomes 'ratio' units of the output in the town's inventory (tier 3: one of each input per output). It takes no input while the output's inventory slot is full. A process input is not a want for must-have contracts.",
+			"all_tracks ('All tracks lead to here'): trains load and unload at this town's stations faster: times / (1 + value) per pick (0.8 = 80% faster).",
+			"local_produce: every 'seconds' of game time the town fills 'value' of each want's yearly amount by itself (0.02 = 2% per minute; spread evenly). It counts toward must-have contracts and fills the level bar, but earns no money."
+		],
+		"choices": 3,
+		"factories": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.5 },
+		"growth": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.5 },
+		"taxation": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.5 },
+		"efficient_transport": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 2 },
+		"stock_exchange": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 1000, "seconds": 60 },
+		"streamline": { "enabled": true, "weight": 1.0, "repeatable": false, "min_level": 1, "value": 3, "min_makes": 2 },
+		"luxury": { "enabled": false, "weight": 1.0, "repeatable": true, "min_level": 2, "tier": 2, "tier_after": 3 },
+		"processing": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "ratio": 1 },
+		"all_tracks": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.8 },
+		"local_produce": { "enabled": true, "weight": 1.0, "repeatable": true, "min_level": 1, "value": 0.02, "seconds": 60 }
+	}
+}

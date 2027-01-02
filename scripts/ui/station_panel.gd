@@ -13,6 +13,9 @@ extends VBoxContainer
 ## title. Stations (v0.2.10): a station shows "Platforms: N" (Platforms; PlatformWarning while it has
 ## none) and a hint to click the yellow arrows on the map to add platforms; a town-only panel lists
 ## the town's stations (TownStations, buttons TownStation<i> opening each one).
+## Archetypes (v0.2.11): under the title "<Archetype> town" (TownArchetype, Town.archetype_name()),
+## and under Demands a "Processes" section (TownProcesses, hidden while empty) with one
+## UiKit.process_row per Town.processes entry: "Process [in] → [out] Bread n/N per year".
 
 var main
 var town: Town
@@ -20,6 +23,8 @@ var station: Station
 
 var _prod: VBoxContainer
 var _dem: VBoxContainer
+var _proc_head: Label          # "Processes" section (hidden while the town has none)
+var _proc: VBoxContainer       # one "Process [in] → [out] n/N per year" row per Town.processes entry
 var _level_up: Button
 var _level_up_sb: StyleBoxFlat   # the LEVEL UP! button's normal style (its glow pulses)
 var _level_label: Label
@@ -51,6 +56,9 @@ func _init(m, t: Town, st: Station) -> void:
 	head.name = "Title"
 	add_child(head)
 	if t:
+		var kind := UiKit.label("%s town" % t.archetype_name(), 15, UiKit.SECTION)
+		kind.name = "TownArchetype"
+		add_child(kind)
 		_build_level(t)
 	if st and t:
 		var serving := HBoxContainer.new()
@@ -67,6 +75,11 @@ func _init(m, t: Town, st: Station) -> void:
 		add_child(UiKit.section("Demands  (per year · wanted now · price)"))
 		_dem = VBoxContainer.new()
 		add_child(_dem)
+		_proc_head = UiKit.section("Processes  (input → output · done this year / per year)")
+		add_child(_proc_head)
+		_proc = VBoxContainer.new()
+		_proc.name = "TownProcesses"
+		add_child(_proc)
 		_year = UiKit.label("", 14, Color(0.8, 0.9, 0.6))
 		_year.name = "TownYear"
 		add_child(_year)
@@ -78,7 +91,7 @@ func _init(m, t: Town, st: Station) -> void:
 		_platform_warn = UiKit.label("No platforms yet: trains can't stop here.", 15, UiKit.WARN_COLOR)
 		_platform_warn.name = "PlatformWarning"
 		add_child(_platform_warn)
-		var ext_hint := UiKit.hint("Click a yellow arrow on the map to add a platform there (it costs only the track). Trains stop, load and unload on platforms and pick one themselves.")
+		var ext_hint := UiKit.hint("Click a yellow arrow on the map to add a platform there. Trains stop, load and unload on platforms and pick one themselves.")
 		ext_hint.name = "ExtendHint"
 		add_child(ext_hint)
 	elif t:
@@ -109,6 +122,15 @@ func refresh() -> bool:
 			_prod.add_child(UiKit.resource_row(r, "%s · %d now" % [Town.per_year_text(town.production[r]), town.stock[r]]))
 		for r in town.demand:
 			_dem.add_child(UiKit.resource_row(r, "%s · %d now · $%d/unit" % [Town.per_year_text(int(town.demand_cap.get(r, 0))), town.wanted(r), int(GameData.price(r))]))
+		UiKit.clear(_proc)
+		for p: Dictionary in town.processes:
+			_proc.add_child(UiKit.process_row(p, "%d/%d per year" % [UiKit.process_done(p), int(p.get("per_year", 0))]))
+		var has_proc: bool = not town.processes.is_empty()
+		if _proc_head.visible != has_proc:
+			_proc_head.visible = has_proc
+			_proc.visible = has_proc
+			if main.hud:
+				main.hud.relayout_info()
 		_refresh_level()
 		_year.text = "This year: imported %d · exported %d · profit %s" % [town.year_imported, town.year_exported, GameData.format_money(town.year_profit)]
 	if _lines_box:
@@ -234,7 +256,10 @@ func _refresh_level() -> void:
 		_level_label.text = "Level %d · %d / %d goods" % [town.level, mini(town.level_progress, need), need]
 		_level_bar.max_value = need
 		_level_bar.value = mini(town.level_progress, need)
-		_level_bar.tooltip_text = UiKit.tip("Every wanted good %s buys fills its level bar. When it is full, level the town up and pick an upgrade." % town.name)
+		var fills := "Every wanted or processed good %s buys" % town.name
+		if Config.value("town_level.fill_from_pickups"):
+			fills += ", and every unit of its own goods trains pick up,"
+		_level_bar.tooltip_text = UiKit.tip("%s fills its level bar. When it is full, level the town up and pick an upgrade." % fills)
 	var ready := town.can_level_up()
 	if _level_up.visible != ready:
 		_level_up.visible = ready

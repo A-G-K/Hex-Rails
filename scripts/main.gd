@@ -33,6 +33,9 @@ var selected_line: TrainLine:
 ## Bumped whenever something the LineOverlay draws about lines changes (selection, colour, trains,
 ## waypoints: _after_route_change), so the overlay redraws only then (cheap per-frame check).
 var lines_stamp := 0
+## Ahead-of-time collision check per line edit (v0.2.11, LineConflicts).
+var line_conflicts := LineConflicts.new()
+var _conflicts_key := Vector2i(-1, -1)  # (network.version, Station.tiles_stamp) last re-checked
 ## Draws the lines on the map; the UI sets overlay.preview_waypoints while creating or editing one.
 var overlay: LineOverlay
 ## Towns added since the start (at year ends, or by tests); feeds GameData.towns_due.
@@ -245,7 +248,7 @@ func _layer() -> Node2D:
 func _add_town_label(town: Town) -> TownLabel:
 	var label := TownLabel.new(town)
 	_label_layer.add_child(label)
-	label.set_zoom_scale(clampf(0.8 / camera.zoom.x, 1.0, 4.0))
+	label.set_zoom_scale(town_label_scale(camera.zoom.x))
 	town_labels.append(label)
 	# Clicking the label (no tool, nothing modal) selects the town; its LEVEL UP pill opens the level-up.
 	label.on_select = func(): select_station_or_town(town, null)
@@ -295,10 +298,11 @@ func _focus_start_towns() -> void:
 	camera.clamp_to_map()
 
 
-## Adds up to n towns (see WorldGen.add_towns), with labels, away from stations.
+## Adds up to n towns (see WorldGen.add_towns), with labels, away from stations. They appear for
+## the coming year (economy.year + 1: spawned at a year end), which decides their archetypes.
 ## Returns the towns made.
 func spawn_towns(n: int) -> Array[Town]:
-	var made := WorldGen.add_towns(world, n, Station.paved_cells(station_list()).keys())
+	var made := WorldGen.add_towns(world, n, Station.paved_cells(station_list()).keys(), economy.year + 1)
 	for t in made:
 		_add_town_label(t)
 	towns_added += made.size()
@@ -324,8 +328,14 @@ static func new_towns_message(towns: Array) -> String:
 	return "Due to your success, %d new towns have appeared: %s." % [names.size(), list]
 
 
+## The town labels' scale at camera zoom z: they keep their screen size while zooming out, up to
+## ui.town_label_max_scale × (then they shrink on screen, so far out they don't cover the map).
+func town_label_scale(z: float) -> float:
+	return clampf(0.8 / z, 1.0, maxf(1.0, Config.num("ui.town_label_max_scale")))
+
+
 func _on_zoom(z: float) -> void:
-	var s := clampf(0.8 / z, 1.0, 4.0)
+	var s := town_label_scale(z)
 	for label in town_labels:
 		label.set_zoom_scale(s)
 
@@ -347,6 +357,10 @@ func sim_delta(delta: float) -> float:
 func _process(real_delta: float) -> void:
 	if restarting:
 		return  # restart() unpaused the tree; the reload happens at the end of this frame
+	var ck := Vector2i(network.version, Station.tiles_stamp)
+	if ck != _conflicts_key:
+		_conflicts_key = ck
+		_notify_conflicts(line_conflicts.check_all(self))  # cached per pair: only changed routes recompute
 	var delta := sim_delta(real_delta)
 	for town in world.towns:
 		town.tick(delta)
@@ -630,7 +644,9 @@ func open_level_up(town: Town) -> bool:
 
 
 ## Pick level-up offer i (ChoiceAccept<i>; a Streamline card's ChoiceKeep<i>_<res> passes the good to
-## keep as keep_res): Upgrades.apply_level raises the level, builds the houses and applies the effect.
+## keep as keep_res, a Processing card's ChoiceProcess<i>_<res> the output good to make; with one
+## processing option -1 takes it): Upgrades.apply_level raises the level, builds the houses, applies
+## the effect and adds a make or a want (toasted).
 ## False (error sound) when no level-up choice is open, i is out of range or the pick is refused.
 func choose_level_upgrade(i: int, keep_res := -1) -> bool:
 	if choice_kind != "level" or i < 0 or i >= choice_offers.size():
@@ -639,14 +655,21 @@ func choose_level_upgrade(i: int, keep_res := -1) -> bool:
 	var offer: Dictionary = choice_offers[i]
 	var t: Town = offer["town"]
 	if not upgrades.apply_level(offer, keep_res):
-		hud.toast("Pick which good to keep." if str(offer.get("id", "")) == "streamline" else "That upgrade can't be applied.")
+		match str(offer.get("id", "")):
+			"streamline": hud.toast("Pick which good to keep.")
+			"processing": hud.toast("Pick which good to make.")
+			_: hud.toast("That upgrade can't be applied.")
 		sfx.play("error")
 		return false
 	# The player saw this town's change on the card: leave it out of next year's changes showcase.
 	if _resource_snapshot.has(t):
 		_resource_snapshot[t] = {"production": t.production.duplicate(), "demand": t.demand_cap.duplicate(), "level": t.level}
 	sfx.play("levelup_done")
-	hud.toast("%s reached level %d: %s." % [t.name, t.level, str(offer.get("title", Upgrades.title(str(offer.get("id", "")))))], 4.0)
+	var gain := ""  # the make or want every level-up adds (Town.add_level_good)
+	if not t.last_level_gain.is_empty():
+		gain = " %s now %s %s." % [t.name, "makes" if t.last_level_gain["kind"] == "make" else "wants",
+			GameData.res_name(int(t.last_level_gain["res"]))]
+	hud.toast("%s reached level %d: %s.%s" % [t.name, t.level, str(offer.get("title", Upgrades.title(str(offer.get("id", ""))))), gain], 4.0)
 	_end_level_up()
 	if label_for(t):
 		label_for(t).rebuild()
@@ -812,6 +835,7 @@ func _finish_year() -> void:
 		restart()  # can't happen (money can't change while the tree is paused), but never resume unpaid
 		return
 	economy.start_next_year()
+	world.year = economy.year  # wantable goods and archetypes follow the year
 	_quota_warned = false
 	_reset_quota_tick()
 	for town in world.towns:
@@ -1111,8 +1135,12 @@ func _refund_amount(cost: int, allow_full := true) -> int:
 
 ## What bulldozing the track on c pays back: the refund of world.track_cost(c) for the tile as it
 ## is now, so a bridge, ocean pier or marsh build is refunded with its extra (forest and jungle
-## were cleared to grass when the track was laid, so no clearing is included).
+## were cleared to grass when the track was laid, so no clearing is included). On a platform (whose
+## bulldozing removes its track too) it is the refund of the platform: costs.platform plus the tile's
+## terrain extras (world.track_cost(c) - costs.track).
 func track_refund(c: Vector2i) -> int:
+	if stations.has(c):
+		return _refund_amount(Config.integer("costs.platform") + world.track_cost(c) - Config.integer("costs.track"))
 	return _refund_amount(world.track_cost(c))
 
 
@@ -1353,9 +1381,14 @@ func platform_targets(st: Station) -> Array[Vector2i]:
 	return out
 
 
-## What a platform on c costs: nothing on existing track, else the track (world.track_cost).
+## What a platform on c costs (v0.2.11): costs.platform, which includes its own track on plain land;
+## without track yet the tile's terrain extras add (world.track_cost(c) - costs.track: forest, river,
+## ...). On existing track it is costs.platform.
 func platform_cost(c: Vector2i) -> int:
-	return 0 if network.has(c) else world.track_cost(c)
+	var cost := Config.integer("costs.platform")
+	if not network.has(c):
+		cost += world.track_cost(c) - Config.integer("costs.track")
+	return cost
 
 
 ## Add a platform to station st on c (one of platform_targets(st)): pays platform_cost, lays an
@@ -1827,9 +1860,31 @@ func _apply_waypoints(line: TrainLine, cells: Array, apply: Callable) -> bool:
 ## After any edit of the line's waypoints: every train of the line drops its collision, back-off
 ## and reservations along the old route and follows the new one at once (Train.line_changed).
 func _line_changed(line: TrainLine) -> void:
+	# The check runs first: Train.line_changed starts the adapt window only when it is feasible.
+	_notify_conflicts(line_conflicts.check(line, self))
 	for t in line.trains:
 		if is_instance_valid(t):
 			t.line_changed()
+
+
+## A WARN notification (click: camera to the spot) for each conflict found new by LineConflicts.
+func _notify_conflicts(found: Array) -> void:
+	if hud == null or restarting:
+		return
+	for c in found:
+		if not c["new"]:
+			continue
+		var line: TrainLine = c["line"]
+		var other: TrainLine = c["other"]
+		var meets := "its own trains meet head-on" if other == line else "meets %s head-on" % other.title()
+		hud.notify("%s can't run without collisions near %s (%s with no place to pass): fix the line" \
+			% [line.title(), c["near"], meets], NotificationBar.WARN, c["where"])
+
+
+## The line's current collision conflicts (LineConflicts.conflicts_of): [{line, other, where, near}].
+## Used by the Line panel warning and the "!" on the line list.
+func line_conflicts_of(line: TrainLine) -> Array:
+	return line_conflicts.conflicts_of(line)
 
 
 ## Buy a train for the line (costs.train): it starts on the line's first station tile (the first
@@ -1854,6 +1909,7 @@ func buy_line_train(line: TrainLine) -> Train:
 	_train_layer.add_child(t)
 	trains.append(t)
 	line.trains.append(t)
+	_notify_conflicts(line_conflicts.check(line, self))  # a 2nd train (or a first one) may now conflict
 	economy.clock_started = true  # the year (and tax) clock starts with the first train
 	screen_bob.pulse(Hex.center(c))
 	sfx.play("place")
@@ -1877,6 +1933,7 @@ func _remove_train(t: Train, refund: bool) -> void:
 	trains.erase(t)
 	if t.line:
 		t.line.trains.erase(t)
+		line_conflicts.check(t.line, self)
 	if refund:
 		give_refund(train_refund(), t.position)
 	t.queue_free()
